@@ -1,0 +1,542 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>StudyFlow · V1.0 RC</title>
+  <style>
+    :root { font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif; color-scheme: light; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-width: 830px; background: #e9eef7; }
+    button, input, select { font: inherit; }
+    button { cursor: pointer; }
+    .app {
+      --bg: #f6f8fc; --surface: #fff; --surface2: #f7f9fd; --ink: #20283a; --muted: #8993a6;
+      --line: #e7ebf2; --blue: #5479ee; --blueDeep: #4568dc; --blueWash: #edf1ff; --track: #edf0f7;
+      --shadow: 0 8px 28px rgba(45, 64, 106, .055); --input: #fff; --purpleWash: #f3f0ff;
+      min-height: 100vh; background: var(--bg); color: var(--ink); transition: background .2s,color .2s;
+    }
+    .app.dark {
+      --bg: #111726; --surface: #1b2335; --surface2: #222b3e; --ink: #ecf0fc; --muted: #9ba7bc;
+      --line: #303a50; --blue: #8298ff; --blueDeep: #627eeb; --blueWash: #293659; --track: #303a52;
+      --shadow: 0 8px 30px rgba(0,0,0,.15); --input: #242e42; --purpleWash: #302a4b; color-scheme: dark;
+    }
+    /* v0.4: Vue now owns the application chrome. Keep the six legacy modules
+       working as an embedded content view until each is migrated. */
+    body.embedded { min-width: 0; background: transparent; }
+    .embedded .titlebar, .embedded .sidebar, .embedded .topbar { display:none; }
+    .embedded .frame { min-height: 100vh; }
+    .embedded .view { max-width: none; padding: 27px 32px 48px; }
+    .titlebar { height: 43px; background: var(--surface); border-bottom: 1px solid var(--line); display: flex; align-items:center; justify-content:space-between; padding: 0 24px; font-size: 12px; color: var(--muted); user-select:none; }
+    .titlebar .window-id { display:flex;align-items:center;gap:8px;font-weight:700;color:var(--ink);letter-spacing:.2px; }
+    .tiny-logo { width:15px;height:15px;background:linear-gradient(145deg,#7c9df6,#596bdf);border-radius:5px;display:inline-block; }
+    .titlebar-right {display:flex;align-items:center;gap:16px;}
+    .demo-mark { background: var(--blueWash); color: var(--blue); border-radius:999px; padding:5px 10px; font-size:11px;font-weight:700; }
+    .frame { display:flex; min-height:calc(100vh - 43px); }
+    .sidebar {width:228px;flex-shrink:0;background:var(--surface);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:27px 15px 18px;gap:20px;}
+    .brand {display:flex;align-items:center;gap:11px;padding:0 13px 24px;}
+    .brand-icon {width:39px;height:39px;border-radius:12px;background:linear-gradient(135deg,#7797ff,#4a66dd);display:grid;place-items:center;color:#fff;font-size:21px;font-weight:800;box-shadow:0 7px 13px rgba(82,115,234,.2);}
+    .brand-name {font-size:19px;font-weight:800;letter-spacing:-.4px;line-height:1.12;}
+    .brand-sub {color:var(--muted);font-size:10px;letter-spacing:1.3px;margin-top:5px;}
+    .menu-label {font-size:10px;color:var(--muted);font-weight:700;letter-spacing:1.5px;padding-left:17px;margin-bottom:4px;}
+    .nav {display:flex;flex-direction:column;gap:5px;}
+    .nav-button {width:100%;border:0;display:flex;align-items:center;gap:12px;padding:12px 16px;border-radius:12px;background:transparent;color:var(--muted);text-align:left;font-size:13px;font-weight:600;transition:.16s;}
+    .nav-button svg {width:17px;height:17px;flex-shrink:0;}
+    .nav-button.active {color:var(--blue);background:var(--blueWash);font-weight:750;}
+    .nav-button:not(.disabled):hover {background:var(--surface2);color:var(--ink);}
+    .nav-button.disabled {opacity:.55;cursor:not-allowed;}
+    .nav-button .soon {margin-left:auto;font-size:9px;font-weight:500;white-space:nowrap;}
+    .side-bottom {margin-top:auto;display:flex;flex-direction:column;gap:16px;}
+    .theme-switch {border:1px solid var(--line);background:var(--surface2);color:var(--ink);border-radius:12px;padding:11px 13px;display:flex;gap:9px;align-items:center;justify-content:space-between;font-size:12px;font-weight:650;}
+    .theme-switch svg {width:16px;height:16px;}
+    .theme-pill {padding:4px 8px;background:var(--surface);border:1px solid var(--line);border-radius:7px;color:var(--muted);font-size:10px;}
+    .profile {border-top:1px solid var(--line);padding:18px 5px 0;display:flex;align-items:center;gap:10px;}
+    .avatar {height:35px;width:35px;display:grid;place-items:center;color:#fff;background:#8b95c2;border-radius:11px;font-size:13px;font-weight:800;}
+    .profile strong {display:block;font-size:12px;font-weight:750;}
+    .profile small {display:block;color:var(--muted);font-size:10px;margin-top:3px;}
+    .main {flex:1;min-width:0;}
+    .topbar {height:79px;padding:0 38px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line);background:var(--surface);}
+    .breadcrumbs {font-size:14px;font-weight:750;display:flex;align-items:center;gap:11px;}
+    .breadcrumbs .muted {color:var(--muted);font-weight:500;}
+    .top-actions {display:flex;align-items:center;gap:14px;color:var(--muted);font-size:11px;}
+    .today-date {white-space:nowrap;}
+    .sync-status {border:1px solid var(--line);border-radius:999px;padding:8px 11px;display:flex;gap:7px;align-items:center;font-size:10px;background:var(--surface2);}
+    .live-dot {width:7px;height:7px;border-radius:50%;background:#4dc99b;}
+    .view {padding:29px 38px 48px;max-width:1480px;margin:auto;}
+    .eyebrow {color:var(--blue);font-size:11px;font-weight:800;letter-spacing:1.6px;text-transform:uppercase;}
+    .page-heading {display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:24px;}
+    h1 {font-size:29px;margin:7px 0 7px;line-height:1.25;letter-spacing:-.8px;}
+    .subtitle {margin:0;font-size:12px;color:var(--muted);line-height:1.6;}
+    .actions {display:flex;align-items:center;gap:9px;flex-wrap:wrap;}
+    .btn {display:inline-flex;align-items:center;justify-content:center;gap:8px;border-radius:11px;border:1px solid var(--line);padding:11px 16px;font-size:12px;font-weight:700;white-space:nowrap;background:var(--surface);color:var(--ink);transition:.16s;}
+    .btn svg {width:15px;height:15px;}
+    .btn:hover {transform:translateY(-1px);box-shadow:var(--shadow);}
+    .btn.primary {background:var(--blue);border-color:var(--blue);color:white;}
+    .btn.primary:hover {background:var(--blueDeep);}
+    .btn.ghost {background:transparent;border-color:transparent;}
+    .btn.small {padding:8px 11px;font-size:11px;border-radius:9px;}
+    .hero {background:linear-gradient(115deg,#667fea,#8f91ef 60%,#bda8ec);color:white;min-height:167px;border-radius:19px;padding:28px 33px;display:flex;align-items:center;justify-content:space-between;position:relative;overflow:hidden;box-shadow:0 9px 25px rgba(88,103,202,.16);}
+    .hero:after {content:"";position:absolute;right:-85px;top:-120px;width:390px;height:390px;border:1px solid rgba(255,255,255,.16);border-radius:50%;box-shadow:0 0 0 56px rgba(255,255,255,.04),0 0 0 112px rgba(255,255,255,.035);pointer-events:none;}
+    .hero-kicker {font-size:11px;opacity:.8;font-weight:600;letter-spacing:1.5px;}
+    .hero h2 {font-size:23px;margin:11px 0 9px;font-weight:800;line-height:1.35;}
+    .hero p {font-size:12px;opacity:.9;margin:0;max-width:510px;line-height:1.8;}
+    .hero .btn {background:#fff;color:#536ddc;border-color:#fff;margin-top:19px;padding:9px 14px;position:relative;z-index:2;}
+    .hero-right {position:relative;z-index:1;text-align:center;display:flex;align-items:center;gap:18px;}
+    .ring {width:117px;height:117px;border-radius:50%;background:conic-gradient(#fff calc(var(--progress) * 1%),rgba(255,255,255,.24) 0);display:grid;place-items:center;flex-shrink:0;}
+    .ring-inner {width:96px;height:96px;border-radius:50%;display:flex;justify-content:center;align-items:center;flex-direction:column;background:#838bea;}
+    .ring-inner strong {font-size:23px;line-height:1;}
+    .ring-inner span {font-size:10px;margin-top:7px;opacity:.9;}
+    .stats {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin:17px 0 20px;}
+    .stat {min-width:0;background:var(--surface);border:1px solid var(--line);padding:20px 19px;border-radius:15px;box-shadow:var(--shadow);}
+    .stat-top {display:flex;justify-content:space-between;align-items:center;gap:8px;color:var(--muted);font-size:12px;font-weight:650;}
+    .icon-tile {width:30px;height:30px;display:grid;place-items:center;background:var(--blueWash);color:var(--blue);border-radius:10px;}
+    .icon-tile svg {width:16px;height:16px;}
+    .stat strong {font-size:25px;display:block;margin:12px 0 2px;letter-spacing:-.9px;white-space:nowrap;}
+    .stat small {color:var(--muted);font-size:10px;}
+    .dashboard-grid {display:grid;grid-template-columns:minmax(0,1.65fr) minmax(275px,1fr);gap:19px;align-items:start;}
+    .stack {display:flex;flex-direction:column;gap:19px;min-width:0;}
+    .panel {background:var(--surface);border:1px solid var(--line);border-radius:17px;padding:22px;box-shadow:var(--shadow);}
+    .panel-head {display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:18px;}
+    .panel-head h3 {font-size:15px;margin:0;font-weight:800;}
+    .panel-head small {color:var(--muted);font-size:11px;}
+    .text-btn {border:0;background:none;color:var(--blue);font-size:11px;font-weight:700;display:flex;align-items:center;gap:4px;padding:5px;}
+    .task-list {display:flex;flex-direction:column;gap:0;}
+    .task {display:flex;align-items:center;gap:12px;padding:13px 2px;border-bottom:1px solid var(--line);}
+    .task:last-child {border-bottom:0;}
+    .task-check {width:20px;height:20px;border-radius:7px;border:1.8px solid #cbd4e6;background:var(--surface);display:grid;place-items:center;flex-shrink:0;padding:0;color:white;}
+    .task-check.done {background:#48be9f;border-color:#48be9f;}
+    .task-check svg {width:13px;height:13px;}
+    .task-content {min-width:0;flex:1;}
+    .task-title {font-size:12px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+    .task-title.done {text-decoration:line-through;color:var(--muted);font-weight:500;}
+    .task-meta {font-size:10px;color:var(--muted);margin-top:6px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;}
+    .subject-dot {width:6px;height:6px;border-radius:50%;display:inline-block;margin-right:4px;vertical-align:1px;}
+    .tag {display:inline-block;padding:4px 8px;border-radius:6px;font-size:10px;font-weight:700;background:var(--surface2);color:var(--muted);white-space:nowrap;}
+    .tag.high {color:#d98147;background:#fff1e3;}
+    .dark .tag.high {background:#4a382b;color:#f6ae7d;}
+    .task-action {padding:7px;border:1px solid var(--line);border-radius:8px;background:var(--surface2);color:var(--muted);display:grid;place-items:center;flex-shrink:0;}
+    .task-action svg {width:13px;height:13px;}
+    .empty {color:var(--muted);text-align:center;padding:26px 5px;font-size:12px;}
+    .cal-grid {display:grid;grid-template-columns:repeat(7,1fr);gap:6px;text-align:center;}
+    .cal-grid .wday {color:var(--muted);font-size:10px;margin-bottom:8px;}
+    .cal-grid .day {font-size:11px;border-radius:9px;padding:9px 0;min-width:0;color:var(--ink);background:var(--surface2);position:relative;}
+    .cal-grid .day.today {background:var(--blue);color:white;font-weight:800;}
+    .cal-grid .day.dot:after {content:"";position:absolute;bottom:3px;left:calc(50% - 2px);width:4px;height:4px;border-radius:50%;background:#5bcba8;}
+    .cal-grid .day.today.dot:after {background:white;}
+    .calendar-footer {font-size:11px;color:var(--muted);display:flex;align-items:center;gap:7px;margin-top:17px;}
+    .hint {background:var(--purpleWash);border-radius:12px;padding:15px;display:flex;gap:11px;}
+    .hint-icon {height:29px;width:29px;flex-shrink:0;border-radius:9px;background:#dcd3ff;color:#775bc6;display:grid;place-items:center;}
+    .dark .hint-icon {background:#514677;color:#d5c4ff;}
+    .hint-icon svg {width:16px;height:16px;}
+    .hint strong {font-size:12px;display:block;margin:1px 0 6px;}
+    .hint p {font-size:11px;line-height:1.7;margin:0;color:var(--muted);}
+    .hint small {display:block;color:var(--muted);font-size:10px;margin-top:10px;}
+    .chart {display:flex;align-items:flex-end;gap:12px;height:110px;border-bottom:1px solid var(--line);padding:5px 10px 0;}
+    .chart-col {display:flex;align-items:center;justify-content:flex-end;flex-direction:column;height:100%;flex:1;gap:7px;}
+    .bar {width:100%;max-width:28px;border-radius:8px 8px 0 0;background:#dce3fb;min-height:7px;}
+    .bar.current {background:linear-gradient(180deg,#849bfa,#5778e7);}
+    .chart-col span {font-size:10px;color:var(--muted);position:relative;top:19px;}
+    .chart-footer {margin-top:29px;color:var(--muted);font-size:10px;}
+    .plan-toolbar {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:18px;}
+    .segmented {display:inline-flex;align-items:center;border:1px solid var(--line);background:var(--surface);border-radius:11px;padding:4px;gap:3px;}
+    .segmented button {border:0;background:none;color:var(--muted);padding:9px 15px;border-radius:8px;font-size:12px;font-weight:650;}
+    .segmented button.active {background:var(--blueWash);color:var(--blue);}
+    .plan-summary {background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:21px 22px;margin-bottom:18px;display:flex;gap:25px;align-items:center;justify-content:space-between;}
+    .plan-summary strong {font-size:15px;}
+    .plan-summary p {font-size:11px;color:var(--muted);margin:7px 0 0;line-height:1.7;}
+    .progress-wrap {width:210px;max-width:38%;}
+    .progress-label {display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin-bottom:9px;}
+    .track {height:8px;background:var(--track);border-radius:8px;overflow:hidden;}
+    .fill {height:100%;background:linear-gradient(90deg,#6584f3,#65b6e9);border-radius:8px;transition:width .2s;}
+    .weekday-list {display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;margin-bottom:20px;}
+    .weekday {border:1px solid var(--line);border-radius:12px;background:var(--surface);padding:13px 7px;text-align:center;color:var(--muted);font-size:10px;}
+    .weekday strong {display:block;font-size:17px;color:var(--ink);margin:6px 0;}
+    .weekday.active {background:var(--blueWash);border-color:var(--blue);color:var(--blue);}
+    .weekday.active strong {color:var(--blue);}
+    .weekday small {font-size:9px;}
+    .plan-grid {display:grid;grid-template-columns:minmax(0,1.6fr) minmax(285px,1fr);gap:19px;}
+    .subject-header {display:flex;align-items:center;gap:9px;margin:18px 0 3px;font-size:12px;font-weight:750;}
+    .subject-header:first-child {margin-top:0;}
+    .subject-header .subject-dot {width:9px;height:9px;}
+    .subject-header small {font-size:10px;color:var(--muted);margin-left:auto;font-weight:500;}
+    .flex-task {display:flex;align-items:center;gap:12px;padding:13px 6px;border-bottom:1px solid var(--line);}
+    .flex-task:last-child {border-bottom:0;}
+    .inline-actions {display:flex;align-items:center;gap:3px;}
+    .icon-button {border:0;background:transparent;color:var(--muted);padding:5px;border-radius:7px;display:grid;place-items:center;}
+    .icon-button:hover {background:var(--surface2);color:var(--blue);}
+    .icon-button svg {width:15px;height:15px;}
+    .time-slot {display:grid;grid-template-columns:60px 1fr;gap:14px;position:relative;padding:0 0 17px;}
+    .time-slot:before {content:"";position:absolute;left:66px;top:28px;bottom:-4px;width:1px;background:var(--line);}
+    .time-slot:last-child:before {display:none;}
+    .slot-time {font-size:10px;color:var(--muted);font-weight:700;padding-top:14px;}
+    .slot-card {border:1px solid var(--line);border-left:4px solid var(--slot-color);border-radius:11px;padding:13px 15px;background:var(--surface2);position:relative;}
+    .slot-card strong {display:block;font-size:12px;margin-bottom:7px;}
+    .slot-card small {font-size:10px;color:var(--muted);}
+    .slot-top {display:flex;align-items:center;justify-content:space-between;gap:10px;}
+    .plan-tip {border:1px dashed var(--line);border-radius:12px;padding:17px;display:flex;gap:11px;margin-top:14px;color:var(--muted);font-size:11px;line-height:1.7;}
+    .plan-tip svg {width:17px;height:17px;color:var(--blue);flex-shrink:0;}
+    .metric-row {display:flex;justify-content:space-between;margin:16px 0;font-size:11px;color:var(--muted);}
+    .metric-row strong {color:var(--ink);font-size:12px;}
+    .modal-backdrop {position:fixed;inset:0;background:rgba(17,25,48,.50);display:grid;place-items:center;padding:20px;z-index:100;backdrop-filter:blur(3px);}
+    .modal {background:var(--surface);color:var(--ink);width:min(475px,100%);border-radius:18px;padding:24px;box-shadow:0 20px 85px rgba(0,0,0,.2);border:1px solid var(--line);}
+    .modal-header {display:flex;align-items:center;justify-content:space-between;margin-bottom:7px;}
+    .modal h3 {margin:0;font-size:19px;}
+    .modal .desc {font-size:11px;color:var(--muted);line-height:1.7;margin:0 0 22px;}
+    .field {display:flex;flex-direction:column;gap:7px;margin-bottom:15px;}
+    .field label {font-size:11px;font-weight:700;}
+    .field input,.field select {width:100%;background:var(--input);color:var(--ink);border:1px solid var(--line);padding:11px 12px;border-radius:10px;font-size:12px;outline:none;}
+    .field input:focus,.field select:focus {border-color:var(--blue);box-shadow:0 0 0 3px var(--blueWash);}
+    .field-row {display:grid;grid-template-columns:1fr 1fr;gap:13px;}
+    .modal-footer {display:flex;justify-content:flex-end;gap:9px;margin-top:20px;}
+    .error {font-size:11px;color:#dd6b64;margin:8px 0;min-height:15px;}
+    .focus-timer {font-size:48px;font-weight:800;letter-spacing:1px;text-align:center;margin:25px 0 15px;font-variant-numeric:tabular-nums;}
+    .focus-sub {text-align:center;color:var(--muted);font-size:12px;}
+    .focus-controls {display:flex;justify-content:center;gap:10px;margin-top:26px;}
+    .toast {position:fixed;right:24px;bottom:24px;z-index:200;background:#273449;color:#fff;padding:13px 17px;font-size:12px;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.2);}
+    .dark .toast {background:#f1f5ff;color:#1d2739;}
+    .section-grid {display:grid;grid-template-columns:minmax(0,1.55fr) minmax(260px,1fr);gap:19px;align-items:start;}
+    .focus-stage {text-align:center;padding:35px 20px;background:var(--blueWash);border:1px solid var(--line);border-radius:17px;}
+    .focus-stage .timer-large {font-weight:800;font-size:63px;letter-spacing:1px;font-variant-numeric:tabular-nums;line-height:1.1;margin:18px 0 14px;color:var(--blue);}
+    .focus-stage p {font-size:12px;color:var(--muted);margin:0 0 24px;}
+    .focus-stage .focus-controls {margin:16px 0 0;}
+    .form-control {padding:11px 12px;border:1px solid var(--line);border-radius:10px;background:var(--input);color:var(--ink);font-size:12px;max-width:100%;}
+    .form-control.full {width:100%;}
+    textarea.form-control {font-family:inherit;resize:vertical;min-height:86px;line-height:1.6;}
+    .note-filters {display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 17px;}
+    .note-filters .search {flex:1;min-width:170px;}
+    .note-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;}
+    .note-card {border:1px solid var(--line);background:var(--surface);padding:18px;border-radius:14px;display:flex;flex-direction:column;gap:11px;transition:.15s;}
+    .note-card:hover {border-color:var(--blue);box-shadow:var(--shadow);}
+    .note-card h4 {font-size:13px;line-height:1.5;margin:0;}
+    .note-card p {font-size:11px;color:var(--muted);line-height:1.75;margin:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;}
+    .note-card .note-foot {display:flex;align-items:center;gap:8px;justify-content:space-between;margin-top:auto;}
+    .note-type {font-size:10px;color:var(--blue);background:var(--blueWash);padding:5px 9px;border-radius:7px;font-weight:700;}
+    .note-tags {font-size:10px;color:var(--muted);}
+    .cal-month {display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:7px;}
+    .cal-month .day-head {text-align:center;color:var(--muted);font-size:11px;padding:7px;}
+    .cal-month .month-day {min-height:78px;border:1px solid var(--line);background:var(--surface2);border-radius:10px;text-align:left;padding:10px;color:var(--ink);font-size:11px;display:flex;flex-direction:column;align-items:flex-start;gap:9px;}
+    .cal-month .month-day.active {border-color:var(--blue);box-shadow:0 0 0 2px var(--blueWash);}
+    .cal-month .month-day.today {color:var(--blue);font-weight:800;}
+    .cal-month .month-day .heat-dot {height:7px;border-radius:4px;background:var(--blue);opacity:.2;width:22px;}
+    .cal-month .month-day .heat-dot.used {opacity:.85;}
+    .calendar-key {display:flex;align-items:center;gap:6px;font-size:10px;color:var(--muted);margin-top:14px;}
+    .stat-chart {display:flex;align-items:flex-end;gap:14px;height:185px;border-bottom:1px solid var(--line);padding:15px 10px 0;}
+    .stat-chart .daybar {flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;height:100%;position:relative;gap:6px;}
+    .stat-chart .daybar .value {font-size:10px;color:var(--muted);white-space:nowrap;}
+    .stat-chart .daybar .barfill {width:100%;max-width:33px;min-height:4px;background:linear-gradient(180deg,#91a5ff,#5878ea);border-radius:7px 7px 0 0;}
+    .stat-chart .daybar .axis {position:absolute;top:calc(100% + 8px);font-size:10px;color:var(--muted);}
+    .subject-meter {display:grid;grid-template-columns:43px 1fr 42px;gap:11px;align-items:center;margin:16px 0;font-size:11px;}
+    .subject-meter .meter {height:9px;background:var(--track);border-radius:6px;overflow:hidden;}
+    .subject-meter .meter span {display:block;height:100%;border-radius:6px;}
+    .settings-row {display:flex;align-items:center;justify-content:space-between;gap:22px;padding:19px 0;border-bottom:1px solid var(--line);}
+    .settings-row:last-child {border:0;}
+    .settings-row strong {font-size:12px;}
+    .settings-row p {font-size:11px;line-height:1.7;color:var(--muted);margin:6px 0 0;}
+    .settings-row .switch {accent-color:var(--blue);width:17px;height:17px;}
+    .assistant-chat {display:flex;flex-direction:column;gap:13px;min-height:290px;padding:16px;border-radius:14px;background:var(--surface2);}
+    .message {max-width:86%;padding:13px 16px;border-radius:12px;font-size:12px;line-height:1.75;white-space:pre-line;}
+    .message.assistant {background:var(--surface);border:1px solid var(--line);align-self:flex-start;}
+    .message.user {background:var(--blue);color:white;align-self:flex-end;}
+    .disclaimer {display:flex;align-items:flex-start;gap:9px;color:var(--muted);font-size:11px;line-height:1.7;background:var(--surface2);border-radius:10px;padding:12px;}
+    .disclaimer svg {color:var(--blue);flex-shrink:0;width:16px;height:16px;}
+    .file-input {display:none;}
+    @media(max-width:1100px) { .sidebar{width:190px}.view{padding:25px}.topbar{padding:0 25px}.hero-right{display:none}.stats{gap:10px}.stat{padding:16px}.dashboard-grid,.plan-grid{grid-template-columns:1fr}.stack:last-child{display:grid;grid-template-columns:1fr 1fr;align-items:start}.stack:last-child .panel:last-child{grid-column:span 2}.brand-name{font-size:17px} }
+    @media(max-width:1100px) { .section-grid{grid-template-columns:1fr;} }
+    @media(max-width:900px) { .stats{grid-template-columns:repeat(2,1fr)}.sidebar{width:165px;padding-left:8px;padding-right:8px}.nav-button{padding:11px 9px;gap:8px}.brand{padding-left:6px}.view{padding:23px 19px}.topbar{padding:0 19px}.top-actions .today-date{display:none}.stack:last-child{display:flex}.hero{padding:25px}.hero h2{font-size:21px}.note-grid{grid-template-columns:1fr}.focus-stage .timer-large{font-size:48px}.cal-month .month-day{min-height:60px;padding:7px;} }
+  </style>
+</head>
+<body>
+  <div class="app" id="app">
+    <div class="titlebar">
+      <div class="window-id"><span class="tiny-logo"></span>StudyFlow <span style="font-weight:400;color:var(--muted)">/ 桌面开发版</span></div>
+      <div class="titlebar-right"><span>Windows · v0.5</span><span class="demo-mark">本地演示数据</span></div>
+    </div>
+    <div class="frame">
+      <aside class="sidebar">
+        <div class="brand"><div class="brand-icon">S</div><div><div class="brand-name">StudyFlow</div><div class="brand-sub">研 途 学 习 助 手</div></div></div>
+        <div><div class="menu-label">学习空间</div><div class="nav" id="nav"></div></div>
+        <div><div class="menu-label">更多功能</div><div class="nav" id="nav-more"></div></div>
+        <div class="side-bottom"><button class="theme-switch" data-action="theme" id="theme-button"></button><div class="profile"><div class="avatar">明</div><div><strong>明宇 · 演示用户</strong><small>2028 考研计划</small></div></div></div>
+      </aside>
+      <main class="main"><header class="topbar"><div class="breadcrumbs"><span>工作台</span><span class="muted">/</span><span id="page-label">今日总览</span></div><div class="top-actions"><span class="today-date" id="top-date"></span><span class="sync-status"><span class="live-dot"></span>本地演示 · 未登录</span></div></header><div class="view" id="view"></div></main>
+    </div>
+    <div id="modal-root"></div><div id="toast-root"></div>
+  </div>
+  <script>
+    const paths = {
+      home:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/>',
+      calendar:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/>',
+      timer:'<circle cx="12" cy="13" r="8"/><path d="M12 13V9m-3-7h6M18 5l2 2"/>',
+      notebook:'<rect x="5" y="3" width="15" height="18" rx="2"/><path d="M9 3v18M12 8h5M12 12h5"/>',
+      chart:'<path d="M3 3v18h18M7 16l4-5 4 3 5-8"/>',
+      robot:'<rect x="4" y="7" width="16" height="13" rx="3"/><path d="M12 7V3m-3 0h6M8 14h.01M16 14h.01M9 18h6"/>',
+      settings:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M4.93 4.93l2.12 2.12m9.9 9.9 2.12 2.12M2 12h3m14 0h3M4.93 19.07l2.12-2.12m9.9-9.9 2.12-2.12"/>',
+      moon:'<path d="M20.8 14A9 9 0 0 1 10 3.2 9 9 0 1 0 20.8 14Z"/>',sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/>',
+      plus:'<path d="M12 5v14M5 12h14"/>',check:'<path d="m5 12 4 4L19 6"/>',right:'<path d="M5 12h14m-6-6 6 6-6 6"/>',
+      clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',flame:'<path d="M12 22c5 0 8-3.6 8-8 0-3-2-5-3-6-.5 3-2 4-3 4 0-5-2-8-5-10 0 4-1 6-3 9-1 1.5-2 3-2 5 0 3.7 3.4 6 8 6Z"/>',
+      target:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',sparkle:'<path d="m12 3 1.7 6.3L20 11l-6.3 1.7L12 19l-1.7-6.3L4 11l6.3-1.7L12 3Zm7 13 .8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16Z"/>',
+      play:'<path d="m8 5 11 7-11 7V5Z"/>',pause:'<path d="M8 5v14M16 5v14"/>',close:'<path d="M18 6 6 18M6 6l12 12"/>',up:'<path d="m6 15 6-6 6 6"/>',down:'<path d="m6 9 6 6 6-6"/>',info:'<circle cx="12" cy="12" r="10"/><path d="M12 11v6m0-10h.01"/>',reset:'<path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"/>'
+    };
+    const icon=(name,size=18)=>`<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name]||paths.info}</svg>`;
+    const palette={数学:'#6d86f3',英语:'#f5a85a', '408':'#56b9a0',政治:'#b28beb'};
+    const subjects=['数学','英语','408','政治'];
+    const weekdayNames=['周日','周一','周二','周三','周四','周五','周六'];
+    const pad=n=>String(n).padStart(2,'0');
+    const iso=date=>`${date.getFullYear()}-${pad(date.getMonth()+1)}-${pad(date.getDate())}`;
+    const today=new Date(); const todayIso=iso(today);
+    const offsetDay=delta=>{const d=new Date(today.getFullYear(),today.getMonth(),today.getDate()+delta);return iso(d);};
+    const seedTasks=[
+      {id:1,title:'高数强化：定积分专题',subject:'数学',minutes:90,done:true,actual:100,priority:'高',start:'08:00',end:'09:30',due:todayIso},
+      {id:2,title:'单词复习 50 个',subject:'英语',minutes:30,done:true,actual:25,priority:'中',start:'09:40',end:'10:10',due:todayIso},
+      {id:3,title:'数据结构：链表应用题',subject:'408',minutes:60,done:true,actual:55,priority:'高',start:'10:30',end:'11:30',due:todayIso},
+      {id:4,title:'阅读理解精练 2 篇',subject:'英语',minutes:50,done:false,actual:0,priority:'中',start:'14:00',end:'14:50',due:todayIso},
+      {id:5,title:'计算机网络：TCP 机制',subject:'408',minutes:60,done:false,actual:0,priority:'高',start:'15:10',end:'16:10',due:todayIso},
+      {id:6,title:'史纲第一章框架梳理',subject:'政治',minutes:40,done:false,actual:0,priority:'低',start:'19:00',end:'19:40',due:todayIso}
+    ];
+    const seedNotes=[
+      {id:101,type:'mistake',subject:'数学',title:'定积分换元时遗漏上下限',content:'遇到复合函数换元，新的积分上下限必须随着变量变化；做完后检查符号和区间。',reason:'换元后仍使用原来的积分上下限。',tags:'高数,定积分',reviewed:false,updated:todayIso},
+      {id:102,type:'note',subject:'408',title:'TCP 三次握手与四次挥手',content:'三次握手用于建立连接并同步序列号；关闭连接的两个方向可以分别结束。',reason:'',tags:'计算机网络,TCP',reviewed:true,updated:offsetDay(-1)},
+      {id:103,type:'mistake',subject:'英语',title:'长难句主干分析',content:'先找谓语动词与主干，再还原从句修饰关系，避免根据局部词汇误解整句。',reason:'把定语从句误判为主句。',tags:'阅读,语法',reviewed:false,updated:offsetDay(-2)}
+    ];
+    const seedSessions=[...([70,110,95,150,125,85].map((minutes,i)=>({id:200+i,taskId:null,subject:subjects[i%4],date:offsetDay(i-6),minutes}))),{id:206,taskId:1,subject:'数学',date:todayIso,minutes:100},{id:207,taskId:2,subject:'英语',date:todayIso,minutes:25},{id:208,taskId:3,subject:'408',date:todayIso,minutes:55}];
+    const KEY='studyflow-demo-v2';
+    const defaultSettings={reminderTime:'10:00',reminderEnabled:true,autoStart:false,threshold:15};
+    function load(){
+      let raw=null;
+      try{raw=JSON.parse(localStorage.getItem(KEY)||'null');if(!raw)raw=JSON.parse(localStorage.getItem('studyflow-demo-v1')||'null');}catch(e){}
+      return{tasks:Array.isArray(raw?.tasks)?raw.tasks:[],notes:Array.isArray(raw?.notes)?raw.notes:[],sessions:Array.isArray(raw?.sessions)?raw.sessions:[],checkins:Array.isArray(raw?.checkins)?raw.checkins:[],settings:{...defaultSettings,...(raw?.settings||{})},theme:raw?.theme||'light',page:raw?.page||'home',mode:raw?.mode||'flex',filter:raw?.filter||'全部',selectedDate:raw?.selectedDate||todayIso,examDate:raw?.examDate||'',calendarMonth:raw?.calendarMonth||todayIso.slice(0,7),calendarDate:raw?.calendarDate||todayIso,noteType:raw?.noteType||'all',noteQuery:raw?.noteQuery||'',advice:raw?.advice||'',statsRange:raw?.statsRange||'week',focusDraft:raw?.focusDraft&&typeof raw.focusDraft==='object'?raw.focusDraft:null,profile:raw?.profile&&typeof raw.profile==='object'?raw.profile:{nickname:'考研同学',examYear:2028},cloudConfig:raw?.cloudConfig||null};
+    }
+    let state=load();
+    let desktopReady=false;
+    let hostReady=false;
+    const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(state));}catch(e){}syncDesktopState();};
+    const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    const prettyDate=d=>new Date(d+'T12:00:00').toLocaleDateString('zh-CN',{month:'long',day:'numeric'});
+    const minutesText=n=>`${Math.floor(n/60)}小时${pad(n%60)}分`;
+    const getDayTasks=d=>state.tasks.filter(t=>t.due===d);
+    const counts=()=>({all:getDayTasks(todayIso).length,done:getDayTasks(todayIso).filter(t=>t.done).length,minutes:studyMinutes(todayIso)});
+    const percentage=()=>{let c=counts();return c.all?Math.round(c.done/c.all*100):0;};
+    const dot=subject=>`<span class="subject-dot" style="background:${palette[subject]||'#8b95a8'}"></span>`;
+    const pageNav=[['home','home','今日总览'],['plan','calendar','学习计划'],['focus','timer','专注计时'],['notes','notebook','错题与笔记'],['calendar','calendar','学习日历']];
+    const futureNav=[['stats','chart','数据统计'],['ai','robot','AI 学习助手'],['settings','settings','设置与数据']];
+    function renderChrome(){
+      document.getElementById('app').classList.toggle('dark',state.theme==='dark');
+      document.getElementById('nav').innerHTML=pageNav.map(([id,ic,title])=>`<button class="nav-button ${state.page===id?'active':''}" data-action="nav" data-page="${id}">${icon(ic)}${title}</button>`).join('');
+      document.getElementById('nav-more').innerHTML=futureNav.map(([id,ic,title])=>`<button class="nav-button ${state.page===id?'active':''}" data-action="nav" data-page="${id}">${icon(ic)}${title}</button>`).join('');
+      document.getElementById('theme-button').innerHTML=`${icon(state.theme==='light'?'moon':'sun')} ${state.theme==='light'?'切换深色主题':'切换浅色主题'} <span class="theme-pill">${state.theme==='light'?'浅色':'深色'}</span>`;
+      document.getElementById('page-label').textContent=[...pageNav,...futureNav].find(item=>item[0]===state.page)?.[2]||'今日总览';
+      document.getElementById('top-date').textContent=`${today.getFullYear()}年${today.getMonth()+1}月${today.getDate()}日 · ${weekdayNames[today.getDay()]}`;
+    }
+    function taskMarkup(t,small=false){return `<div class="task"><button class="task-check ${t.done?'done':''}" aria-label="${t.done?'取消完成':'标记完成'} ${esc(t.title)}" data-action="toggle" data-id="${t.id}">${t.done?icon('check',13):''}</button><div class="task-content"><div class="task-title ${t.done?'done':''}">${esc(t.title)}</div><div class="task-meta"><span>${dot(t.subject)}${esc(t.subject)}</span><span>${icon('clock',11)} ${t.minutes} 分钟</span>${t.priority==='高'&&!small?'<span class="tag high">高优先级</span>':''}</div></div>${t.done?'<span class="tag">已完成</span>':`<button class="task-action" data-action="focus" data-id="${t.id}" aria-label="开始专注">${icon('play',14)}</button>`}</div>`;}
+    function dateHeader(){return `${today.getMonth()+1}月${today.getDate()}日 · ${weekdayNames[today.getDay()]}`;}
+    function getExam(){if(!state.examDate)return '设置目标考试日期';let days=Math.ceil((new Date(state.examDate+'T12:00:00')-new Date(todayIso+'T12:00:00'))/86400000);return days>=0?`距离目标考试还有 ${days} 天`:'目标考试日期已过，请更新';}
+    function calendarMarkup(){let first=new Date(today.getFullYear(),today.getMonth(),1);let weekday=(first.getDay()+6)%7;let count=new Date(today.getFullYear(),today.getMonth()+1,0).getDate();let cells=Array.from({length:weekday},()=>'<span></span>');for(let d=1;d<=count;d++){let key=iso(new Date(today.getFullYear(),today.getMonth(),d));cells.push(`<div class="day ${key===todayIso?'today':''} ${isStudyDay(key)?'dot':''}">${d}</div>`);}return `<div class="cal-grid">${['一','二','三','四','五','六','日'].map(x=>`<div class="wday">${x}</div>`).join('')}${cells.join('')}</div>`;}
+    function dashboard(){const c=counts(),p=percentage();const monday=new Date(today.getFullYear(),today.getMonth(),today.getDate()-(today.getDay()+6)%7);const week=Array.from({length:7},(_,i)=>{const d=new Date(monday);d.setDate(monday.getDate()+i);return{label:['一','二','三','四','五','六','日'][i],date:iso(d),minutes:studyMinutes(iso(d))};});const top=Math.max(1,...week.map(d=>d.minutes));const hour=new Date().getHours();const greeting=hour<11?'早上好':hour<14?'中午好':hour<19?'下午好':'晚上好';return `<div class="page-heading"><div><div class="eyebrow">YOUR STUDY DASHBOARD</div><h1>今日总览</h1><p class="subtitle">${dateHeader()} · 你的努力，都在被认真记录。</p></div><div class="actions"><button class="btn" data-action="reset">${icon('reset')}重置演示</button><button class="btn primary" data-action="add">${icon('plus')}新建学习任务</button></div></div>
+      <div class="hero"><div><div class="hero-kicker">为 2028 考研而努力</div><h2>${greeting}，明宇 ✨<br>今天也在稳稳地向目标靠近。</h2><p>${esc(getExam())} · 先完成最重要的一件事，再安排下一件。</p><button class="btn" data-action="${state.examDate?'nav':'target'}" data-page="plan">${state.examDate?'查看今日计划':'设置考试日期'} ${icon('right',14)}</button></div><div class="hero-right"><div class="ring" style="--progress:${p}"><div class="ring-inner"><strong>${p}%</strong><span>今日任务完成</span></div></div></div></div>
+      <div class="stats"><div class="stat"><div class="stat-top">今日学习时长<span class="icon-tile">${icon('clock')}</span></div><strong>${minutesText(c.minutes)}</strong><small>依据演示计时记录</small></div><div class="stat"><div class="stat-top">已完成任务<span class="icon-tile">${icon('check')}</span></div><strong>${c.done}<span style="font-size:15px;color:var(--muted)"> / ${c.all}</span></strong><small>今日清单完成率 ${p}%</small></div><div class="stat"><div class="stat-top">连续打卡<span class="icon-tile">${icon('flame')}</span></div><strong>${studyStreak()} <span style="font-size:14px">天</span></strong><small>含演示历史记录</small></div><div class="stat"><div class="stat-top">待完成任务<span class="icon-tile">${icon('target')}</span></div><strong>${c.all-c.done} <span style="font-size:14px">项</span></strong><small>循序渐进，不必着急</small></div></div>
+      <div class="dashboard-grid"><div class="stack"><section class="panel"><div class="panel-head"><div><h3>今日学习清单</h3><small>先做一件，再做下一件</small></div><button class="text-btn" data-action="nav" data-page="plan">查看完整计划 ${icon('right',13)}</button></div><div class="task-list">${getDayTasks(todayIso).length?getDayTasks(todayIso).map(t=>taskMarkup(t)).join(''):'<div class="empty">今天还没有任务，点击右上角创建一项吧。</div>'}</div></section><section class="panel"><div class="panel-head"><h3>本周学习趋势</h3><small>本地计时记录</small></div><div class="chart">${week.map(d=>`<div class="chart-col"><div class="bar ${d.date===todayIso?'current':''}" style="height:${d.minutes?Math.max(6,Math.round(d.minutes/top*100)):0}%" title="${d.minutes} 分钟"></div><span>${d.label}</span></div>`).join('')}</div><div class="chart-footer">包含演示历史记录；新增专注时间会自动更新统计</div></section></div>
+      <div class="stack"><section class="panel"><div class="panel-head"><h3>${today.getFullYear()}年 ${today.getMonth()+1}月</h3><small>学习日历</small></div>${calendarMarkup()}<div class="calendar-footer">${icon('flame',15)} 已坚持 ${studyStreak()} 天 · 含演示记录</div></section><section class="panel"><div class="panel-head"><h3>智能学习提示</h3><small>规则示例</small></div><div class="hint"><div class="hint-icon">${icon('sparkle')}</div><div><strong>今天还有 ${c.all-c.done} 项任务待完成</strong><p>可以优先处理高优先级任务，再安排剩余时间。正式版本将基于你的实际记录提供建议。</p><small>仅规则演示 · 未调用 AI 模型</small></div></div></section></div></div>`;}
+    function weekMarkup(){let start=new Date(state.selectedDate+'T12:00:00');start.setDate(start.getDate()-(start.getDay()+6)%7);return Array.from({length:7},(_,i)=>{let d=new Date(start);d.setDate(start.getDate()+i);let key=iso(d);let n=getDayTasks(key).length;return `<button class="weekday ${state.selectedDate===key?'active':''}" data-action="day" data-date="${key}">${['周一','周二','周三','周四','周五','周六','周日'][i]}<strong>${d.getDate()}</strong><small>${n?`${n} 项任务`:'暂无任务'}</small></button>`;}).join('');}
+    function plan(){let tasks=getDayTasks(state.selectedDate);let done=tasks.filter(t=>t.done).length;let pct=tasks.length?Math.round(done/tasks.length*100):0;let grouped=subjects.map(s=>({s,items:tasks.filter(t=>t.subject===s&& (state.filter==='全部'||state.filter===s))})).filter(g=>g.items.length);let fixed=tasks.filter(t=>t.start&&t.end).sort((a,b)=>a.start.localeCompare(b.start));const selectedDateLabel=prettyDate(state.selectedDate);
+      return `<div class="page-heading"><div><div class="eyebrow">YOUR STUDY PLANNER</div><h1>学习计划</h1><p class="subtitle">时间由你掌控，进度由你决定。灵活和固定模式随时切换。</p></div><div class="actions"><button class="btn" data-action="target">${icon('target')}目标日期</button><button class="btn primary" data-action="add">${icon('plus')}新建任务</button></div></div>
+      <div class="plan-toolbar"><div class="segmented"><button class="${state.mode==='flex'?'active':''}" data-action="mode" data-mode="flex">${icon('notebook',14)} 灵活任务</button><button class="${state.mode==='fixed'?'active':''}" data-action="mode" data-mode="fixed">${icon('calendar',14)} 固定时间表</button></div><span class="subtitle">切换模式不会删除学习记录或任务</span></div>
+      <div class="plan-summary"><div><strong>${selectedDateLabel} 的复习计划</strong><p>${state.mode==='flex'?'不固定开始时间，按优先级与学习量灵活安排。':'为任务设置具体时间段，时间冲突会提醒你。'}</p></div><div class="progress-wrap"><div class="progress-label"><span>任务完成进度</span><b>${done} / ${tasks.length}</b></div><div class="track"><div class="fill" style="width:${pct}%"></div></div></div></div>
+      <div class="weekday-list">${weekMarkup()}</div><div class="plan-grid"><section class="panel"><div class="panel-head"><h3>${state.mode==='flex'?'灵活任务清单':'固定时间安排'}</h3><small>${selectedDateLabel} · ${tasks.length} 项任务</small></div>
+      ${state.mode==='flex'?`<div class="segmented" style="margin-bottom:9px">${['全部',...subjects].map(s=>`<button class="${state.filter===s?'active':''}" data-action="filter" data-filter="${s}" style="padding:7px 10px">${s}</button>`).join('')}</div><div>${grouped.map(g=>`<div class="subject-header">${dot(g.s)}${g.s}<small>${g.items.length} 项任务</small></div>${g.items.map(t=>`<div class="flex-task"><button class="task-check ${t.done?'done':''}" data-action="toggle" data-id="${t.id}" aria-label="切换完成状态">${t.done?icon('check',13):''}</button><div class="task-content"><div class="task-title ${t.done?'done':''}">${esc(t.title)}</div><div class="task-meta"><span>${t.minutes} 分钟</span><span>${t.priority}优先级</span></div></div><div class="inline-actions"><button class="icon-button" data-action="move" data-id="${t.id}" data-dir="up" title="上移">${icon('up')}</button><button class="icon-button" data-action="move" data-id="${t.id}" data-dir="down" title="下移">${icon('down')}</button></div></div>`).join('')}`).join('')||'<div class="empty">这一天没有符合筛选条件的任务。</div>'}</div>`:`<div>${fixed.length?fixed.map(t=>`<div class="time-slot"><div class="slot-time">${t.start}</div><div class="slot-card" style="--slot-color:${palette[t.subject]}"><div class="slot-top"><strong>${esc(t.title)}</strong><button class="task-check ${t.done?'done':''}" data-action="toggle" data-id="${t.id}" aria-label="切换完成状态">${t.done?icon('check',13):''}</button></div><small>${t.start} - ${t.end} · ${esc(t.subject)} · ${t.minutes} 分钟</small></div></div>`).join(''):'<div class="empty">当前没有固定时段，点击新建任务可以安排时间。</div>'}${tasks.filter(t=>!t.start).length?`<div class="plan-tip">${icon('info')}另有 ${tasks.filter(t=>!t.start).length} 项任务尚未设置具体时间，可在灵活模式查看。</div>`:''}</div>`}</section>
+      <div class="stack"><section class="panel"><div class="panel-head"><h3>学习负荷分析</h3><small>本日安排</small></div><div class="metric-row"><span>预计学习时长</span><strong>${minutesText(tasks.reduce((n,t)=>n+t.minutes,0))}</strong></div><div class="metric-row"><span>已完成任务</span><strong>${done} 项</strong></div><div class="metric-row"><span>待完成任务</span><strong>${tasks.length-done} 项</strong></div><div class="progress-label"><span>完成率</span><b>${pct}%</b></div><div class="track"><div class="fill" style="width:${pct}%"></div></div></section><section class="panel"><div class="panel-head"><h3>两种计划模式</h3></div><div class="hint"><div class="hint-icon">${icon('sparkle')}</div><div><strong>${state.mode==='flex'?'更适合空闲时间不规律的你':'更适合有固定作息的你'}</strong><p>${state.mode==='flex'?'每天只确定完成什么，不要求每项任务几点开始。':'为每项任务安排时间，新增任务时自动检测时段冲突。'}</p></div></div><div class="plan-tip">${icon('info')}此页面使用演示数据。正式发布时计划、计时和同步记录将按账号安全保存。</div></section></div></div>`;}
+    function studyMinutes(day,subject){return state.sessions.filter(s=>s.date===day&&(!subject||s.subject===subject)).reduce((sum,s)=>sum+s.minutes,0);}
+    function isStudyDay(day){return state.checkins.includes(day)||getDayTasks(day).some(t=>t.done)||studyMinutes(day)>=Math.max(1,state.settings.threshold);}
+    function studyStreak(){let n=0;for(let i=0;i<365;i++){let d=offsetDay(-i);if(isStudyDay(d))n++;else if(i!==0)break;else if(!isStudyDay(offsetDay(-1)))break;}return n;}
+    function subjectTotals(days){return subjects.map(s=>({subject:s,minutes:days.reduce((sum,d)=>sum+studyMinutes(d,s),0)}));}
+    function pageHeading(eyebrow,title,subtitle,action=''){return `<div class="page-heading"><div><div class="eyebrow">${eyebrow}</div><h1>${title}</h1><p class="subtitle">${subtitle}</p></div>${action?`<div class="actions">${action}</div>`:''}</div>`;}
+    let inlineFocus={taskId:4,seconds:0,running:false,startedAt:0,mode:'stopwatch'};
+    let inlineTicker=null;
+    function inlineElapsed(){return inlineFocus.seconds+(inlineFocus.running?Math.max(0,Math.floor((Date.now()-inlineFocus.startedAt)/1000)):0);}
+    function focusDisplay(){const elapsed=inlineElapsed();const sec=inlineFocus.mode==='pomodoro'?Math.max(0,1500-elapsed):elapsed;return `${pad(Math.floor(sec/60))}:${pad(sec%60)}`;}
+    function focusPage(){const task=state.tasks.find(t=>t.id===inlineFocus.taskId);const options=state.tasks.filter(t=>!t.done);return `${pageHeading('FOCUS SESSION','专注计时','减少切换和打扰，一次只做一项任务。')}
+      <div class="section-grid"><div class="stack"><div class="panel"><div class="panel-head"><h3>选择学习任务</h3><small>今日或其他日期均可选择</small></div><select class="form-control full" id="focus-task-select">${state.tasks.map(t=>`<option value="${t.id}" ${t.id===inlineFocus.taskId?'selected':''}>${esc(t.subject)} · ${esc(t.title)}</option>`).join('')}</select><div class="segmented" style="margin-top:16px"><button class="${inlineFocus.mode==='stopwatch'?'active':''}" data-action="focus-mode" data-mode="stopwatch">正计时</button><button class="${inlineFocus.mode==='pomodoro'?'active':''}" data-action="focus-mode" data-mode="pomodoro">番茄钟 25 分钟</button></div></div>
+      <div class="focus-stage"><div class="eyebrow">STAY FOCUSED</div><div class="timer-large" id="inline-clock">${focusDisplay()}</div><p>${inlineFocus.mode==='pomodoro'?'25 分钟专注，结束后建议休息 5 分钟':'专注于当前任务，暂停时间不会计入学习时长'}</p><div class="focus-controls"><button class="btn primary" data-action="inline-toggle">${icon(inlineFocus.running?'pause':'play')}${inlineFocus.running?'暂停计时':inlineFocus.seconds?'继续学习':'开始专注'}</button><button class="btn" data-action="inline-stop">结束并保存</button></div></div></div>
+      <div class="stack"><section class="panel"><div class="panel-head"><h3>今日专注记录</h3></div><div class="metric-row"><span>有效学习时长</span><strong>${minutesText(studyMinutes(todayIso))}</strong></div><div class="metric-row"><span>今日完成任务</span><strong>${counts().done} 项</strong></div><div class="metric-row"><span>当前模式</span><strong>${inlineFocus.mode==='pomodoro'?'番茄钟':'正计时'}</strong></div></section><div class="disclaimer">${icon('info')}计时支持窗口隐藏后恢复显示，但意外退出、系统休眠后的计时校正仍在完善。学习结束请点击「结束并保存」。</div></div></div>`;}
+    function notesPage(){let list=state.notes.filter(n=>(state.noteType==='all'||n.type===state.noteType)&&(!state.noteQuery||[n.title,n.content,n.subject,n.tags].some(v=>String(v).toLowerCase().includes(state.noteQuery.toLowerCase()))));let pending=state.notes.filter(n=>n.type==='mistake'&&!n.reviewed).length;return `${pageHeading('YOUR KNOWLEDGE BASE','错题与笔记','把反复出错的知识点和真正有用的理解保存下来。',`<button class="btn primary" data-action="new-note">${icon('plus')}新建记录</button>`)}
+      <div class="stats" style="grid-template-columns:repeat(3,minmax(0,1fr))"><div class="stat"><div class="stat-top">全部记录${icon('notebook')}</div><strong>${state.notes.length}</strong><small>笔记与错题</small></div><div class="stat"><div class="stat-top">待复习错题${icon('target')}</div><strong>${pending}</strong><small>需要再次巩固</small></div><div class="stat"><div class="stat-top">已复习${icon('check')}</div><strong>${state.notes.filter(n=>n.reviewed).length}</strong><small>可继续重复回顾</small></div></div>
+      <div class="panel"><div class="note-filters"><div class="segmented"><button class="${state.noteType==='all'?'active':''}" data-action="note-type" data-type="all">全部</button><button class="${state.noteType==='mistake'?'active':''}" data-action="note-type" data-type="mistake">错题</button><button class="${state.noteType==='note'?'active':''}" data-action="note-type" data-type="note">笔记</button></div><form id="note-search-form" class="search" style="display:flex;gap:7px"><input class="form-control full" name="query" placeholder="搜索科目、标题或标签" value="${esc(state.noteQuery)}"><button class="btn small" type="submit">搜索</button></form></div>
+      <div class="note-grid">${list.length?list.map(n=>`<div class="note-card"><div class="note-foot"><span class="note-type">${n.type==='mistake'?'错题':'笔记'} · ${esc(n.subject)}</span><span class="note-tags">${esc(n.updated)}</span></div><h4>${esc(n.title)}</h4><p>${esc(n.content)}</p><div class="note-foot"><span class="note-tags">#${esc(n.tags).replace(/,/g,' #')}</span><button class="text-btn" data-action="edit-note" data-id="${n.id}">查看编辑 ${icon('right',12)}</button></div></div>`).join(''):'<div class="empty">没有匹配的记录，可以尝试新的关键词或新建笔记。</div>'}</div></div>`;}
+    function noteModal(id){let current=state.notes.find(n=>n.id===id);let n=current||{type:'mistake',subject:'数学',title:'',content:'',reason:'',tags:'',reviewed:false};modal(current?'编辑学习记录':'新建错题或笔记','手动记录最适合整理自己的思路；后续可以再接入图片识别。',`<form id="note-form"><input type="hidden" name="id" value="${current?.id||''}"><div class="field-row"><div class="field"><label>记录类型</label><select name="type"><option value="mistake" ${n.type==='mistake'?'selected':''}>错题</option><option value="note" ${n.type==='note'?'selected':''}>笔记</option></select></div><div class="field"><label>科目</label><select name="subject">${subjects.map(s=>`<option value="${s}" ${s===n.subject?'selected':''}>${s}</option>`).join('')}</select></div></div><div class="field"><label>标题</label><input name="title" maxlength="80" required value="${esc(n.title)}" placeholder="例如：二叉树遍历易错点"></div><div class="field"><label>正文</label><textarea name="content" class="form-control full" required>${esc(n.content)}</textarea></div><div class="field"><label>错误原因或复习提示（可选）</label><input name="reason" value="${esc(n.reason||'')}" placeholder="为什么会错，应该如何改进"></div><div class="field"><label>标签（英文逗号分隔）</label><input name="tags" value="${esc(n.tags||'')}" placeholder="数据结构,链表"></div><label style="display:flex;align-items:center;gap:9px;font-size:12px"><input type="checkbox" name="reviewed" ${n.reviewed?'checked':''}>已复习掌握</label><div class="error" id="form-error"></div><div class="modal-footer">${current?'<button class="btn" type="button" data-action="delete-note" data-id="'+current.id+'">删除</button>':''}<button class="btn" type="button" data-action="close">取消</button><button class="btn primary" type="submit">保存记录</button></div></form>`);}
+    function calendarPage(){let [y,m]=state.calendarMonth.split('-').map(Number);const first=new Date(y,m-1,1),days=new Date(y,m,0).getDate();let blanks=(first.getDay()+6)%7;let selected=state.calendarDate;let hasCheckin=state.checkins.includes(selected);const records=getDayTasks(selected);let dates=Array.from({length:blanks},()=>'<div></div>');for(let d=1;d<=days;d++){let key=iso(new Date(y,m-1,d));dates.push(`<button class="month-day ${key===selected?'active':''} ${key===todayIso?'today':''}" data-action="calendar-day" data-date="${key}"><span>${d}${state.checkins.includes(key)?' ✓':''}</span><span class="heat-dot ${studyMinutes(key)>0?'used':''}" title="${studyMinutes(key)} 分钟"></span></button>`);}return `${pageHeading('DAILY CONSISTENCY','学习日历','观察学习节奏，允许休息，也认真记录每一次坚持。')}
+      <div class="stats" style="grid-template-columns:repeat(3,minmax(0,1fr))"><div class="stat"><div class="stat-top">连续学习${icon('flame')}</div><strong>${studyStreak()} 天</strong><small>含演示历史记录</small></div><div class="stat"><div class="stat-top">本月学习日${icon('calendar')}</div><strong>${Array.from({length:days},(_,i)=>iso(new Date(y,m-1,i+1))).filter(isStudyDay).length} 天</strong><small>按打卡规则统计</small></div><div class="stat"><div class="stat-top">今天已学习${icon('clock')}</div><strong>${studyMinutes(todayIso)} 分</strong><small>按有效时长统计</small></div></div>
+      <div class="section-grid"><section class="panel"><div class="panel-head"><h3>${y} 年 ${m} 月</h3><div class="actions"><button class="btn small" data-action="calendar-shift" data-shift="-1">上个月</button><button class="btn small" data-action="calendar-shift" data-shift="1">下个月</button></div></div><div class="cal-month">${['周一','周二','周三','周四','周五','周六','周日'].map(d=>`<span class="day-head">${d}</span>`).join('')}${dates.join('')}</div><div class="calendar-key"><span class="subject-dot" style="background:var(--blue)"></span>颜色表示当天有学习记录 · ✓ 为手动打卡</div></section>
+      <div class="stack"><section class="panel"><div class="panel-head"><h3>${prettyDate(selected)} 学习日志</h3></div><div class="metric-row"><span>有效学习</span><strong>${studyMinutes(selected)} 分钟</strong></div><div class="metric-row"><span>当日计划</span><strong>${records.length} 项</strong></div><div class="metric-row"><span>完成任务</span><strong>${records.filter(t=>t.done).length} 项</strong></div><button class="btn primary" data-action="checkin" style="width:100%">${icon('check')}${hasCheckin?'取消手动打卡':'手动打卡'}</button></section><section class="panel"><div class="panel-head"><h3>当天任务</h3></div>${records.length?records.map(t=>`<div class="metric-row"><span>${esc(t.title)}</span><strong>${t.done?'已完成':'待完成'}</strong></div>`).join(''):'<div class="empty">这一天暂无任务记录。</div>'}</section></div></div>`;}
+    function statsPage(){let days=state.statsRange==='week'?Array.from({length:7},(_,i)=>offsetDay(i-6)):Array.from({length:28},(_,i)=>offsetDay(i-27));let values=state.statsRange==='week'?days.map((d,i)=>({label:['日','一','二','三','四','五','六'][new Date(d+'T12:00:00').getDay()],minutes:studyMinutes(d)})):Array.from({length:4},(_,i)=>({label:`第${i+1}周`,minutes:days.slice(i*7,i*7+7).reduce((sum,d)=>sum+studyMinutes(d),0)}));let max=Math.max(1,...values.map(x=>x.minutes));let totals=subjectTotals(days);let total=totals.reduce((n,x)=>n+x.minutes,0);let avg=Math.round(total/days.length);let completed=state.tasks.filter(t=>days.includes(t.due)&&t.done).length;let scheduled=state.tasks.filter(t=>days.includes(t.due)).length;return `${pageHeading('STUDY INSIGHTS','学习数据统计','看见真实投入，及时发现科目之间的学习差异。')}
+      <div class="plan-toolbar"><div class="segmented"><button class="${state.statsRange==='week'?'active':''}" data-action="stats-range" data-range="week">最近 7 天</button><button class="${state.statsRange==='month'?'active':''}" data-action="stats-range" data-range="month">最近 28 天</button></div><span class="subtitle">含示例历史记录与本地任务计时</span></div>
+      <div class="stats" style="grid-template-columns:repeat(3,minmax(0,1fr))"><div class="stat"><div class="stat-top">学习总时长${icon('clock')}</div><strong>${minutesText(total)}</strong><small>当前统计区间</small></div><div class="stat"><div class="stat-top">日均有效学习${icon('chart')}</div><strong>${avg} 分</strong><small>按全部日期平均</small></div><div class="stat"><div class="stat-top">任务完成率${icon('target')}</div><strong>${scheduled?Math.round(completed/scheduled*100):0}%</strong><small>${completed}/${scheduled} 项任务</small></div></div>
+      <div class="section-grid"><section class="panel"><div class="panel-head"><h3>学习时长趋势</h3><small>分钟</small></div><div class="stat-chart">${values.map(v=>`<div class="daybar"><span class="value">${v.minutes}</span><div class="barfill" style="height:${Math.max(2,v.minutes/max*130)}px"></div><span class="axis">${v.label}</span></div>`).join('')}</div><div class="chart-footer">越高表示有效学习时长越长，空白日期显示为 0。</div></section>
+      <section class="panel"><div class="panel-head"><h3>各科学习占比</h3></div>${totals.map(x=>`<div class="subject-meter"><span>${dot(x.subject)}${x.subject}</span><div class="meter"><span style="width:${total?x.minutes/total*100:0}%;background:${palette[x.subject]}"></span></div><strong>${Math.round(total?x.minutes/total*100:0)}%</strong></div>`).join('')}<div class="plan-tip">${icon('info')}这是根据任务记录生成的统计原型，正式版将增加按周、按月与自定义时间筛选。</div></section></div>`;}
+    function adviceCandidate(){return getDayTasks(todayIso).filter(t=>!t.done).sort((a,b)=>({低:0,中:1,高:2}[a.priority]??1)-({低:0,中:1,高:2}[b.priority]??1))[0];}
+    function aiPage(){let pending=getDayTasks(todayIso).filter(t=>!t.done);let candidate=adviceCandidate();return `${pageHeading('AI STUDY ASSISTANT','AI 学习助手','先体验可解释的计划建议，后续再接入真实的大模型服务。')}
+      <div class="section-grid"><section class="panel"><div class="panel-head"><h3>学习建议工作台</h3><span class="note-type">离线规则模拟</span></div><div class="assistant-chat"><div class="message assistant">你好！我是 StudyFlow 学习助手。\n\n当前是演示模式，我会根据你的待完成任务给出简单、可验证的学习建议。</div>${state.advice?`<div class="message user">请分析我今天的复习安排。</div><div class="message assistant">${esc(state.advice)}</div>`:''}</div><div class="modal-footer" style="justify-content:flex-start"><button class="btn primary" data-action="generate-advice">${icon('sparkle')}生成建议</button>${state.advice&&candidate?`<button class="btn" data-action="apply-advice">预览并采纳顺延建议</button>`:''}</div></section>
+      <div class="stack"><section class="panel"><div class="panel-head"><h3>当前学习概况</h3></div><div class="metric-row"><span>今日剩余任务</span><strong>${pending.length} 项</strong></div><div class="metric-row"><span>高优先级待办</span><strong>${pending.filter(t=>t.priority==='高').length} 项</strong></div><div class="metric-row"><span>待复习错题</span><strong>${state.notes.filter(n=>n.type==='mistake'&&!n.reviewed).length} 道</strong></div></section><div class="disclaimer">${icon('info')}此页面没有连接任何 AI 服务，也不会上传笔记。真实 AI 接口接入后，发送学习数据和应用计划变更都需要你确认。</div></div></div>`;}
+    function settingsPage(){const s=state.settings;const desktop=typeof window!=='undefined'&&window.parent!==window;return `${pageHeading('PREFERENCES & DATA','设置与数据','调整提醒方式，并掌握本地数据的备份与恢复。')}
+      <div class="section-grid"><section class="panel"><div class="panel-head"><h3>学习提醒</h3></div><div class="settings-row"><div><strong>每日任务清单提醒</strong><p>默认上午 10:00。${desktop?'桌面版可驻留系统托盘，关闭主窗口后仍可提醒；电脑需保持运行。':'独立网页预览不发送系统通知。'}</p></div><input class="switch" type="checkbox" id="setting-reminder" ${s.reminderEnabled?'checked':''}></div><div class="settings-row"><div><strong>每日提醒时间</strong><p>按设备本地时区设置。</p></div><input type="time" class="form-control" id="setting-reminder-time" value="${s.reminderTime}"></div><div class="settings-row"><div><strong>开机时自动启动</strong><p>${desktop?'安装后的 Windows 版可启用开机启动；开发模式只记录偏好。':'浏览器预览只记录偏好，不修改系统设置。'}</p></div><input class="switch" type="checkbox" id="setting-autostart" ${s.autoStart?'checked':''}></div><div class="settings-row"><div><strong>打卡最低时长</strong><p>完成任务或达到最低有效学习时长可视为学习日。</p></div><select id="setting-threshold" class="form-control">${[0,15,30,60].map(v=>`<option value="${v}" ${s.threshold===v?'selected':''}>${v} 分钟</option>`).join('')}</select></div><button class="btn" data-action="reminder-preview">${icon('clock')}预览提醒内容</button></section>
+      <div class="stack"><section class="panel"><div class="panel-head"><h3>本地数据管理</h3></div><p class="subtitle" style="margin-bottom:16px">${desktop?'桌面版学习记录同步保存到本机 SQLite 数据库，也可导出 JSON 备份。':'网页预览将数据保存在当前浏览器，并支持 JSON 备份。'}</p><div class="actions"><button class="btn primary" data-action="export">${icon('right')}导出备份</button><button class="btn" data-action="import">导入备份</button><input type="file" class="file-input" id="import-input" accept="application/json,.json"></div><div class="modal-footer" style="justify-content:flex-start"><button class="btn small" data-action="reset">${icon('reset')}恢复演示数据</button></div></section><section class="panel"><div class="panel-head"><h3>云同步与账号</h3><span class="tag">尚未接入</span></div><div class="disclaimer">${icon('info')}桌面开发版 v0.5 已将总览、计划与专注计时迁为原生 Vue 页面，并加入可恢复的计时检查点。目前仍不包含账号登录、云同步或自动更新。</div></section></div></div>`;}
+    const pages={home:dashboard,plan,focus:focusPage,notes:notesPage,calendar:calendarPage,stats:statsPage,ai:aiPage,settings:settingsPage};
+    function sendDesktopMessage(type,payload){if(typeof window==='undefined'||window.parent===window)return;window.parent.postMessage({type,payload},'*');}
+    function syncDesktopReminder(){if(!desktopReady)return;sendDesktopMessage('studyflow:reminder-state',{enabled:!!state.settings.reminderEnabled,time:state.settings.reminderTime,autoStart:!!state.settings.autoStart,taskTitles:getDayTasks(todayIso).filter(t=>!t.done).map(t=>t.title),taskSchedule:state.tasks.filter(t=>!t.done).map(t=>({due:t.due,title:t.title}))});}
+    function syncDesktopState(){if(hostReady)sendDesktopMessage('studyflow:state-update',{state});}
+    function render(){renderChrome();document.getElementById('view').innerHTML=(pages[state.page]||dashboard)();save();syncDesktopReminder();}
+    let toastTimeout;
+    function toast(message){let node=document.getElementById('toast-root');node.innerHTML=`<div class="toast">${esc(message)}</div>`;clearTimeout(toastTimeout);toastTimeout=setTimeout(()=>node.innerHTML='',2600);}
+    function closeModal(){document.getElementById('modal-root').innerHTML='';if(focusInterval){clearInterval(focusInterval);focusInterval=null;}focusState=null;}
+    function modal(title,desc,content){document.getElementById('modal-root').innerHTML=`<div class="modal-backdrop" data-action="backdrop"><div class="modal" role="dialog" aria-modal="true"><div class="modal-header"><h3>${title}</h3><button class="icon-button" data-action="close" aria-label="关闭">${icon('close')}</button></div><p class="desc">${desc}</p>${content}</div></div>`;}
+    function addModal(){let fixed=state.mode==='fixed';modal('新建学习任务','先写下今天要做的事，再慢慢把它完成。',`<form id="task-form"><div class="field"><label for="task-title">任务名称</label><input id="task-title" name="title" maxlength="60" required placeholder="例如：408 数据结构刷题 20 道" autofocus></div><div class="field-row"><div class="field"><label for="task-subject">学习科目</label><select id="task-subject" name="subject">${subjects.map(s=>`<option value="${s}">${s}</option>`).join('')}</select></div><div class="field"><label for="task-minutes">预计时长（分钟）</label><input id="task-minutes" name="minutes" type="number" min="5" max="600" value="45" required></div></div><div class="field-row"><div class="field"><label>计划日期</label><input type="date" name="due" value="${state.page==='plan'?state.selectedDate:todayIso}" required></div><div class="field"><label>优先级</label><select name="priority"><option value="中">中</option><option value="高">高</option><option value="低">低</option></select></div></div>${fixed?'<div class="field-row"><div class="field"><label>开始时间</label><input type="time" name="start" value="20:00" required></div><div class="field"><label>结束时间</label><input type="time" name="end" value="20:45" required></div></div>':''}<div class="error" id="form-error"></div><div class="modal-footer"><button class="btn" type="button" data-action="close">取消</button><button class="btn primary" type="submit">${icon('plus')}添加任务</button></div></form>`);}
+    function targetModal(){modal('设置目标考试日期','考试日期以你设置的实际日期为准，不自动假定官方考试时间。',`<form id="target-form"><div class="field"><label>目标考试日期</label><input type="date" name="exam" value="${state.examDate||''}" required></div><div class="modal-footer"><button class="btn" type="button" data-action="close">取消</button><button class="btn primary" type="submit">保存目标</button></div></form>`);}
+    let focusInterval=null,focusState=null;
+    function modalElapsed(){return focusState?focusState.seconds+(focusState.running?Math.max(0,Math.floor((Date.now()-focusState.startedAt)/1000)):0):0;}
+    function openFocus(id){let task=state.tasks.find(t=>t.id===id);if(!task)return;focusState={id,seconds:0,running:false,startedAt:0};modal('专注学习',`当前任务：${esc(task.title)}。这是可运行的计时器原型。`,`<div class="focus-timer" id="focus-clock">00:00</div><div class="focus-sub">从现在开始，专心做好这一件事。</div><div class="focus-controls"><button class="btn primary" data-action="focus-toggle" id="focus-toggle">${icon('play')}开始计时</button><button class="btn" data-action="focus-finish">结束本次</button></div>`);focusInterval=setInterval(()=>{if(!focusState||!focusState.running)return;const seconds=modalElapsed();let node=document.getElementById('focus-clock');if(node)node.textContent=`${pad(Math.floor(seconds/60))}:${pad(seconds%60)}`;},1000);}
+    function reorder(id,dir){let ix=state.tasks.findIndex(t=>t.id===id);if(ix<0)return;const task=state.tasks[ix];const peers=state.tasks.map((t,i)=>({t,i})).filter(x=>x.t.due===task.due&&x.t.subject===task.subject);const p=peers.findIndex(x=>x.i===ix);const other=peers[p+(dir==='up'?-1:1)];if(!other){toast('已经到达此科目的排序边界');return;}[state.tasks[ix],state.tasks[other.i]]=[state.tasks[other.i],state.tasks[ix]];render();}
+    function addSession(task,minutes){if(!task||minutes<1)return;state.sessions.push({id:Date.now()+Math.random(),taskId:task.id,subject:task.subject,date:todayIso,minutes});task.actual=(task.actual||0)+minutes;}
+    function finishInline(){let task=state.tasks.find(t=>t.id===inlineFocus.taskId);let mins=Math.floor(inlineElapsed()/60);if(mins>0)addSession(task,mins);inlineFocus.running=false;inlineFocus.seconds=0;inlineFocus.startedAt=0;if(inlineTicker){clearInterval(inlineTicker);inlineTicker=null;}render();toast(mins>0?`已记录 ${mins} 分钟有效学习`:'不足一分钟，本次未计入时长');}
+    function tickInline(){if(!inlineFocus.running)return;let clock=document.getElementById('inline-clock');if(clock)clock.textContent=focusDisplay();if(inlineFocus.mode==='pomodoro'&&inlineElapsed()>=1500){finishInline();toast('番茄钟完成 25 分钟，建议休息 5 分钟');}}
+    function exportBackup(){const content=JSON.stringify({format:'StudyFlow-Demo-Backup',version:2,exportedAt:new Date().toISOString(),state},null,2);const blob=new Blob([content],{type:'application/json;charset=utf-8'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='StudyFlow_学习数据备份.json';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);toast('已生成备份文件');}
+    function validBackupState(s){
+      const isId=id=>Number.isFinite(Number(id))&&Number(id)>0;
+      const isDay=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d);
+      if(!s||!Array.isArray(s.tasks)||!Array.isArray(s.notes)||!Array.isArray(s.sessions)||!Array.isArray(s.checkins))return false;
+      if(s.tasks.length>20000||s.notes.length>20000||s.sessions.length>100000||s.checkins.length>10000)return false;
+      return s.tasks.every(t=>t&&isId(t.id)&&typeof t.title==='string'&&subjects.includes(t.subject)&&isDay(t.due)&&Number.isFinite(Number(t.minutes))&&['高','中','低'].includes(t.priority))
+        &&s.notes.every(n=>n&&isId(n.id)&&['mistake','note'].includes(n.type)&&subjects.includes(n.subject)&&typeof n.title==='string'&&typeof n.content==='string')
+        &&s.sessions.every(x=>x&&isId(x.id)&&(x.taskId==null||isId(x.taskId))&&subjects.includes(x.subject)&&isDay(x.date)&&Number.isFinite(Number(x.minutes)))
+        &&s.checkins.every(isDay);
+    }
+    document.addEventListener('click',e=>{
+      const btn=e.target.closest('[data-action]');if(!btn)return;
+      let a=btn.dataset.action;
+      if(a==='backdrop'&&e.target!==btn)return;
+      if(a==='close'||a==='backdrop'){closeModal();return;}
+      if(a==='theme'){state.theme=state.theme==='light'?'dark':'light';render();return;}
+      if(a==='nav'){state.page=btn.dataset.page;render();return;}
+      if(a==='add'){addModal();return;}
+      if(a==='target'){targetModal();return;}
+      if(a==='reset'){if(confirm('恢复全部演示数据？这会清除当前浏览器内新增的任务、笔记、打卡和计时记录。')){state.tasks=JSON.parse(JSON.stringify(seedTasks));state.notes=JSON.parse(JSON.stringify(seedNotes));state.sessions=JSON.parse(JSON.stringify(seedSessions));state.checkins=[];state.focusDraft=null;state.settings={...defaultSettings};state.selectedDate=todayIso;state.filter='全部';state.advice='';render();toast('演示数据已恢复');}return;}
+      if(a==='toggle'){let t=state.tasks.find(x=>x.id==btn.dataset.id);if(t){t.done=!t.done;render();toast(t.done?'任务已完成，继续加油！':'已恢复为待完成');}return;}
+      if(a==='mode'){state.mode=btn.dataset.mode;state.filter='全部';render();return;}
+      if(a==='day'){state.selectedDate=btn.dataset.date;render();return;}
+      if(a==='filter'){state.filter=btn.dataset.filter;render();return;}
+      if(a==='move'){reorder(Number(btn.dataset.id),btn.dataset.dir);return;}
+      if(a==='focus'){openFocus(Number(btn.dataset.id));return;}
+      if(a==='focus-toggle'&&focusState){if(focusState.running){focusState.seconds=modalElapsed();focusState.running=false;}else{focusState.startedAt=Date.now();focusState.running=true;}btn.innerHTML=focusState.running?`${icon('pause')}暂停计时`:`${icon('play')}继续计时`;return;}
+      if(a==='focus-finish'&&focusState){let t=state.tasks.find(x=>x.id===focusState.id);let elapsed=modalElapsed();if(t&&elapsed>=60)addSession(t,Math.floor(elapsed/60));closeModal();render();toast(elapsed>=60?'本次有效学习时长已记录':'不足一分钟，本次未计入时长');return;}
+      if(a==='focus-mode'){if(inlineFocus.running){toast('请先暂停当前计时');return;}inlineFocus.mode=btn.dataset.mode;inlineFocus.seconds=0;inlineFocus.startedAt=0;render();return;}
+      if(a==='inline-toggle'){if(inlineFocus.running){inlineFocus.seconds=inlineElapsed();inlineFocus.running=false;}else{inlineFocus.startedAt=Date.now();inlineFocus.running=true;}if(inlineFocus.running&&!inlineTicker)inlineTicker=setInterval(tickInline,1000);render();return;}
+      if(a==='inline-stop'){finishInline();return;}
+      if(a==='new-note'){noteModal();return;}
+      if(a==='edit-note'){noteModal(Number(btn.dataset.id));return;}
+      if(a==='delete-note'){if(confirm('确定删除这条学习记录吗？')){state.notes=state.notes.filter(n=>n.id!==Number(btn.dataset.id));closeModal();render();toast('记录已删除');}return;}
+      if(a==='note-type'){state.noteType=btn.dataset.type;render();return;}
+      if(a==='calendar-day'){state.calendarDate=btn.dataset.date;render();return;}
+      if(a==='calendar-shift'){let [y,m]=state.calendarMonth.split('-').map(Number);let next=new Date(y,m-1+Number(btn.dataset.shift),1);state.calendarMonth=`${next.getFullYear()}-${pad(next.getMonth()+1)}`;state.calendarDate=iso(next);render();return;}
+      if(a==='checkin'){let day=state.calendarDate;if(state.checkins.includes(day))state.checkins=state.checkins.filter(d=>d!==day);else state.checkins.push(day);render();toast('打卡状态已更新');return;}
+      if(a==='stats-range'){state.statsRange=btn.dataset.range;render();return;}
+      if(a==='generate-advice'){let pending=getDayTasks(todayIso).filter(t=>!t.done),c=adviceCandidate();let high=pending.filter(t=>t.priority==='高');state.advice=pending.length?`今天还有 ${pending.length} 项任务未完成，其中 ${high.length} 项属于高优先级。建议优先完成 ${high[0]?`「${high[0].title}」`:'最重要的科目任务'}。如果时间不足，可以考虑把「${c.title}」顺延到明天，避免过度安排。此建议来自本地规则，并非真实 AI 模型。`:'今天的计划任务都已完成。建议整理今天的错题，适当休息，为明天保留精力。';render();return;}
+      if(a==='apply-advice'){let c=adviceCandidate();if(!c){toast('今天没有需要顺延的任务');return;}if(confirm(`将「${c.title}」顺延到明天？已完成任务与学习记录不会改变。`)){c.due=offsetDay(1);c.start='';c.end='';state.advice='';render();toast('已将任务顺延到明天');}return;}
+      if(a==='reminder-preview'){sendDesktopMessage('studyflow:preview-reminder');toast(state.settings.reminderEnabled?`每日 ${state.settings.reminderTime}：别忘了查看今日学习清单`:'当前已关闭每日提醒');return;}
+      if(a==='export'){exportBackup();return;}
+      if(a==='import'){document.getElementById('import-input').click();return;}
+    });
+    document.addEventListener('submit',e=>{
+      if(e.target.id==='target-form'){e.preventDefault();state.examDate=new FormData(e.target).get('exam');closeModal();render();toast('目标日期已保存');return;}
+      if(e.target.id==='note-search-form'){e.preventDefault();state.noteQuery=String(new FormData(e.target).get('query')||'').trim();render();return;}
+      if(e.target.id==='note-form'){
+        e.preventDefault();const f=new FormData(e.target);let title=String(f.get('title')||'').trim(),content=String(f.get('content')||'').trim();
+        if(!title||!content){document.getElementById('form-error').textContent='标题和正文不能为空。';return;}
+        let id=Number(f.get('id'));let current=state.notes.find(n=>n.id===id);
+        const fields={type:String(f.get('type')),subject:String(f.get('subject')),title,content,reason:String(f.get('reason')||''),tags:String(f.get('tags')||''),reviewed:f.get('reviewed')==='on',updated:todayIso};
+        if(current)Object.assign(current,fields);else state.notes.unshift({id:Date.now(),...fields});
+        closeModal();render();toast('学习记录已保存');return;
+      }
+      if(e.target.id!=='task-form')return;e.preventDefault();const f=new FormData(e.target);let title=String(f.get('title')||'').trim();let minutes=Number(f.get('minutes'));let due=String(f.get('due'));let start=f.get('start'),end=f.get('end');let error=document.getElementById('form-error');
+      if(!title||minutes<5||minutes>600){error.textContent='请填写任务名称和 5 至 600 分钟的预计时长。';return;}
+      if(state.mode==='fixed'){
+        if(!start||!end||start>=end){error.textContent='结束时间必须晚于开始时间。';return;}
+        let overlap=state.tasks.some(t=>t.due===due&&t.start&&t.end&&start<t.end&&end>t.start);
+        if(overlap){error.textContent='这个时段与已有任务冲突，请调整开始或结束时间。';return;}
+        const timeToMinutes=s=>Number(s.slice(0,2))*60+Number(s.slice(3,5));
+        minutes=timeToMinutes(end)-timeToMinutes(start);
+      }
+      state.tasks.push({id:Date.now(),title,subject:String(f.get('subject')),minutes,done:false,actual:0,priority:String(f.get('priority')),due,start:start||'',end:end||''});state.selectedDate=due;closeModal();render();toast('新任务已加入计划');
+    });
+    document.addEventListener('change',e=>{
+      const el=e.target;
+      if(el.id==='focus-task-select'){if(inlineFocus.running){toast('切换任务前请先暂停或结束当前计时');render();return;}inlineFocus.taskId=Number(el.value);inlineFocus.seconds=0;render();return;}
+      if(el.id==='setting-reminder'){state.settings.reminderEnabled=el.checked;save();syncDesktopReminder();return;}
+      if(el.id==='setting-reminder-time'){state.settings.reminderTime=el.value||'10:00';save();syncDesktopReminder();return;}
+      if(el.id==='setting-autostart'){state.settings.autoStart=el.checked;save();syncDesktopReminder();return;}
+      if(el.id==='setting-threshold'){state.settings.threshold=Number(el.value);save();return;}
+      if(el.id==='import-input'&&el.files?.[0]){
+        const reader=new FileReader();reader.onload=()=>{
+          try{if(typeof reader.result!=='string'||reader.result.length>8_000_000)throw new Error('size');const parsed=JSON.parse(reader.result);if(parsed.format!=='StudyFlow-Demo-Backup'||!validBackupState(parsed.state))throw new Error('invalid');
+            if(!confirm('导入会替换当前浏览器中的任务、笔记和学习记录，确定继续吗？'))return;
+            const s=parsed.state,b=load(),p=s.settings||{};
+            state={...b,tasks:s.tasks,notes:s.notes,sessions:s.sessions,checkins:s.checkins,
+              theme:['light','dark'].includes(s.theme)?s.theme:'light',page:'settings',
+              mode:['flex','fixed'].includes(s.mode)?s.mode:'flex',filter:['全部',...subjects].includes(s.filter)?s.filter:'全部',
+              selectedDate:/^\d{4}-\d{2}-\d{2}$/.test(s.selectedDate)?s.selectedDate:todayIso,
+              examDate:/^\d{4}-\d{2}-\d{2}$/.test(s.examDate)?s.examDate:'',
+              calendarMonth:/^\d{4}-\d{2}$/.test(s.calendarMonth)?s.calendarMonth:todayIso.slice(0,7),
+              calendarDate:/^\d{4}-\d{2}-\d{2}$/.test(s.calendarDate)?s.calendarDate:todayIso,
+              noteType:['all','mistake','note'].includes(s.noteType)?s.noteType:'all',noteQuery:String(s.noteQuery||'').slice(0,100),
+              advice:String(s.advice||'').slice(0,5000),statsRange:['week','month'].includes(s.statsRange)?s.statsRange:'week',
+              focusDraft:s.focusDraft&&typeof s.focusDraft==='object'?{...s.focusDraft,status:'paused',activeStart:null,interrupted:s.focusDraft.status==='running'||!!s.focusDraft.interrupted}:null,
+              settings:{reminderEnabled:typeof p.reminderEnabled==='boolean'?p.reminderEnabled:true,
+                reminderTime:/^([01]\d|2[0-3]):[0-5]\d$/.test(p.reminderTime)?p.reminderTime:'10:00',
+                autoStart:typeof p.autoStart==='boolean'?p.autoStart:false,
+                threshold:[0,15,30,60].includes(p.threshold)?p.threshold:15}};
+            render();toast('备份已导入，本机数据已更新');
+          }catch(err){toast('文件格式无效，请选择 StudyFlow 导出的 JSON 备份');}
+        };reader.readAsText(el.files[0]);el.value='';return;
+      }
+    });
+    document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.getElementById('modal-root').innerHTML)closeModal();});
+    if(typeof window!=='undefined')window.addEventListener('message',e=>{
+      if(e.source!==window.parent)return;
+      if(e.data?.type==='studyflow:replace-state'&&hostReady){
+        const replacement=e.data.payload?.state;
+        if(!replacement||!Array.isArray(replacement.tasks)||!Array.isArray(replacement.notes)||!Array.isArray(replacement.sessions)||!Array.isArray(replacement.checkins))return;
+        state={...state,...replacement,settings:{...defaultSettings,...(replacement.settings||{})}};
+        if(!state.tasks.some(t=>t.id===inlineFocus.taskId))inlineFocus.taskId=state.tasks[0]?.id||null;
+        render();return;
+      }
+      if(e.data?.type==='studyflow:navigate'&&hostReady){
+        if(Object.hasOwn(pages,e.data.payload?.page)){state.page=e.data.payload.page;render();}
+        return;
+      }
+      if(e.data?.type==='studyflow:select-focus-task'&&hostReady){
+        const selected=state.tasks.find(t=>t.id===Number(e.data.payload?.taskId));
+        if(selected){
+          if(inlineFocus.running){inlineFocus.seconds=inlineElapsed();inlineFocus.running=false;}
+          inlineFocus.taskId=selected.id;
+          inlineFocus.seconds=0;
+          inlineFocus.startedAt=0;
+          state.page='focus';
+          render();
+        }
+        return;
+      }
+      if(e.data?.type!=='studyflow:data-ready')return;
+      const incoming=e.data.payload;
+      if(incoming?.desktop&&incoming.state){
+        const loaded=incoming.state;
+        if(Array.isArray(loaded.tasks)&&Array.isArray(loaded.notes)&&Array.isArray(loaded.sessions)&&Array.isArray(loaded.checkins)){
+          state={...load(),...loaded,settings:{...defaultSettings,...(loaded.settings||{})}};
+          if(!state.tasks.some(t=>t.id===inlineFocus.taskId))inlineFocus.taskId=state.tasks[0]?.id||null;
+        }
+      }
+      desktopReady=!!incoming?.desktop;
+      hostReady=true;
+      document.body.classList.add('embedded');
+      render();
+      sendDesktopMessage('studyflow:hydrated');
+    });
+    render();
+  </script>
+</body>
+</html>

@@ -1,0 +1,23 @@
+<script setup>
+import {computed,ref} from 'vue';
+import { SUBJECTS,localDay } from '../lib/planner.mjs';
+import {noteIsDue,queryNotes} from '../lib/notes.mjs';
+const props=defineProps({state:{type:Object,required:true}});
+const emit=defineEmits(['create','edit','delete','review']);
+const currentType=ref('all'),currentSubject=ref('全部'),search=ref(''),dueOnly=ref(false);
+const today=localDay();
+const visible=computed(()=>queryNotes(props.state.notes,{type:currentType.value,subject:currentSubject.value,query:search.value,dueOnly:dueOnly.value,day:today}));
+const dueCount=computed(()=>props.state.notes.filter(n=>noteIsDue(n,today)).length);
+const reviewed=computed(()=>props.state.notes.filter(n=>n.reviewed).length);
+const tags=n=>String(n.tags||'').split(',').filter(Boolean).slice(0,6);
+</script>
+<template>
+<div class="native-page notes-page"><header class="native-heading"><div><div class="eyebrow">学习资料 / 笔记</div><h1>错题与笔记</h1><p class="subtle">按科目管理错题、笔记和复习记录。</p></div><button class="sf-button primary" @click="emit('create')">＋ 新建学习记录</button></header>
+ <div class="metric-grid note-metrics"><div class="metric-card"><div class="metric-caption">全部记录 <span class="metric-icon">▣</span></div><strong>{{state.notes.length}}</strong><small>包含错题与知识笔记</small></div><div class="metric-card"><div class="metric-caption">当前待复习 <span class="metric-icon">◷</span></div><strong>{{dueCount}}</strong><small>到期错题优先巩固</small></div><div class="metric-card"><div class="metric-caption">已复习过 <span class="metric-icon">✓</span></div><strong>{{reviewed}}</strong><small>仍可按间隔再次复习</small></div></div>
+ <section class="sf-panel"><div class="notes-filterbar"><div class="note-tabs"><button v-for="t in [{id:'all',label:'全部'},{id:'mistake',label:'错题本'},{id:'note',label:'学习笔记'}]" :key="t.id" :class="{active:currentType===t.id}" @click="currentType=t.id">{{t.label}}</button></div><div class="notes-search"><select v-model="currentSubject" aria-label="科目筛选"><option>全部</option><option v-for="s in SUBJECTS" :key="s">{{s}}</option></select><input v-model="search" type="search" placeholder="搜索知识点、标签、关键词…" aria-label="搜索学习记录" /></div></div>
+ <div class="notes-subfilter"><button class="note-due-toggle" :class="{active:dueOnly}" @click="dueOnly=!dueOnly">{{dueOnly?'✓ ':''}}只看待复习 <b>{{dueCount}}</b></button><span>{{visible.length}} 条记录</span></div>
+ <div v-if="!visible.length" class="empty-state">没有符合条件的记录，试试切换筛选条件或新建一条。</div>
+ <div v-else class="notes-cards"><article v-for="note in visible" :key="note.id" class="knowledge-card"><div class="knowledge-top"><span class="knowledge-type" :class="note.type">{{note.type==='mistake'?'错题':'笔记'}} · {{note.subject}}</span><span v-if="noteIsDue(note,today)" class="knowledge-due">待复习</span><span class="knowledge-date">{{note.updated}}</span></div><h3>{{note.title}}</h3><p class="knowledge-preview">{{note.content}}</p><p v-if="note.reason" class="knowledge-reason">提示：{{note.reason}}</p><div class="knowledge-tags"><span v-for="tag in tags(note)" :key="tag">#{{tag}}</span></div><div class="knowledge-footer"><small v-if="note.type==='mistake'">{{note.nextReview?`下次复习：${note.nextReview}`:'建议尽快复习'}} · 已复习 {{note.reviewCount||0}} 次</small><small v-else>随时可以回顾</small><div><button class="link-button" @click="emit('edit',note)">编辑</button><button v-if="note.type==='mistake'" class="link-button" @click="emit('review',note)">已复习 ✓</button><button class="link-button note-delete" @click="emit('delete',note)">删除</button></div></div></article></div>
+ </section>
+</div>
+</template>

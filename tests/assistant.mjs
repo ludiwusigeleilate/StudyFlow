@@ -1,0 +1,8 @@
+import assert from 'node:assert/strict';
+import {offlineAdvice,todaySummary} from '../src/lib/assistant.mjs';
+const state={tasks:[{id:1,title:'408 网络',due:'2026-10-12',done:false,priority:'高',subject:'408',minutes:50}],notes:[{type:'mistake',nextReview:'2026-10-11'}],sessions:[{date:'2026-10-12',minutes:25}]};
+assert.match(offlineAdvice(state,'2026-10-12'),/408 网络/);
+assert.match(offlineAdvice(state,'2026-10-12'),/到期错题/);
+assert.match(todaySummary(state,'2026-10-12'),/25 分钟/);
+assert.match(todaySummary(state,'2026-10-12'),/408 网络/);
+console.log('PASS ASSISTANT: local private summary and actionable offline advice');

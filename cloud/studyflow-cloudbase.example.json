@@ -1,0 +1,5 @@
+{
+  "provider": "cloudbase",
+  "envId": "REPLACE_WITH_YOUR_CLOUDBASE_PG_ENV_ID",
+  "anonKey": "REPLACE_WITH_YOUR_CLIENT_PUBLISHABLE_KEY_JWT"
+}

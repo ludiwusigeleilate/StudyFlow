@@ -1,0 +1,66 @@
+<script setup>
+import { computed, reactive, ref, watch } from 'vue';
+import { SUBJECTS, toClock, toMinute } from '../lib/planner.mjs';
+
+const props = defineProps({ task: { type: Object, default: null }, date: { type: String, required: true }, mode: { type: String, required: true }, error: { type: String, default: '' } });
+const emit = defineEmits(['close', 'save']);
+const form = reactive({ title: '', subject: '408', minutes: 45, priority: '中', due: '', start: '', end: '' });
+const repeat = ref('none');
+const count = ref(7);
+const editing = computed(() => !!props.task);
+
+function initialize() {
+  const task = props.task;
+  const duration = task?.minutes || 45;
+  const defaultStart = props.mode === 'fixed' ? (duration > 230 ? '08:00' : '20:00') : '';
+  Object.assign(form, {
+    title: task?.title || '', subject: task?.subject || '408', minutes: duration,
+    priority: task?.priority || '中', due: task?.due || props.date,
+    start: task?.start || defaultStart,
+    end: task?.end || (props.mode === 'fixed' ? toClock(toMinute(defaultStart) + duration) : ''),
+  });
+  if (form.start && form.end) form.minutes = toMinute(form.end) - toMinute(form.start);
+  repeat.value = 'none';count.value = 7;
+}
+watch(() => [props.task, props.date, props.mode], initialize, { immediate: true });
+
+function updateEndFromDuration() {
+  const start = toMinute(form.start);
+  if (start !== null && Number(form.minutes) > 0 && start + Number(form.minutes) < 24 * 60) form.end = toClock(start + Number(form.minutes));
+}
+function updateDurationFromTime() {
+  const start = toMinute(form.start), end = toMinute(form.end);
+  if (start !== null && end !== null && end > start) form.minutes = end - start;
+}
+function save() {
+  emit('save', { fields: { ...form, minutes: Number(form.minutes) }, repeat: repeat.value, count: Number(count.value), editId: props.task?.id ?? null });
+}
+</script>
+
+<template>
+  <div class="modal-overlay" @click.self="emit('close')">
+    <section class="edit-dialog" role="dialog" aria-modal="true" aria-labelledby="edit-heading">
+      <div class="dialog-title"><div><div class="eyebrow">STUDY TASK</div><h2 id="edit-heading">{{ editing ? '编辑学习任务' : '创建学习任务' }}</h2></div><button class="icon-button" type="button" aria-label="关闭编辑框" @click="emit('close')">×</button></div>
+      <p class="muted-note">{{ editing ? '修改当前这一个任务；历史计时记录会保留。' : '按计划安排复习，也可以一次创建多天的重复任务。' }}</p>
+      <form class="task-form" @submit.prevent="save">
+        <label class="field full">任务名称<input v-model.trim="form.title" maxlength="60" required autofocus placeholder="例如：408 数据结构 · 链表练习" /></label>
+        <div class="form-grid">
+          <label class="field">学习科目<select v-model="form.subject"><option v-for="subject in SUBJECTS" :key="subject">{{ subject }}</option></select></label>
+          <label class="field">优先级<select v-model="form.priority"><option>高</option><option>中</option><option>低</option></select></label>
+          <label class="field">计划日期<input v-model="form.due" type="date" required /></label>
+          <label class="field">预计时长（分钟）<input v-model.number="form.minutes" type="number" min="5" max="600" required @change="updateEndFromDuration" /></label>
+        </div>
+        <div v-if="props.mode === 'fixed' || form.start || form.end" class="form-grid">
+          <label class="field">开始时间<input v-model="form.start" type="time" required @change="updateEndFromDuration" /></label>
+          <label class="field">结束时间<input v-model="form.end" type="time" required @change="updateDurationFromTime" /></label>
+        </div>
+        <div v-if="!editing" class="repeat-panel">
+          <label class="field">重复方式<select v-model="repeat"><option value="none">不重复 · 仅一天</option><option value="daily">每天</option><option value="weekdays">每个工作日</option><option value="weekly">每周</option></select></label>
+          <label v-if="repeat !== 'none'" class="field">生成次数（含首日，最多 30 次）<input v-model.number="count" type="number" min="2" max="30" required /></label>
+        </div>
+        <p v-if="error" class="form-error" role="alert">{{ error }}</p>
+        <div class="dialog-actions"><button type="button" class="sf-button secondary" @click="emit('close')">取消</button><button class="sf-button primary" type="submit">{{ editing ? '保存修改' : repeat === 'none' ? '创建任务' : `创建 ${count} 项任务` }}</button></div>
+      </form>
+    </section>
+  </div>
+</template>

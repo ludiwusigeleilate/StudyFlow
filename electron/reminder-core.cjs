@@ -1,0 +1,56 @@
+'use strict';
+
+const DEFAULT = Object.freeze({
+  enabled: true,
+  time: '10:00',
+  autoStart: false,
+  taskTitles: [],
+  taskSchedule: [],
+  lastFiredDate: '',
+});
+
+function validTime(time) {
+  if (typeof time !== 'string' || !/^\d{2}:\d{2}$/.test(time)) return false;
+  const [hour, minute] = time.split(':').map(Number);
+  return hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59;
+}
+
+function normalizeReminder(input = {}, previous = DEFAULT) {
+  const data = input && typeof input === 'object' ? input : {};
+  const titles = Array.isArray(data.taskTitles) ? data.taskTitles : previous.taskTitles;
+  const schedule = Array.isArray(data.taskSchedule) ? data.taskSchedule : previous.taskSchedule;
+  return {
+    enabled: typeof data.enabled === 'boolean' ? data.enabled : previous.enabled,
+    time: validTime(data.time) ? data.time : previous.time,
+    autoStart: typeof data.autoStart === 'boolean' ? data.autoStart : previous.autoStart,
+    taskTitles: titles.filter(t => typeof t === 'string').slice(0, 32).map(t => t.slice(0, 80)),
+    taskSchedule: schedule.filter(t => t && typeof t === 'object' && typeof t.title === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(t.due))
+      .slice(0, 500).map(t => ({ due: t.due, title: t.title.slice(0, 80) })),
+    lastFiredDate: typeof previous.lastFiredDate === 'string' ? previous.lastFiredDate : '',
+  };
+}
+
+function localDateKey(date) {
+  const pad = n => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+function shouldFireReminder(settings, date) {
+  if (!settings.enabled) return false;
+  const at = `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+  return settings.time === at && settings.lastFiredDate !== localDateKey(date);
+}
+
+function reminderText(titles) {
+  const pending = titles.filter(Boolean);
+  if (pending.length === 0) return '今天还没有待完成任务，打开 StudyFlow 制定学习计划吧。';
+  return `今日 ${pending.length} 项待完成：${pending.slice(0, 3).join('、')}${pending.length > 3 ? ' 等' : ''}`.slice(0, 180);
+}
+
+function dueTitles(settings, date) {
+  // `taskTitles` is retained for compatibility with older prototype states.
+  if (!Array.isArray(settings.taskSchedule)) return settings.taskTitles || [];
+  return settings.taskSchedule.filter(item => item.due === localDateKey(date)).map(item => item.title);
+}
+
+module.exports = { DEFAULT, validTime, normalizeReminder, localDateKey, shouldFireReminder, reminderText, dueTitles };

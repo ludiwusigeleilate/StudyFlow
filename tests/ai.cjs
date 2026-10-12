@@ -1,0 +1,60 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {createAIService,API_URL,PROVIDERS,validCustomEndpoint}=require('../electron/ai-service.cjs');
+let seen;
+const service=createAIService({fetchImpl:async(url,init)=>{
+  seen={url,init};
+  return {ok:true,json:async()=>url===API_URL?({output:[{content:[{type:'output_text',text:'建议先复习数据结构。'}]}]}):({choices:[{message:{content:'先完成高优先级任务。'}}]})};
+}});
+async function main(){
+  assert.equal((await service.ask({question:'如何安排？'})).ok,false);
+  assert.equal(service.configure({provider:'custom',apiKey:'secret-1234567890123'}).ok,false,'custom provider requires safe endpoint');
+  for(const endpoint of ['http://api.example.com/v1/chat/completions','https://localhost/v1/chat/completions','https://127.0.0.1/v1/chat/completions','https://example.local/v1/chat/completions','https://admin:pass@example.com/v1/chat/completions','https://api.example.com:8443/v1/chat/completions','https://api.example.com/v1/chat/completions?token=abc']){
+    assert.equal(validCustomEndpoint(endpoint),false,`unsafe custom endpoint rejected: ${endpoint}`);
+  }
+  assert.equal(validCustomEndpoint('https://gateway.example.com/v1/chat/completions'),true);
+  assert.equal(service.configure({apiKey:'sk-invalid?secret',model:'gpt-4.1-mini'}).ok,false);
+  assert.equal(service.configure({apiKey:'sk-test_123456789012345',model:'gpt-4.1-mini'}).ok,true);
+  assert.equal(service.status().configured,true);
+  assert.equal((await service.ask({question:'x'.repeat(2401)})).ok,false);
+  const reply=await service.ask({question:'怎么复习 408？',includeContext:false,context:'秘密内容'});
+  assert.equal(reply.answer,'建议先复习数据结构。');
+  assert.equal(seen.url,API_URL);
+  assert.equal(seen.init.headers.Authorization,'Bearer sk-test_123456789012345');
+  assert(!seen.init.body.includes('秘密内容'),'no context uploaded by default');
+  assert.equal(JSON.parse(seen.init.body).store,false,'API server-side retention disabled');
+  await service.ask({question:'建议',includeContext:true,context:'今天复习408'});
+  assert(seen.init.body.includes('今天复习408'),'opt-in context is used');
+  assert.equal(service.configure({provider:'deepseek',apiKey:'sk-deepseek123456789',model:PROVIDERS.deepseek.defaultModel}).ok,true);
+  const deepseek=await service.ask({provider:'deepseek',question:'推荐复习顺序',includeContext:false,context:'绝不上传的内容'});
+  assert.equal(deepseek.answer,'先完成高优先级任务。');
+  assert.equal(seen.url,'https://api.deepseek.com/chat/completions');
+  assert.equal(JSON.parse(seen.init.body).model,'deepseek-flash');
+  assert(!seen.init.body.includes('绝不上传的内容'));
+  assert.equal(service.configure({provider:'qwen',apiKey:'sk-qwen12345678901',model:'qwen-plus'}).ok,true);
+  assert.equal((await service.ask({provider:'qwen',question:'数学怎么复习'})).ok,true);
+  assert.equal(seen.url,'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions');
+  assert.equal(service.status().providers.deepseek.configured,true);
+  service.configure({clear:true});
+  assert.equal(service.status().configured,false);
+  assert.equal(service.status().providers.deepseek.configured,true,'clearing one provider does not remove others');
+  service.configure({provider:'deepseek',clear:true});
+  assert.equal(service.status().providers.deepseek.configured,false);
+  assert.equal(service.configure({provider:'custom',endpoint:'https://gateway.example.com/v1/chat/completions',apiKey:'some-secure-key-1234',model:'model-001'}).ok,true);
+  assert.equal((await service.ask({provider:'custom',question:'如何整理复习材料？'})).ok,true);
+  assert.equal(seen.url,'https://gateway.example.com/v1/chat/completions');
+  assert.equal(seen.init.redirect,'error','do not forward custom key across redirects');
+  let saved=null;
+  const encryptedAPI=createAIService({fetchImpl:async()=>({ok:false,status:401}),canRemember:true,loadStored:()=>({}),saveStored:data=>{saved=data;}});
+  assert.equal(encryptedAPI.configure({provider:'deepseek',apiKey:'sk-persistent-secret',remember:true}).ok,true);
+  assert.equal(saved.deepseek.apiKey,'sk-persistent-secret','vault layer receives credentials');
+  const reopened=createAIService({canRemember:true,loadStored:()=>saved,saveStored:()=>{}});
+  assert.equal(reopened.status().providers.deepseek.remember,true);
+  assert.equal(encryptedAPI.configure({provider:'deepseek',clear:true}).ok,true);
+  assert.equal(saved.deepseek,undefined,'clearing a provider also clears disk representation');
+  const rejected=createAIService({fetchImpl:async()=>({ok:false,status:401})});
+  rejected.configure({apiKey:'sk-test_123456789012345'});
+  assert.match((await rejected.ask({question:'hi'})).error,/无效/);
+  console.log('PASS AI: official/custom providers, endpoint safety, opt-in vault, consent and errors');
+}
+main().catch(err=>{console.error(err);process.exitCode=1;});

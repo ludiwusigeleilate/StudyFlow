@@ -1,0 +1,36 @@
+import assert from 'node:assert/strict';
+import { appendSegment, checkpointFocus, emptyFocus, finishFocus, focusElapsedSeconds, minutesByLocalDay, normalizeFocus, pauseFocus, restoreFocus, startFocus } from '../src/lib/focus-core.mjs';
+
+const base = new Date(2026, 9, 11, 9, 0, 0).getTime();
+const idle = emptyFocus(7,'408','stopwatch');
+assert.equal(focusElapsedSeconds(idle,base),0);
+const running = startFocus(idle,base);
+assert.equal(running.status,'running');
+assert.equal(focusElapsedSeconds(running,base+61_000),61);
+const checkpoint = checkpointFocus(running,base+45_000);
+assert.equal(checkpoint.segments[0][1]-checkpoint.segments[0][0],45_000);
+assert.equal(focusElapsedSeconds(checkpoint,base+61_000),61,'checkpoint does not reset elapsed time');
+const recovered = restoreFocus(JSON.parse(JSON.stringify(checkpoint)),[]);
+assert.equal(recovered.status,'paused','aborted process is not auto-resumed');
+assert.equal(recovered.interrupted,true);
+assert.equal(focusElapsedSeconds(recovered,base+100_000),45,'offline gap is excluded');
+const resumed = startFocus(recovered,base+180_000);
+const paused = pauseFocus(resumed,base+210_000);
+assert.equal(focusElapsedSeconds(paused,base+300_000),75,'paused gap not counted');
+assert.equal(paused.segments.length,2,'break creates two active intervals');
+const finished = finishFocus(paused,base+310_000);
+assert.equal(finished.elapsedSeconds,75);
+assert.equal(finished.minutes.reduce((sum,d)=>sum+d.minutes,0),1,'sessions store whole minutes');
+assert.equal(finished.draft.status,'idle');
+
+const night = new Date(2026, 9, 11, 23, 59, 30).getTime();
+const midnightAllocation = minutesByLocalDay([[night,night+120_000]]);
+assert.equal(midnightAllocation.reduce((sum,d)=>sum+d.minutes,0),2,'cross-midnight session minutes are conserved');
+assert.equal(midnightAllocation.at(-1).date,'2026-10-12','the next local day receives minutes');
+assert.equal(minutesByLocalDay([[night,night+40_000]]).reduce((sum,d)=>sum+d.minutes,0),0,'under-one-minute session is not counted');
+assert.equal(appendSegment([[base,base+10_000]],base+10_000,base+20_000).length,1,'contiguous checkpoints are compacted');
+assert.equal(normalizeFocus({taskId:7,mode:'evil',status:'running',activeStart:'bad'},[]).status,'paused','invalid saved timer safely pauses');
+const overlap=normalizeFocus({taskId:7,status:'paused',segments:[[base,base+60_000],[base+30_000,base+90_000]]});
+assert.equal(focusElapsedSeconds(overlap),90,'overlapping imported intervals cannot double-count');
+assert.equal(focusElapsedSeconds(startFocus(emptyFocus(7,'408','pomodoro'),base),base+1_500_000),1500,'25-minute pomodoro threshold');
+console.log('PASS V5: elapsed time, pause/resume, checkpoints, interrupted restore and midnight allocation');
