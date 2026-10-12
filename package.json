@@ -11,8 +11,8 @@
     "build": "vite build",
     "preview": "vite preview --host 127.0.0.1",
     "start": "electron .",
-    "build:win": "npm run build && electron-builder --win nsis --x64",
-    "build:portable": "npm run build && electron-builder --win portable --x64",
+    "build:win": "npm run build && electron-builder --win nsis --x64 --publish never",
+    "build:portable": "npm run build && electron-builder --win portable --x64 --publish never",
     "test": "node tests/prototype.cjs && node tests/planner.mjs && node tests/focus.mjs && node tests/focus-persistence.mjs && node tests/notes.mjs && node tests/metrics.mjs && node tests/assistant.mjs && node tests/backup.mjs && node tests/save-queue.mjs && node tests/reminder.cjs && node tests/database.cjs && node tests/workspaces.cjs && node tests/desktop.cjs && node tests/portable.cjs && node tests/ai.cjs && node tests/ai-vault.cjs && node tests/cloudbase.cjs && node tests/cloud-recovery.cjs && node tests/sync-merge.cjs && node tests/updater.cjs && node tests/secure-session.cjs",
     "verify": "npm run test && npm run build"
   },
