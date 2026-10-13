@@ -113,7 +113,7 @@ async function run() {
       assert.equal(signup.ok,true,'CloudBase signup completes after verification');
       assert.equal(netFetchCalls.length,3,'CloudBase verification and signup use Electron network stack');
       assert.match(netFetchCalls[2].url,/\/auth\/v1\/signup$/);
-      assert.match(netFetchCalls[2].options.headers.Authorization,/^Bearer eyJ/,'CloudBase signup uses the anon public key');
+      assert.equal(netFetchCalls[2].options.headers.Authorization,undefined,'CloudBase signup does not send a JWT header');
       assert.equal((await ipcHandlers.get('studyflow:cloud:status')(sender)).workspace.kind,'account');
     }
 
