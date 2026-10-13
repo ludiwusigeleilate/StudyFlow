@@ -4,8 +4,8 @@ export const POMODORO_SECONDS = 25 * 60;
 export const FOCUS_CHECKPOINT_MS = 15_000;
 export const FOCUS_INTERRUPTION_MS = 45_000;
 
-export function emptyFocus(taskId = null, subject = '', mode = 'stopwatch') {
-  return { taskId, subject, mode, status: 'idle', segments: [], activeStart: null, interrupted: false };
+export function emptyFocus(taskId = null, subject = '', mode = 'stopwatch', free = false) {
+  return { taskId, subject, mode, free, status: 'idle', segments: [], activeStart: null, interrupted: false };
 }
 
 function validTimestamp(value) {
@@ -15,7 +15,8 @@ function validTimestamp(value) {
 export function normalizeFocus(raw, tasks = []) {
   const safeTasks = Array.isArray(tasks) ? tasks : [];
   const preferred = safeTasks.find(t => !t.done) || safeTasks[0];
-  const taskId = Number.isSafeInteger(raw?.taskId) && raw.taskId > 0 ? raw.taskId : preferred?.id ?? null;
+  const free=raw?.free===true&&['数学','英语','408','政治'].includes(raw?.subject);
+  const taskId = free?null:Number.isSafeInteger(raw?.taskId) && raw.taskId > 0 ? raw.taskId : preferred?.id ?? null;
   const match = safeTasks.find(t => t.id === taskId);
   const subject = ['数学','英语','408','政治'].includes(raw?.subject) ? raw.subject : match?.subject || '';
   const mode = raw?.mode === 'pomodoro' ? 'pomodoro' : 'stopwatch';
@@ -30,7 +31,7 @@ export function normalizeFocus(raw, tasks = []) {
     if (end>start) segments.push([start,end]);
   }
   const activeStart = validTimestamp(raw?.activeStart) ? raw.activeStart : null;
-  return { taskId, subject, mode, status: status === 'running' && activeStart === null ? 'paused' : status,
+  return { taskId, subject, mode, free, status: status === 'running' && activeStart === null ? 'paused' : status,
     segments, activeStart: status === 'running' ? activeStart : null, interrupted: !!raw?.interrupted };
 }
 
@@ -61,7 +62,7 @@ export function focusElapsedSeconds(raw, now = Date.now()) {
 
 export function startFocus(raw, now = Date.now()) {
   const draft = normalizeFocus(raw);
-  if (!draft.taskId || draft.status === 'running') return draft;
+  if ((!draft.taskId&&!draft.free) || draft.status === 'running') return draft;
   return { ...draft, status: 'running', activeStart: now, interrupted: false };
 }
 
@@ -111,6 +112,6 @@ export function finishFocus(raw, now = Date.now()) {
   return {
     minutes: minutesByLocalDay(stopped.segments),
     elapsedSeconds: focusElapsedSeconds(stopped, now),
-    draft: emptyFocus(stopped.taskId, stopped.subject, stopped.mode),
+    draft: emptyFocus(stopped.taskId, stopped.subject, stopped.mode, stopped.free),
   };
 }

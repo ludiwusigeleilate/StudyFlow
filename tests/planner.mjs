@@ -53,3 +53,15 @@ assert.equal(recovery.assignments[1].due,'2026-10-15','daily budget respected');
 assert.equal(recovery.skipped.length,1,'fixed time blocks require manual changes');
 assert.equal(JSON.stringify(missed),original,'preview must not mutate plans');
 console.log('PASS PLANNER: recurring tasks, conflict checks, scheduling and overdue recovery');
+
+// Rescheduling must preserve fixed slots and fail atomically on collisions.
+const {rescheduleTasks}=await import('../src/lib/task-actions.mjs');
+const source=[{id:101,title:'固定数学课',subject:'数学',minutes:60,priority:'中',due:'2026-10-12',done:false,start:'09:00',end:'10:00'}, {id:102,title:'英语课',subject:'英语',minutes:60,priority:'中',due:'2026-10-13',done:false,start:'09:30',end:'10:30'}, {id:103,title:'已完成',subject:'408',minutes:30,priority:'中',due:'2026-10-12',done:true,start:'',end:''}];
+const before=JSON.stringify(source);
+assert(rescheduleTasks(source,[101],'2026-10-13').error.includes('冲突'));
+assert.equal(JSON.stringify(source),before,'failed move never mutates original tasks');
+const moved=rescheduleTasks(source,[101,103],'2026-10-14');
+assert.equal(moved.count,1);assert.equal(moved.tasks[0].start,'09:00');assert.equal(moved.tasks[2].due,'2026-10-12','completed history is not moved');
+assert(rescheduleTasks(source,[101],'2026-02-30').error);
+assert(rescheduleTasks(source,[101,102],'2026-10-15').error,'selected tasks must not collide with each other');
+console.log('PASS task date changes: atomic conflicts, fixed-slot preservation, completed history and invalid dates');
