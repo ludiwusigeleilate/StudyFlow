@@ -1,0 +1,119 @@
+'use strict';
+const assert=require('node:assert/strict');
+const fs=require('node:fs'),http=require('node:http'),path=require('node:path');
+const {chromium}=require('playwright');
+const root=path.resolve(__dirname,'../dist');
+const server=http.createServer((req,res)=>{
+  const pathname=decodeURIComponent(new URL(req.url,'http://127.0.0.1').pathname);
+  const target=path.resolve(root,'.'+(pathname==='/'?'/index.html':pathname));
+  if(!target.startsWith(root+path.sep)){res.writeHead(403);res.end();return;}
+  try{const content=fs.readFileSync(target);res.setHeader('Content-Type',({'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.png':'image/png'})[path.extname(target)]||'application/octet-stream');res.end(content);}
+  catch{res.writeHead(404);res.end();}
+});
+(async()=>{
+ let browser;
+ try{
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  browser=await chromium.launch({headless:true,args:['--no-sandbox']});
+  const context=await browser.newContext({viewport:{width:1360,height:860},timezoneId:'Asia/Shanghai'});
+  await context.addInitScript(()=>{
+    if(window!==window.top)return;
+    const day=new Date().toLocaleDateString('sv-SE');
+    const shifted=n=>{const date=new Date(day+'T12:00:00');date.setDate(date.getDate()+n);return date.toLocaleDateString('sv-SE');};
+    const task=(id,title,due,minutes=60,extra={})=>({id,title,subject:'408',minutes,actual:0,done:false,priority:'高',due,start:'',end:'',...extra});
+    const fixture={tasks:[task(1,'链表边界条件',day),task(2,'英语阅读训练',shifted(-1),45,{subject:'英语'}),task(3,'固定数学课',day,60,{subject:'数学',start:'09:00',end:'10:00'})],
+      notes:[{id:100,type:'mistake',subject:'408',title:'空链表判定',content:'先检查 head 是否为空，再访问 next。',reason:'边界条件遗漏',tags:'链表',knowledgePoint:'边界条件',reviewed:false,reviewCount:0,updated:day,nextReview:day}],
+      sessions:[],checkins:[],profile:{nickname:'测试同学',examYear:2028},settings:{reminderEnabled:true,reminderTime:'10:00',dailyBudget:120},examDate:shifted(10),theme:'light',mode:'flex',page:'home',selectedDate:day,filter:'全部',focusDraft:null};
+    const key='studyflow-ui-fixture';let stored=JSON.parse(localStorage.getItem(key)||'null')||fixture;
+    const copy=x=>JSON.parse(JSON.stringify(x));
+    let listener=null,quitListener=null,suspendListener=null;
+    const ok=async()=>({ok:true});
+    const sync={state:'synced',error:'',conflicts:[],lastSuccess:Date.now()};
+    window.__ui={get:()=>copy(stored),emit:event=>listener?.(event),quit:()=>quitListener?.(),suspend:()=>suspendListener?.(),quitReady:false};
+    window.studyflowDesktop={
+      loadData:async()=>({ok:true,data:copy(stored),workspaceId:'ui-account'}),
+      saveData:async snapshot=>{stored=copy(snapshot);localStorage.setItem(key,JSON.stringify(stored));return {ok:true,data:copy(stored),workspaceId:'ui-account'};},
+      cloudStatus:async()=>({configured:true,managed:true,user:{id:'user123',email:'fixture@example.org'},workspace:{kind:'account',workspaceId:'ui-account'}}),
+      cloudSyncStatus:async()=>copy(sync),cloudSync:async input=>{window.__ui.resolutions=input?.resolutions;return {ok:true,...sync};},
+      onSyncEvent:fn=>{listener=fn;return ()=>{listener=null;}},
+      onBeforeQuit:fn=>{quitListener=fn;return ()=>{quitListener=null;}},
+      onSuspend:fn=>{suspendListener=fn;return ()=>{suspendListener=null;}},
+      quitReady:async()=>{window.__ui.quitReady=true;return {ok:true};},
+      workspaceListBackups:async()=>({ok:true,items:[]}),workspaceCheckpoint:ok,
+      updateStatus:async()=>({configured:false,state:'unavailable',reason:'尚未配置更新源'}),
+      updateReminder:ok,previewReminder:ok,focusNotify:ok,
+      aiStatus:async()=>({configured:false,provider:'deepseek',canRemember:false}),
+      cloudHistory:async()=>({ok:true,items:[]}),
+      exportBackup:async content=>{window.__ui.exported=content;return {ok:true};},
+    };
+  });
+  const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  page.on('dialog',dialog=>dialog.accept());
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  await page.getByRole('heading',{name:'今日总览',exact:true}).waitFor();
+  const visible=await page.locator('body').innerText();assert(!/v1\.5|RC|开发验收版|开发版/.test(visible),'release labels removed from visible UI');
+  assert.equal(await page.locator('.sf-task-row').count(),2);
+  // Keyboard creation, save, and restart persist the new task.
+  await page.keyboard.press('Control+n');
+  await page.getByLabel('任务名称').fill('线性表复习');
+  await page.getByRole('button',{name:'创建任务',exact:true}).click();
+  await page.getByText('线性表复习',{exact:true}).waitFor();
+  await page.reload();await page.getByText('线性表复习',{exact:true}).waitFor();
+  await page.getByText('线性表复习',{exact:true}).click({button:'right'});
+  await page.getByRole('menuitem',{name:'删除任务',exact:true}).click();
+  await page.getByRole('button',{name:'确定删除',exact:true}).click();
+  await page.waitForFunction(()=>!window.__ui.get().tasks.some(t=>t.title==='线性表复习'));
+  await page.keyboard.press('Control+z');await page.getByText('线性表复习',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'批量操作',exact:true}).click();
+  await page.getByLabel('全选',{exact:true}).check();
+  await page.locator('.task-selection-bar').getByRole('button',{name:'删除',exact:true}).click();
+  await page.waitForFunction(()=>window.__ui.get().tasks.filter(t=>t.due===new Date().toLocaleDateString('sv-SE')).length===0);
+  await page.keyboard.press('Control+z');await page.getByText('线性表复习',{exact:true}).waitFor();
+  // IME composing keystrokes must not activate global commands.
+  await page.evaluate(()=>document.dispatchEvent(new KeyboardEvent('keydown',{key:'n',ctrlKey:true,isComposing:true,bubbles:true})));
+  assert.equal(await page.getByRole('heading',{name:'创建学习任务'}).count(),0);
+  await page.keyboard.press('Control+k');await page.getByLabel('全局搜索').fill('线性表');
+  await page.locator('.command-results button').first().click();
+  await page.getByRole('heading',{name:'编辑学习任务',exact:true}).waitFor();await page.keyboard.press('Escape');
+  const nav=name=>page.locator('.desktop-nav').getByRole('button',{name,exact:true}).click();
+  await nav('学习计划');await page.getByText('自适应七日排程',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'查看重排建议',exact:true}).click();
+  await page.getByRole('button',{name:/应用 \d+ 项调整/}).click();
+  assert.equal((await page.evaluate(()=>window.__ui.get().tasks.find(t=>t.id===3))).start,'09:00','adaptive flow preserves fixed arrangement');
+  await nav('错题与笔记');await page.getByRole('button',{name:'开始复习',exact:true}).click();
+  await page.getByRole('button',{name:'查看错题记录',exact:true}).click();
+  await page.getByRole('button',{name:'仍不会',exact:true}).click();
+  await page.waitForFunction(()=>window.__ui.get().notes[0].reviewLevel==='again');
+  await nav('数据统计');await page.getByText('学习负荷与进度预测',{exact:true}).waitFor();
+  assert((await page.locator('body').innerText()).includes('记录不足'),'insufficient data is explicit');
+  await nav('专注计时');await page.getByRole('button',{name:/开始专注/}).click();
+  await page.getByRole('button',{name:/暂停计时/}).waitFor();
+  await page.evaluate(()=>window.__ui.suspend());
+  await page.waitForFunction(()=>window.__ui.get().focusDraft?.status==='paused');
+  await page.getByRole('button',{name:/开始专注|继续专注/}).waitFor();
+  await page.evaluate(()=>window.__ui.quit());await page.waitForFunction(()=>window.__ui.quitReady);
+  await nav('学习日历');await page.getByRole('button',{name:'年视图',exact:true}).click();
+  assert.equal(await page.locator('.year-month-tile').count(),12);
+  await nav('账号中心');assert.equal(await page.getByRole('button',{name:/上传本机|拉取云端|覆盖本地/}).count(),0,'no destructive daily sync controls');
+  await page.evaluate(()=>window.__ui.emit({workspaceId:'ui-account',status:{state:'conflict',error:'模拟同时编辑',conflicts:[{key:'tasks:1:title',label:'任务名称',local:'本地标题',remote:'云端标题'}]}}));
+  await page.locator('.conflict-choice input[value="remote"]').check();await page.getByRole('button',{name:'合并已选版本',exact:true}).click();
+  await page.waitForFunction(()=>window.__ui.resolutions?.['tasks:1:title']==='remote');
+  await nav('设置与数据');await page.getByLabel('每日可用学习时间（分钟）').fill('180');
+  await page.getByRole('button',{name:'保存提醒设置',exact:true}).click();
+  await page.waitForFunction(()=>window.__ui.get().settings.dailyBudget===180);
+  await page.getByRole('button',{name:'导出 JSON',exact:true}).click();
+  await page.waitForFunction(()=>!!window.__ui.exported);assert.equal(JSON.parse(await page.evaluate(()=>window.__ui.exported)).format,'studyflow-backup-v1');
+  // Each native page is reachable in light/dark and narrower DPI-like layouts.
+  const screenshots=path.join(__dirname,'../test-results');fs.mkdirSync(screenshots,{recursive:true});
+  await nav('今日总览');await page.screenshot({animations:'disabled',path:path.join(screenshots,'today-light.png')});
+  await page.locator('.theme-control').click();assert(await page.locator('.app-shell').evaluate(el=>el.classList.contains('dark')));
+  await page.screenshot({animations:'disabled',path:path.join(screenshots,'today-dark.png')});
+  await page.setViewportSize({width:960,height:720});
+  for(const name of ['今日总览','学习计划','专注计时','错题与笔记','学习日历','数据统计','AI 学习助手','账号中心','设置与数据']){
+    await nav(name);await page.locator('.native-page').waitFor();
+    assert(await page.locator('.content-container').evaluate(el=>el.scrollWidth<=el.clientWidth+2),`no horizontal clipping on ${name}`);
+  }
+  assert.deepEqual(errors,[],'no renderer runtime errors');
+  console.log('PASS UI: nine pages, keyboard and IME, right-click/undo, persisted task, adaptive plan, review feedback, forecast, suspend/quit, calendar, backup, themes and narrow layout');
+ }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
+})().catch(error=>{console.error(error);process.exitCode=1;});

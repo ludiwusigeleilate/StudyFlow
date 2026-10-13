@@ -3,8 +3,8 @@ import { reactive,watch } from 'vue';
 import { SUBJECTS } from '../lib/planner.mjs';
 const props=defineProps({note:{type:Object,default:null},error:{type:String,default:''}});
 const emit=defineEmits(['close','save']);
-const form=reactive({type:'mistake',subject:'408',title:'',content:'',reason:'',tags:''});
-watch(()=>props.note,n=>Object.assign(form,{type:n?.type||'mistake',subject:n?.subject||'408',title:n?.title||'',content:n?.content||'',reason:n?.reason||'',tags:n?.tags||''}),{immediate:true});
+const form=reactive({type:'mistake',subject:'408',title:'',content:'',reason:'',tags:'',knowledgePoint:''});
+watch(()=>props.note,n=>Object.assign(form,{type:n?.type||'mistake',subject:n?.subject||'408',title:n?.title||'',content:n?.content||'',reason:n?.reason||'',tags:n?.tags||'',knowledgePoint:n?.knowledgePoint||''}),{immediate:true});
 </script>
 <template>
  <div class="modal-overlay" @click.self="emit('close')"><section class="edit-dialog note-edit-dialog" role="dialog" aria-modal="true" aria-labelledby="note-editor-title">
@@ -15,6 +15,7 @@ watch(()=>props.note,n=>Object.assign(form,{type:n?.type||'mistake',subject:n?.s
      <label class="field note-form-row">标题<input v-model="form.title" maxlength="80" required placeholder="例如：二叉树遍历顺序容易弄错" /></label>
      <label class="field note-form-row">正文<textarea v-model="form.content" rows="7" maxlength="50000" required placeholder="题目、错误分析、关键知识点与改正方法……"></textarea></label>
      <label class="field note-form-row">错误原因 / 复习提示<input v-model="form.reason" maxlength="1000" placeholder="例如：没有先检查链表为空的情况" /></label>
+     <label class="field note-form-row">知识点<input v-model="form.knowledgePoint" maxlength="120" placeholder="例如：链表边界条件"></label>
      <label class="field note-form-row">标签（逗号分隔）<input v-model="form.tags" maxlength="500" placeholder="408,数据结构,链表" /></label>
      <p v-if="error" role="alert" class="form-error">{{error}}</p>
      <div class="dialog-actions"><button type="button" class="sf-button secondary" @click="emit('close')">取消</button><button class="sf-button primary" type="submit">保存记录</button></div>

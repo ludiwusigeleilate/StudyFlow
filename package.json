@@ -1,6 +1,6 @@
 {
   "name": "studyflow-desktop",
-  "version": "1.5.0-rc.1",
+  "version": "1.5.0",
   "private": true,
   "description": "StudyFlow — Windows 考研学习管理桌面软件",
   "main": "electron/main.cjs",
@@ -13,12 +13,13 @@
     "start": "electron .",
     "build:win": "npm run build && electron-builder --win nsis --x64 --publish never",
     "build:portable": "npm run build && electron-builder --win portable --x64 --publish never",
-    "test": "node tests/prototype.cjs && node tests/planner.mjs && node tests/focus.mjs && node tests/focus-persistence.mjs && node tests/notes.mjs && node tests/metrics.mjs && node tests/assistant.mjs && node tests/backup.mjs && node tests/save-queue.mjs && node tests/reminder.cjs && node tests/database.cjs && node tests/workspaces.cjs && node tests/desktop.cjs && node tests/portable.cjs && node tests/ai.cjs && node tests/ai-vault.cjs && node tests/cloudbase.cjs && node tests/cloud-recovery.cjs && node tests/sync-merge.cjs && node tests/updater.cjs && node tests/secure-session.cjs",
-    "verify": "npm run test && npm run build"
+    "test": "node tests/prototype.cjs && node tests/planner.mjs && node tests/focus.mjs && node tests/focus-persistence.mjs && node tests/notes.mjs && node tests/metrics.mjs && node tests/assistant.mjs && node tests/backup.mjs && node tests/save-queue.mjs && node tests/reminder.cjs && node tests/database.cjs && node tests/workspaces.cjs && node tests/desktop.cjs && node tests/portable.cjs && node tests/ai.cjs && node tests/ai-vault.cjs && node tests/cloudbase.cjs && node tests/cloud-recovery.cjs && node tests/sync-merge.cjs && node tests/updater.cjs && node tests/secure-session.cjs && node tests/learning.mjs && node tests/sync-engine.cjs && node tests/migration.cjs && node tests/session-resume.cjs",
+    "verify": "npm run test && npm run build",
+    "test:ui": "npm run build && node tests/ui.cjs"
   },
   "dependencies": {
     "@cloudbase/js-sdk": "^3.10.2",
-    "electron-updater": "^6.8.3",
+    "electron-updater": "6.8.9",
     "vue": "^3.5.40"
   },
   "devDependencies": {
@@ -26,6 +27,7 @@
     "concurrently": "^9.2.1",
     "electron": "^44.7.0",
     "electron-builder": "^26.0.12",
+    "playwright": "1.56.1",
     "vite": "^8.0.5",
     "wait-on": "^8.0.5"
   },

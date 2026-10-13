@@ -20,14 +20,16 @@ export function normalizeNoteInput(note,day=localDay()) {
   if(error)return {error};
   return {error:'',fields:{type:note.type,subject:note.subject,title:String(note.title).trim(),content:String(note.content).trim(),
     reason:String(note.reason||'').slice(0,10000),tags:[...new Set(String(note.tags||'').split(/[,，]/).map(s=>s.trim()).filter(Boolean))].join(','),
-    updated:day,
+    knowledgePoint:String(note.knowledgePoint||'').trim().slice(0,120),updated:day,
   }};
 }
 
-export function reviewNote(note,day=localDay()) {
+export function reviewNote(note,day=localDay(),level='ok') {
+  if(!['again','hard','ok','easy'].includes(level))throw new Error('复习反馈无效');
   const count=Math.max(0,Math.floor(Number(note.reviewCount)||0));
-  const interval=intervals[Math.min(count,intervals.length-1)];
-  return {...note,reviewed:true,reviewCount:count+1,nextReview:shiftDay(day,interval),updated:day};
+  const baseInterval=intervals[Math.min(count,intervals.length-1)];
+  const interval=level==='again'?1:level==='hard'?Math.max(1,Math.ceil(baseInterval/2)):level==='easy'?Math.min(90,baseInterval*2):baseInterval;
+  return {...note,reviewed:true,reviewCount:count+1,nextReview:shiftDay(day,interval),updated:day,reviewLevel:level,reviewHistory:[...(note.reviewHistory||[]).slice(-119),{date:day,level}]};
 }
 
 export function queryNotes(notes,{type='all',subject='全部',query='',dueOnly=false,day=localDay()}={}) {

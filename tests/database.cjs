@@ -48,9 +48,9 @@ try {
   const checked=new DatabaseSync(legacyFile);
   assert.equal(checked.prepare('SELECT title FROM notes WHERE id=?').get('99').title,'旧错题','v0.5 note survives in-place schema migration');
   assert.equal(checked.prepare('SELECT review_count FROM notes WHERE id=?').get('99').review_count,0,'new review fields default safely');
-  assert.equal(checked.prepare('PRAGMA user_version').get().user_version,2,'schema version upgraded once');
+  assert.equal(checked.prepare('PRAGMA user_version').get().user_version,3,'schema version upgraded once');
   checked.close();
-  console.log('PASS SQLite: schema v2 migration, note reviews, snapshot transactions and disk persistence');
+  console.log('PASS SQLite: schema v3 migration, note reviews, snapshot transactions and disk persistence');
 } finally {
   fs.rmSync(dir,{recursive:true,force:true});
 }

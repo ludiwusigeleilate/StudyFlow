@@ -25,3 +25,10 @@ assert.equal(mergeStudySnapshots(base,snap([a],[],[],['2026-10-12']),snap([a],[]
 assert.equal(mergeStudySnapshots(base,snap([{...a}],[],[],[]),snap([{...a}],[],[],[])).needsUpload,false);
 const extracted=contentOf(snap([a]));assert.equal('theme' in extracted,false);
 console.log('PASS SYNC MERGE: three-way merge, conflict resolution, deletions and device-local separation');
+
+const baseline=snap([{id:91,title:'并行专注',actual:0}]);
+const deviceA=snap([{id:91,title:'并行专注',actual:25}],[],[{id:900,taskId:91,date:'2026-10-13',minutes:25}]);
+const deviceB=snap([{id:91,title:'并行专注',actual:25}],[],[{id:901,taskId:91,date:'2026-10-13',minutes:25}]);
+const parallel=mergeStudySnapshots(baseline,deviceA,deviceB);
+assert.equal(parallel.conflicts.length,0);assert.equal(parallel.snapshot.tasks[0].actual,50,'task total derives from merged unique sessions');
+assert.equal(mergeStudySnapshots(parallel.snapshot,parallel.snapshot,parallel.snapshot).snapshot.tasks[0].actual,50,'repeat sync cannot double-count a session');

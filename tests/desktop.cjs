@@ -61,11 +61,8 @@ async function run() {
     vm.runInNewContext(source,{
       require(name){
         if(name==='electron')return electron;
-        if(name==='./database.cjs')return {openStudyDatabase:()=>({
-          loadState:()=>savedSnapshot||null,
-          saveState:state=>{savedSnapshot=state;return {ok:true};},
-          close(){},
-        })};
+        if(name==='./database.cjs')return require('../electron/database.cjs');
+        if(name==='./sync-engine.cjs')return require('../electron/sync-engine.cjs');
         if(name==='./reminder-core.cjs')return require('../electron/reminder-core.cjs');
         if(name==='./ai-service.cjs')return require('../electron/ai-service.cjs');
         if(name==='./ai-key-vault.cjs')return require('../electron/ai-key-vault.cjs');

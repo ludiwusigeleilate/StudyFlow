@@ -10,13 +10,15 @@ export function createSaveQueue(write, onError) {
   let pending = null;
   let running = null;
   let failed = false;
+  let failedBase=null;
 
   async function drain() {
     try {
       while (pending) {
         const next = pending;
         pending = null;
-        const result = await write(next);
+        failedBase=next.base;
+        const result = await write(next.snapshot,next.base);
         if (!result?.ok) throw new Error(result?.error || '保存未成功');
       }
     } catch (error) {
@@ -29,9 +31,9 @@ export function createSaveQueue(write, onError) {
   }
 
   return {
-    enqueue(snapshot) {
+    enqueue(snapshot,base=null) {
       if (failed) return;
-      pending = copyStudySnapshot(snapshot);
+      pending = {snapshot:copyStudySnapshot(snapshot),base:pending?.base||copyStudySnapshot(base)};
       if (!running) running = drain();
     },
     async flush() {
@@ -39,7 +41,7 @@ export function createSaveQueue(write, onError) {
     },
     retry(snapshot) {
       failed = false;
-      this.enqueue(snapshot);
+      this.enqueue(snapshot,failedBase);
     },
     get failed() { return failed; },
   };

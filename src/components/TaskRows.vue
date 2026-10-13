@@ -1,16 +1,32 @@
 <script setup>
-defineProps({ tasks: { type: Array, required: true }, showDate: { type: Boolean, default: false } });
-const emit = defineEmits(['toggle', 'edit', 'delete', 'focus']);
+import { ref, watch, onMounted, onBeforeUnmount } from 'vue';
+const props=defineProps({ tasks: { type: Array, required: true }, showDate: { type: Boolean, default: false } });
+const emit = defineEmits(['toggle', 'edit', 'delete', 'focus','batch']);
+const menu = ref(null),selecting=ref(false),selected=ref([]);
+watch(()=>props.tasks,()=>{selected.value=selected.value.filter(id=>props.tasks.some(t=>t.id===id));});
+function batch(action){emit('batch',{ids:[...selected.value],action});selected.value=[];selecting.value=false;}
+function openMenu(event, task) {
+  event.preventDefault();
+  const rect = event.currentTarget.getBoundingClientRect();
+  menu.value = {task, x:Math.min(event.clientX || rect.left+24, window.innerWidth-190), y:Math.min(event.clientY || rect.top+24, window.innerHeight-185)};
+}
+function act(action) { const task=menu.value.task;menu.value=null;emit(action,['focus','toggle'].includes(action)?task.id:task); }
+function dismiss(event) { if (!event.target.closest('.task-context-menu')) menu.value=null; }
+function escape(event) { if(event.key==='Escape')menu.value=null; }
+onMounted(()=>{document.addEventListener('pointerdown',dismiss);document.addEventListener('keydown',escape);});
+onBeforeUnmount(()=>{document.removeEventListener('pointerdown',dismiss);document.removeEventListener('keydown',escape);});
 const colors = { 数学: '#718af0', 英语: '#f0a462', '408': '#58b99c', 政治: '#ae89e6' };
 </script>
 
 <template>
   <div v-if="!tasks.length" class="empty-state">还没有任务。点右上角的「新建任务」开始安排吧。</div>
-  <div v-else class="task-rows">
-    <article v-for="task in tasks" :key="task.id" class="sf-task-row">
+  <div v-else class="task-rows"><div class="task-selection-bar"><button class="link-button" @click="selecting=!selecting;selected=[]">{{selecting?'取消选择':'批量操作'}}</button><template v-if="selecting"><label><input type="checkbox" :checked="selected.length===tasks.length" @change="selected=$event.target.checked?tasks.map(t=>t.id):[]">全选</label><span>已选 {{selected.length}} 项</span><button class="tiny-action" :disabled="!selected.length" @click="batch('done')">标记完成</button><button class="tiny-action danger-hover" :disabled="!selected.length" @click="batch('delete')">删除</button></template></div>
+    <article v-for="task in tasks" :key="task.id" class="sf-task-row" tabindex="0" @contextmenu="openMenu($event,task)" @keydown.shift.f10="openMenu($event,task)">
+      <input v-if="selecting" v-model="selected" type="checkbox" :value="task.id" :aria-label="`选择 ${task.title}`">
       <button class="task-checkbox" :class="{ checked: task.done }" :aria-label="task.done ? '取消完成' : '标记完成'" @click="emit('toggle', task.id)">{{ task.done ? '✓' : '' }}</button>
       <div class="task-detail"><div class="task-name" :class="{ completed: task.done }">{{ task.title }}</div><div class="task-subline"><span><i class="subject-indicator" :style="{ background: colors[task.subject] || '#999' }"></i>{{ task.subject }}</span><span>◷ {{ task.minutes }} 分钟</span><span v-if="task.start && task.end">{{ task.start }}—{{ task.end }}</span><span v-else-if="showDate">{{ task.due }}</span><span v-if="task.priority === '高'" class="priority-chip">优先</span></div></div>
       <div class="task-row-actions"><button type="button" class="tiny-action" title="编辑" :aria-label="`编辑 ${task.title}`" @click="emit('edit', task)">编辑</button><button type="button" class="tiny-action danger-hover" title="删除" :aria-label="`删除 ${task.title}`" @click="emit('delete', task)">删除</button><button v-if="!task.done" type="button" class="tiny-play" title="专注学习" :aria-label="`专注学习 ${task.title}`" @click="emit('focus', task.id)">▶</button></div>
     </article>
   </div>
+  <Teleport to="body"><div v-if="menu" class="task-context-menu" role="menu" :style="{left:`${menu.x}px`,top:`${menu.y}px`}"><button role="menuitem" @click="act('edit')">编辑任务</button><button role="menuitem" @click="act('toggle')">{{menu.task.done?'标记未完成':'标记完成'}}</button><button v-if="!menu.task.done" role="menuitem" @click="act('focus')">开始专注</button><button role="menuitem" @click="act('delete')">删除任务</button></div></Teleport>
 </template>

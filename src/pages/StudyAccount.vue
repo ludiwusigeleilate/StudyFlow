@@ -117,14 +117,14 @@ function resolveSync(){
           <div class="account-emblem">✓</div>
           <h2>欢迎回来</h2>
           <p class="subtle">{{ cloudStatus.user.email }}</p>
-          <p class="setting-hint">当前账号有独立的本地学习空间，不会与其他登录账号或访客记录混在一起。登录后每两分钟检查云端更新，修改会在保存后自动同步。</p>
+          <p class="setting-hint">当前账号有独立的本地学习空间，不会与其他登录账号或访客记录混在一起。本地修改立即保存，联网后后台自动同步，断网期间可以继续学习。</p>
           <div class="account-sync-panel">
-            <div class="settings-actions"><span class="soft-pill">{{syncStatus.state==='synced'?'已同步':syncStatus.state==='syncing'?'正在同步':syncStatus.state==='conflict'?'等待处理冲突':syncStatus.state==='error'?'暂未同步':'等待同步'}}</span><button class="sf-button secondary" :disabled="busy||syncStatus.state==='syncing'" @click="emit('sync-now')">立即同步</button></div>
+            <div class="settings-actions"><span class="soft-pill">{{syncStatus.state==='synced'?'已同步':syncStatus.state==='syncing'?'正在同步':syncStatus.state==='conflict'?'等待处理冲突':syncStatus.state==='offline'?'等待网络':syncStatus.state==='error'?'稍后自动重试':'等待同步'}}</span><button class="sf-button secondary" :disabled="busy||syncStatus.state==='syncing'" @click="emit('sync-now')">重新检查</button></div>
             <p class="setting-hint" v-if="syncStatus.lastSuccess">上次成功：{{new Date(syncStatus.lastSuccess).toLocaleString('zh-CN')}}</p>
-            <p class="account-validation" v-if="syncStatus.error" role="status">{{syncStatus.error}}</p>
+            <p v-if="cloudStatus.offlineSession" class="setting-hint">已打开此账号的本地记录，连接网络后自动恢复云端会话。</p><p class="account-validation" v-if="syncStatus.error" role="status">{{syncStatus.error}}</p>
             <section v-if="syncStatus.conflicts?.length" class="account-conflicts"><h3>需要处理 {{syncStatus.conflicts.length}} 项冲突</h3><p class="setting-hint">两台设备同时编辑了同一字段。请逐项选择要保留的版本；不会在未经确认时覆盖。</p><div class="conflict-choice" v-for="item in syncStatus.conflicts" :key="item.key"><strong>{{item.label}}</strong><label><input v-model="conflictChoices[item.key]" type="radio" :name="item.key" value="local">本机：{{JSON.stringify(item.local)?.slice(0,90)||'已删除'}}</label><label><input v-model="conflictChoices[item.key]" type="radio" :name="item.key" value="remote">云端：{{JSON.stringify(item.remote)?.slice(0,90)||'已删除'}}</label></div><button class="sf-button primary" :disabled="busy" @click="resolveSync">合并已选版本</button></section>
           </div>
-          <div class="settings-actions"><button class="sf-button primary" :disabled="busy" @click="emit('push')">↑ 上传本机数据</button><button class="sf-button secondary" :disabled="busy" @click="emit('pull')">↓ 拉取云端数据</button></div>
+
           <button class="link-button" :disabled="busy" @click="emit('guest-import')">复制旧版／访客区学习记录到当前账号…</button>
           <button class="link-button" :disabled="busy" @click="historyOpen=!historyOpen;if(historyOpen)emit('history-refresh')">{{historyOpen?'收起云端历史版本':'查看云端历史版本（最近 30 条）'}}</button>
           <div v-if="historyOpen" class="account-form"><p v-if="!cloudHistory.length" class="setting-hint">没有可用的历史记录。请确认已执行最新建表升级 SQL。</p><div class="history-row" v-for="item in cloudHistory" :key="item.id"><span>{{new Date(item.created_at).toLocaleString('zh-CN')}}</span><button class="sf-button secondary" :disabled="busy" @click="emit('history-restore',item.id)">恢复此版本</button></div><button class="link-button" :disabled="busy" @click="emit('history-refresh')">刷新历史列表</button></div>
@@ -160,7 +160,7 @@ function resolveSync(){
           </div>
         </template>
       </section>
-      <aside class="sf-panel account-aside"><h3>数据保存方式</h3><div class="account-feature"><span>▣</span><div><strong>本地访客</strong><p>无需登录，数据保存在独立访客区的 SQLite。支持手动备份和恢复。</p></div></div><div class="account-feature"><span>☁</span><div><strong>腾讯云同步</strong><p>每个账号有独立的本地工作区。自动同步可在离线时继续学习；联网后重试。</p></div></div><div class="account-feature"><span>◎</span><div><strong>版本保护</strong><p>远端写入保留最近 30 个版本。遇到同一记录的并发修改会要求人工选择，并保留本地恢复点。</p></div></div><p class="setting-hint">如果收不到验证码，请检查垃圾邮件与 CloudBase 邮件身份源设置；云功能需要执行 V1.5 升级 SQL。</p></aside>
+      <aside class="sf-panel account-aside"><h3>数据保存方式</h3><div class="account-feature"><span>▣</span><div><strong>本地访客</strong><p>无需登录，数据保存在独立访客区的 SQLite。支持手动备份和恢复。</p></div></div><div class="account-feature"><span>☁</span><div><strong>腾讯云同步</strong><p>每个账号有独立的本地工作区。自动同步可在离线时继续学习；联网后重试。</p></div></div><div class="account-feature"><span>◎</span><div><strong>版本保护</strong><p>远端写入保留最近 30 个版本。遇到同一记录的并发修改会要求人工选择，并保留本地恢复点。</p></div></div><p class="setting-hint">如果收不到验证码，请检查垃圾邮件与 CloudBase 邮件身份源设置；历史恢复需要发布者配置云端历史记录。</p></aside>
     </div>
   </div>
 </template>

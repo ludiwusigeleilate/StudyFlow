@@ -42,10 +42,10 @@ function createCloudBaseService({fetchImpl=globalThis.fetch,onSessionChanged=()=
     session={access_token:result.access_token,refresh_token:result.refresh_token,userId,
       email:email||session?.email||'',expiresAt:Date.now()+(seconds>0?seconds:7200)*1000};
     try{onSessionChanged({provider:'cloudbase',envId:configuration.envId,url:configuration.url,
-      anonKey:configuration.anonKey,refreshToken:session.refresh_token,email:session.email});}catch{}
+      anonKey:configuration.anonKey,refreshToken:session.refresh_token,email:session.email,userId:session.userId});}catch{}
   }
   function status(){return {provider:'cloudbase',envId:configuration?.envId||'',configured:!!configuration,managed,
-    user:session?{id:session.userId,email:session.email}:null,lastRemoteUpdate:lastObservedRemoteAt};}
+    user:session?{id:session.userId,email:session.email}:null,offlineSession:!!session&&!session.access_token,lastRemoteUpdate:lastObservedRemoteAt};}
   function matchesConfiguration(input){return !!configuration&&(input.provider==='cloudbase')&&
     configuration.envId===input.envId&&configuration.anonKey===input.anonKey;}
   function configure(input,{publicProject=false}={}){
@@ -57,7 +57,7 @@ function createCloudBaseService({fetchImpl=globalThis.fetch,onSessionChanged=()=
     lastObservedRemoteAt=null;lastFetchedRemoteAt=null;
     return {ok:true,configured:true,managed,changed:true};
   }
-  async function request(path,{method='GET',body,authenticated=false,prefer}={}){
+  async function request(path,{method='GET',body,authenticated=false,prefer,retry=true}={}){
     if(!configuration)throw new Error('请先配置腾讯云 CloudBase PG 环境');
     if(authenticated)await ensureAccess();
     let response;
@@ -74,6 +74,7 @@ function createCloudBaseService({fetchImpl=globalThis.fetch,onSessionChanged=()=
     const raw=await response.text();
     let data=null;
     try{data=raw?JSON.parse(raw):null;}catch{data=null;}
+    if(response.status===401&&authenticated&&retry){await refreshOnce();return request(path,{method,body,authenticated,prefer,retry:false});}
     if(!response.ok){
       const description=String(data?.error_description||data?.message||'').slice(0,160);
       if(response.status===401)throw new Error(authenticated?'账号认证已过期，请重新登录':'账号或密码不正确，请确认已注册且开启账号密码登录');
@@ -87,15 +88,17 @@ function createCloudBaseService({fetchImpl=globalThis.fetch,onSessionChanged=()=
   }
   async function refreshSession(token=session?.refresh_token,email=''){
     if(!token)throw new Error('没有可恢复的登录状态');
+    const expectedId=session?.userId;
     const result=await request('/auth/v1/token',{method:'POST',body:{grant_type:'refresh_token',refresh_token:token}});
+    if(expectedId&&String(result?.sub||result?.user?.id||'')!==expectedId)throw new Error('刷新会话的账号身份不一致，请重新登录');
     applySession(result,email||session?.email||'');
     return status();
   }
+  function refreshOnce(){if(!refreshing)refreshing=refreshSession().finally(()=>{refreshing=null;});return refreshing;}
   async function ensureAccess(){
-    if(!session?.access_token)throw new Error('请先登录 CloudBase 账号');
-    if(session.expiresAt>Date.now()+60000)return;
-    if(!refreshing)refreshing=refreshSession().finally(()=>{refreshing=null;});
-    await refreshing;
+    if(!session?.refresh_token)throw new Error('请先登录 CloudBase 账号');
+    if(session.access_token&&session.expiresAt>Date.now()+60000)return;
+    await refreshOnce();
   }
   async function sendVerification({email}={}){
     if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email||''))||String(email).length>250)return {ok:false,error:'请输入有效邮箱'};
@@ -128,13 +131,18 @@ function createCloudBaseService({fetchImpl=globalThis.fetch,onSessionChanged=()=
       applySession(result,email);return {ok:true,user:status().user};
     }catch(error){return {ok:false,error:error.message};}
   }
+  function restoreOffline(record){
+    if(!matchesConfiguration(record)||!/^[-a-zA-Z0-9_]{3,64}$/.test(String(record.userId||'')))return false;
+    session={access_token:null,refresh_token:record.refreshToken,userId:record.userId,email:record.email||'',expiresAt:0};
+    return true;
+  }
   async function resume(refreshToken,email=''){
     if(!configuration)return {ok:false,error:'请先配置 CloudBase PG 环境'};
     try{await refreshSession(refreshToken,email);return {ok:true,user:status().user};}
     catch(error){return {ok:false,error:error.message};}
   }
   async function signOut(){
-    if(session){try{await request('/auth/v1/user/signout',{method:'POST',authenticated:true,body:{}});}catch{/* Local logout always wins. */}}
+    if(session?.access_token){try{await request('/auth/v1/user/signout',{method:'POST',authenticated:true,body:{}});}catch{/* Local logout always wins. */}}
     session=null;verification=null;recovery=null;passwordVerificationExpiresAt=0;deletionVerificationExpiresAt=0;
     lastObservedRemoteAt=null;lastFetchedRemoteAt=null;
     try{onSessionChanged(null);}catch{}
@@ -299,7 +307,7 @@ function createCloudBaseService({fetchImpl=globalThis.fetch,onSessionChanged=()=
       return {ok:true,snapshot:rows[0].payload,createdAt:rows[0].created_at};
     }catch(error){return {ok:false,error:error.message};}
   }
-  return {configure,matchesConfiguration,status,signIn,signUp,sendVerification,resume,signOut,
+  return {configure,matchesConfiguration,status,signIn,signUp,sendVerification,restoreOffline,resume,signOut,
     requestPasswordChangeCode,changePassword,requestRecoveryCode,resetPassword,requestDeletionCode,deleteAccount,
     pull,acknowledgePull,push,sync,listHistory,readHistory};
 }

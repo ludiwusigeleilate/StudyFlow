@@ -1,5 +1,7 @@
 'use strict';
+const fs=require('node:fs');
 const { DatabaseSync } = require('node:sqlite');
+const {contentOf}=require('./sync-merge.cjs');
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const string = (value, max = 8000) => String(value ?? '').slice(0, max);
@@ -23,6 +25,7 @@ function normalizeSnapshot(snapshot) {
     minutes: Math.max(0, Math.round(number(t.minutes))), done: t.done ? 1 : 0,
     actual: Math.max(0, Math.round(number(t.actual))), priority: string(t.priority, 16),
     start: string(t.start, 5), end: string(t.end, 5), due: string(t.due, 10),
+    learning:JSON.stringify(Number.isSafeInteger(t.reviewNoteId)&&t.reviewNoteId>0?{reviewNoteId:t.reviewNoteId}:{}),
   }));
   const notes = snapshot.notes.map((n, position) => ({
     id: identifier(n.id), position, type: string(n.type, 16), subject: string(n.subject, 32),
@@ -30,6 +33,10 @@ function normalizeSnapshot(snapshot) {
     tags: string(n.tags, 500), reviewed: n.reviewed ? 1 : 0, updated: string(n.updated, 10),
     nextReview: DATE.test(n.nextReview) ? n.nextReview : '',
     reviewCount: Math.max(0,Math.min(10000,Math.floor(number(n.reviewCount)))),
+    learning:JSON.stringify({...(typeof n.knowledgePoint==='string'?{knowledgePoint:string(n.knowledgePoint,120)}:{}),
+      ...(['again','hard','ok','easy'].includes(n.reviewLevel)?{reviewLevel:n.reviewLevel}:{}),
+      ...(Array.isArray(n.reviewHistory)?{reviewHistory:n.reviewHistory.slice(-120).filter(r=>DATE.test(r?.date)&&['again','hard','ok','easy'].includes(r?.level)).map(r=>({date:r.date,level:r.level}))}:{}),
+    }),
   }));
   const sessions = snapshot.sessions.map((s, position) => ({
     id: identifier(s.id), position,
@@ -43,6 +50,13 @@ function normalizeSnapshot(snapshot) {
 
 function openStudyDatabase(file) {
   const db = new DatabaseSync(file, { timeout: 5000 });
+  const schemaVersion=db.prepare('PRAGMA user_version').get().user_version;
+  if(schemaVersion>3){db.close();throw new Error('数据库来自较新版本，请升级 StudyFlow，防止覆盖数据');}
+  if(schemaVersion>0&&schemaVersion<3&&file!==':memory:'&&fs.existsSync(file)){
+    // Include WAL content in an independent SQLite copy before any DDL.
+    try{db.prepare('VACUUM INTO ?').run(`${file}.pre-v3-${Date.now()}.sqlite`);}
+    catch(error){db.close();throw new Error(`迁移前备份失败：${error.message}`);}
+  }
   db.exec(`
     PRAGMA journal_mode = WAL;
     CREATE TABLE IF NOT EXISTS tasks (
@@ -68,43 +82,61 @@ function openStudyDatabase(file) {
     );
   `);
 
-  const schemaVersion=db.prepare('PRAGMA user_version').get().user_version;
-  if(schemaVersion>2) { db.close();throw new Error('数据库来自较新版本，请升级 StudyFlow，防止覆盖数据'); }
-  if(schemaVersion<2){
+  if(schemaVersion<3){
     db.exec('BEGIN IMMEDIATE');
     try{
       const columns=new Set(db.prepare('PRAGMA table_info(notes)').all().map(col=>col.name));
       if(!columns.has('next_review'))db.exec("ALTER TABLE notes ADD COLUMN next_review TEXT NOT NULL DEFAULT ''");
       if(!columns.has('review_count'))db.exec('ALTER TABLE notes ADD COLUMN review_count INTEGER NOT NULL DEFAULT 0');
-      db.exec('PRAGMA user_version = 2');
+      if(!columns.has('learning_json'))db.exec("ALTER TABLE notes ADD COLUMN learning_json TEXT NOT NULL DEFAULT '{}'");
+      if(!db.prepare('PRAGMA table_info(tasks)').all().some(c=>c.name==='learning_json'))db.exec("ALTER TABLE tasks ADD COLUMN learning_json TEXT NOT NULL DEFAULT '{}'");
+      db.exec("CREATE TABLE IF NOT EXISTS sync_state (id INTEGER PRIMARY KEY CHECK(id=1), json TEXT NOT NULL)");
+      db.exec('PRAGMA user_version = 3');
       db.exec('COMMIT');
     }catch(error){db.exec('ROLLBACK');db.close();throw error;}
   }
 
-  const insertTask = db.prepare('INSERT INTO tasks VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
-  const insertNote = db.prepare('INSERT INTO notes (id,position,type,subject,title,content,reason,tags,reviewed,updated,next_review,review_count) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)');
+  const insertTask = db.prepare('INSERT INTO tasks (id,position,title,subject,minutes,done,actual,priority,start,end,due,learning_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+  const insertNote = db.prepare('INSERT INTO notes (id,position,type,subject,title,content,reason,tags,reviewed,updated,next_review,review_count,learning_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)');
   const insertSession = db.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?)');
   const insertCheckin = db.prepare('INSERT INTO checkins(date) VALUES (?)');
   const updateUi = db.prepare('INSERT OR REPLACE INTO ui_state(id,json,saved_at) VALUES (1,?,?)');
   let lastCollections = null;
   let lastUi = null;
+  let lastCloud = null;
+  function readSyncState(){
+    const row=db.prepare('SELECT json FROM sync_state WHERE id=1').get();
+    return row?JSON.parse(row.json):{revision:0,dirty:true,base:null,attempts:0,nextRetry:0,lastSuccess:null,conflicts:[]};
+  }
+  function patchSyncState(patch){
+    const next={...readSyncState(),...patch};
+    db.prepare('INSERT OR REPLACE INTO sync_state(id,json) VALUES (1,?)').run(JSON.stringify(next));
+    return next;
+  }
 
-  function saveState(snapshot) {
+  function saveState(snapshot, syncResult=null) {
     const safe = normalizeSnapshot(snapshot);
     const collectionSignature = JSON.stringify([safe.tasks, safe.notes, safe.sessions, safe.checkins]);
     const uiJSON = JSON.stringify(safe.ui);
     const recordsChanged = collectionSignature !== lastCollections;
-    if (!recordsChanged && uiJSON === lastUi) return { ok: true, tasks: safe.tasks.length, sessions: safe.sessions.length };
+    if (!syncResult && !recordsChanged && uiJSON === lastUi) return { ok: true, tasks: safe.tasks.length, sessions: safe.sessions.length };
     db.exec('BEGIN IMMEDIATE');
     try {
       if (recordsChanged) {
         db.exec('DELETE FROM tasks; DELETE FROM notes; DELETE FROM sessions; DELETE FROM checkins;');
-        for (const t of safe.tasks) insertTask.run(t.id,t.position,t.title,t.subject,t.minutes,t.done,t.actual,t.priority,t.start,t.end,t.due);
-        for (const n of safe.notes) insertNote.run(n.id,n.position,n.type,n.subject,n.title,n.content,n.reason,n.tags,n.reviewed,n.updated,n.nextReview,n.reviewCount);
+        for (const t of safe.tasks) insertTask.run(t.id,t.position,t.title,t.subject,t.minutes,t.done,t.actual,t.priority,t.start,t.end,t.due,t.learning);
+        for (const n of safe.notes) insertNote.run(n.id,n.position,n.type,n.subject,n.title,n.content,n.reason,n.tags,n.reviewed,n.updated,n.nextReview,n.reviewCount,n.learning);
         for (const s of safe.sessions) insertSession.run(s.id,s.position,s.taskId,s.subject,s.date,s.minutes);
         for (const day of safe.checkins) insertCheckin.run(day);
       }
       updateUi.run(uiJSON, new Date().toISOString());
+      const signature=JSON.stringify(contentOf(snapshot));
+      const metadata=readSyncState();
+      const contentChanged=signature!==lastCloud;
+      patchSyncState({revision:metadata.revision+(contentChanged?1:0),dirty:contentChanged?true:metadata.dirty,
+        ...(syncResult?{base:syncResult.base,dirty:syncResult.pending,attempts:0,nextRetry:0,lastSuccess:syncResult.at,conflicts:[],blocked:false,error:''}:{}),
+        ...(!syncResult&&contentChanged?{nextRetry:0}:{}),
+      });
       db.exec('COMMIT');
     } catch (error) {
       db.exec('ROLLBACK');
@@ -112,6 +144,7 @@ function openStudyDatabase(file) {
     }
     lastCollections = collectionSignature;
     lastUi = uiJSON;
+    lastCloud=JSON.stringify(contentOf(snapshot));
     return { ok: true, tasks: safe.tasks.length, sessions: safe.sessions.length };
   }
 
@@ -121,11 +154,11 @@ function openStudyDatabase(file) {
     const ui = JSON.parse(row.json);
     const tasks = db.prepare('SELECT * FROM tasks ORDER BY position').all().map(t => ({
       id:Number(t.id),title:t.title,subject:t.subject,minutes:t.minutes,done:!!t.done,
-      actual:t.actual,priority:t.priority,start:t.start,end:t.end,due:t.due,
+      actual:t.actual,priority:t.priority,start:t.start,end:t.end,due:t.due,...JSON.parse(t.learning_json||'{}'),
     }));
     const notes = db.prepare('SELECT * FROM notes ORDER BY position').all().map(n => ({
       id:Number(n.id),type:n.type,subject:n.subject,title:n.title,content:n.content,
-      reason:n.reason,tags:n.tags,reviewed:!!n.reviewed,updated:n.updated,nextReview:n.next_review,reviewCount:n.review_count,
+      reason:n.reason,tags:n.tags,reviewed:!!n.reviewed,updated:n.updated,nextReview:n.next_review,reviewCount:n.review_count,...JSON.parse(n.learning_json||'{}'),
     }));
     const sessions = db.prepare('SELECT * FROM sessions ORDER BY position').all().map(s => ({
       id:Number(s.id),taskId:s.task_id==null?null:Number(s.task_id),subject:s.subject,date:s.date,minutes:s.minutes,
@@ -134,7 +167,9 @@ function openStudyDatabase(file) {
     return { ...ui, tasks, notes, sessions, checkins };
   }
 
-  return { saveState, loadState, close:()=>db.close() };
+  const initial=loadState();lastCloud=initial?JSON.stringify(contentOf(initial)):null;
+  return { saveState, loadState, readSyncState, patchSyncState,
+    saveSyncResult:(snapshot,base,pending,at)=>saveState(snapshot,{base,pending,at}),close:()=>db.close() };
 }
 
 module.exports = { openStudyDatabase, normalizeSnapshot };
