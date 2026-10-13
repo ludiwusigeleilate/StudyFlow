@@ -64,7 +64,7 @@ function createCloudBaseService({fetchImpl=globalThis.fetch,onSessionChanged=()=
     try{
       response=await fetchImpl(`${configuration.url}${path}`,{method,headers:{
         'Content-Type':'application/json',
-        ...(authenticated?{Authorization:`Bearer ${session.access_token}`}:{Authorization:`Bearer ${configuration.anonKey}`}),
+        ...(authenticated?{Authorization:`Bearer ${session.access_token}`}:(path.startsWith('/auth/v1/')?{}:{Authorization:`Bearer ${configuration.anonKey}`})),
         ...(prefer?{Prefer:prefer}:{})},
         ...(body===undefined?{}:{body:JSON.stringify(body)}),signal:AbortSignal.timeout(25000)});
     }catch(error){
