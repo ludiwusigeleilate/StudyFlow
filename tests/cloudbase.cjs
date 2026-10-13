@@ -72,7 +72,8 @@ async function run(){
   assert.equal((await service.signUp({email:'student@163.com',password:'password123',verificationCode:'123456'})).ok,true);
   assert.equal(service.status().user.id,userId,'numeric CloudBase UID (not uuid)');
   assert.equal(service.status().user.email,'student@163.com');
-  assert.equal(calls.find(c=>c.url.endsWith('/auth/v1/signup')).opts.headers.Authorization,`Bearer ${config.anonKey}`);
+  assert.equal(calls.find(c=>c.url.endsWith('/auth/v1/signup')).opts.headers.Authorization,undefined,'signup should not send publishable JWT');
+  assert.equal(calls.find(c=>c.url.endsWith('/auth/v1/verification')).opts.headers.Authorization,undefined,'verification should not send publishable JWT');
   assert.equal(records.at(-1).provider,'cloudbase');
   assert.equal((await service.changePassword({oldPassword:'password123',newPassword:'new-password123',verificationCode:'123456'})).ok,false,'changing password requires fresh email code');
   assert.equal((await service.requestPasswordChangeCode()).ok,true);
@@ -93,6 +94,7 @@ async function run(){
   const concurrent=createCloudBaseService({fetchImpl});
   assert.equal(concurrent.configure(config).ok,true);
   assert.equal((await concurrent.signIn({email:'student@163.com',password:'password123'})).ok,true);
+  assert.equal(calls.filter(c=>c.url.endsWith('/auth/v1/signin')).at(-1).opts.headers.Authorization,undefined,'signin should not send publishable JWT');
   const oldRevision=await concurrent.pull();
   assert.equal(concurrent.acknowledgePull(oldRevision.updatedAt).ok,true);
   assert.equal((await service.push(snapshot)).ok,true);
