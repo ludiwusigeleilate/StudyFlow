@@ -90,6 +90,12 @@ const server=http.createServer((req,res)=>{
   await nav('今日总览');
   // Quick entry, overdue discovery and batch date change work without opening an editor.
   await page.getByLabel('快速添加任务',{exact:true}).fill('快速复习任务');
+  const imePrevented=await page.getByLabel('快速添加任务',{exact:true}).evaluate(el=>{
+    el.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
+    const ev=new KeyboardEvent('keydown',{key:'Enter',isComposing:true,cancelable:true,bubbles:true});
+    el.dispatchEvent(ev);el.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}));return ev.defaultPrevented;
+  });assert(imePrevented,'IME candidate confirmation must not submit the quick task');
+  assert.equal(await page.evaluate(()=>window.__ui.get().tasks.some(t=>t.title==='快速复习任务')),false);
   await page.getByLabel('快速添加任务',{exact:true}).press('Enter');
   await page.getByText('快速复习任务',{exact:true}).waitFor();
   await page.reload();await page.getByText('快速复习任务',{exact:true}).waitFor();
@@ -125,6 +131,12 @@ const server=http.createServer((req,res)=>{
   await page.getByRole('button',{name:'查看重排建议',exact:true}).click();
   await page.getByRole('button',{name:/应用 \d+ 项调整/}).click();
   assert.equal((await page.evaluate(()=>window.__ui.get().tasks.find(t=>t.id===3))).start,'09:00','adaptive flow preserves fixed arrangement');
+  // A deliberately early review can complete its selected future task.
+  await page.evaluate(date=>{const before=window.__ui.get(),data=window.__ui.get();data.tasks.push({id:1000,title:'提前复习：空链表',subject:'408',minutes:15,actual:0,done:false,priority:'高',due:date,start:'',end:'',reviewNoteId:100});window.__ui.emit({workspaceId:'ui-account',before,snapshot:data});},tomorrow);
+  await page.getByLabel('选择日期',{exact:true}).fill(tomorrow);
+  await page.locator('.sf-task-row').filter({hasText:'提前复习：空链表'}).getByRole('button',{name:'标记完成',exact:true}).click();
+  await page.getByRole('button',{name:'查看错题记录',exact:true}).click();await page.getByRole('button',{name:'可以掌握',exact:true}).click();
+  await page.waitForFunction(()=>window.__ui.get().tasks.find(t=>t.id===1000).done===true);
   await nav('数据统计');await page.locator('.forecast-details>summary').click();
   assert((await page.locator('body').innerText()).includes('记录不足'),'insufficient data is explicit');
   await nav('专注计时');await page.getByLabel('选择当前学习任务').selectOption('0');await page.getByLabel('自由专注科目').selectOption('英语');await page.getByRole('button',{name:/开始专注/}).click();
