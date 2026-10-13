@@ -47,6 +47,7 @@ async function client(name){
     a=await client('a');b=await client('b');
     a.store.saveState({...fixture,tasks:[task(1)]});assert(a.store.readSyncState().dirty);
     assert((await a.engine.run()).ok);assert.equal(a.store.readSyncState().dirty,false);
+    a.engine.localChanged();assert.equal(a.engine.status().state,'synced','UI-only saves do not falsely show pending sync');
     assert((await b.engine.run()).ok);assert.equal(b.store.loadState().tasks[0].id,1,'second computer discovers first computer task');
     b.setOnline(false);const local=b.store.loadState();b.store.saveState({...local,tasks:[...local.tasks,task(2)]});
     assert.equal((await b.engine.run()).ok,false);assert.equal(b.engine.status().state,'offline');

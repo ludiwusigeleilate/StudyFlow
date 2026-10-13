@@ -49,7 +49,7 @@
 - 双客户端测试使用两个真实 SQLite 工作区和模拟 CloudBase 请求，覆盖离线重启、退避、冲突选择、删除、网络期间编辑、过期渲染器快照与账号隔离。
 - 不把模拟服务测试等同于腾讯云生产 RLS、真实邮件送达或 Windows 硬件验证。
 - 运行时依赖审计定位到更新组件的重定向凭证问题，已升级 electron-updater 到 6.8.9（builder-util-runtime 9.7.0 修复），参见 [维护者安全通告](https://github.com/electron-userland/electron-builder/security/advisories/GHSA-p2f4-r6v6-j797)。锁定依赖后的 `npm audit --omit=dev` 检查为 0 项已知漏洞。
-- Windows Actions 已配置为独立分支 push 与 PR 触发，包含上述验证与 NSIS 构建；构建产物以实际 Actions 结果为准。
+- Windows Actions 独立分支与 PR 首轮均已成功，包含上述 Windows 测试、UI 验证与 NSIS 构建；最终下载以 PR 最新提交对应产物为准。
 
 ## 本地迁移回退
 

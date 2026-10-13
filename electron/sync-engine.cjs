@@ -70,7 +70,7 @@ function createSyncEngine({store,cloud,online=()=>true,onChange=()=>{},now=Date.
   return {
     status(){return {...view};},
     run,
-    localChanged(){if(valid()&&!view.conflicts.length){emit({state:'pending'});schedule(1500);}},
+    localChanged(){if(valid()&&store.readSyncState().dirty&&!view.conflicts.length){emit({state:'pending'});schedule(1500);}},
     reconnect(){if(valid()){store.patchSyncState({nextRetry:0,attempts:0});schedule(100);}},
     async pause(){paused=true;generation++;clearTimer(timer);await running;},
     resume(){paused=false;generation++;view={state:'idle',error:'',conflicts:[],lastSuccess:null};schedule(500);},
