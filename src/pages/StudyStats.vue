@@ -1,24 +1,24 @@
 <script setup>
+import {useToday} from '../lib/day-clock.mjs';
 import {computed,ref} from 'vue';
 import {learningForecast} from '../lib/learning.mjs';
-import {localDay} from '../lib/planner.mjs';
 import {dayMinutes,periodStats,rangeDays,monthDates,shiftMonth,planProgress,yearPlanProgress} from '../lib/metrics.mjs';
 const props=defineProps({state:{type:Object,required:true}});
-const forecast=computed(()=>learningForecast(props.state));
+const forecast=computed(()=>learningForecast(props.state,today.value));
 const range=ref('week');
-const today=localDay();
-const selectedMonth=ref(today.slice(0,7));
-const selectedYear=ref(Number(today.slice(0,4)));
+const today=useToday();
+const selectedMonth=ref(today.value.slice(0,7));
+const selectedYear=ref(Number(today.value.slice(0,4)));
 const days=computed(()=>{
-  if(range.value==='week')return rangeDays(today,7);
-  if(range.value==='fourWeeks')return rangeDays(today,28);
+  if(range.value==='week')return rangeDays(today.value,7);
+  if(range.value==='fourWeeks')return rangeDays(today.value,28);
   if(range.value==='month')return monthDates(selectedMonth.value).dates;
   return Array.from({length:12},(_,index)=>monthDates(`${selectedYear.value}-${String(index+1).padStart(2,'0')}`).dates).flat();
 });
-const pastDays=computed(()=>days.value.filter(day=>day<=today));
+const pastDays=computed(()=>days.value.filter(day=>day<=today.value));
 const summary=computed(()=>periodStats(props.state,pastDays.value));
-const plan=computed(()=>planProgress(props.state.tasks.filter(t=>days.value.includes(t.due)),today));
-const annual=computed(()=>yearPlanProgress(props.state,selectedYear.value,today));
+const plan=computed(()=>planProgress(props.state.tasks.filter(t=>days.value.includes(t.due)),today.value));
+const annual=computed(()=>yearPlanProgress(props.state,selectedYear.value,today.value));
 const annualView=computed(()=>range.value==='year');
 const values=computed(()=>{
   if(range.value==='week')return days.value.map(day=>({label:`${Number(day.slice(5,7))}/${Number(day.slice(8))}`,value:dayMinutes(props.state.sessions,day),text:`${dayMinutes(props.state.sessions,day)}`}));

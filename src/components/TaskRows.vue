@@ -1,19 +1,32 @@
 <script setup>
 import {localDay,shiftDay} from '../lib/planner.mjs';
-import { ref, watch, onMounted, onBeforeUnmount } from 'vue';
+import { ref, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
 const props=defineProps({ tasks: { type: Array, required: true }, showDate: { type: Boolean, default: false } });
 const emit = defineEmits(['toggle', 'edit', 'delete', 'focus','batch','move']);
 const menu = ref(null),selecting=ref(false),selected=ref([]),moveDate=ref(localDay());
 watch(()=>props.tasks,()=>{selected.value=selected.value.filter(id=>props.tasks.some(t=>t.id===id));});
 function batch(action){emit('batch',{ids:[...selected.value],action,date:moveDate.value});selected.value=[];selecting.value=false;}
-function openMenu(event, task) {
-  event.preventDefault();
-  const rect = event.currentTarget.getBoundingClientRect();
-  menu.value = {task, x:Math.min(event.clientX || rect.left+24, window.innerWidth-190), y:Math.min(event.clientY || rect.top+24, window.innerHeight-285)};
+const menuElement=ref(null);let menuOrigin=null;
+function closeMenu(restore=false){const origin=menuOrigin;menu.value=null;menuOrigin=null;if(restore&&origin?.isConnected)origin.focus();}
+async function openMenu(event,task){
+ event.preventDefault();menuOrigin=event.currentTarget;
+ const rect=menuOrigin.getBoundingClientRect();
+ menu.value={task,x:event.clientX??rect.left+24,y:event.clientY??rect.top+24};
+ await nextTick();if(!menu.value||!menuElement.value)return;
+ const box=menuElement.value.getBoundingClientRect();
+ menu.value={...menu.value,x:Math.max(8,Math.min(menu.value.x,window.innerWidth-box.width-8)),y:Math.max(8,Math.min(menu.value.y,window.innerHeight-box.height-8))};
+ menuElement.value.querySelector('button')?.focus();
 }
-function act(action) { const task=menu.value.task;menu.value=null;emit(action,['focus','toggle'].includes(action)?task.id:task); }
-function dismiss(event) { if (!event.target.closest('.task-context-menu')) menu.value=null; }
-function escape(event) { if(event.key==='Escape')menu.value=null; }
+function act(action){const task=menu.value.task;closeMenu(true);emit(action,['focus','toggle'].includes(action)?task.id:task);}
+function move(date){const id=menu.value.task.id;closeMenu(true);emit('move',{ids:[id],date});}
+function menuKeys(event){
+ const buttons=[...menuElement.value.querySelectorAll('button')],index=buttons.indexOf(document.activeElement);
+ if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)){
+  event.preventDefault();const next=event.key==='Home'?0:event.key==='End'?buttons.length-1:(index+(event.key==='ArrowDown'?1:-1)+buttons.length)%buttons.length;buttons[next]?.focus();
+ }else if(event.key==='Escape'||event.key==='Tab'){event.preventDefault();event.stopPropagation();closeMenu(true);}
+}
+function dismiss(event){if(!event.target.closest('.task-context-menu'))closeMenu();}
+function escape(event){if(menu.value&&event.key==='Escape')closeMenu(true);}
 onMounted(()=>{document.addEventListener('pointerdown',dismiss);document.addEventListener('keydown',escape);});
 onBeforeUnmount(()=>{document.removeEventListener('pointerdown',dismiss);document.removeEventListener('keydown',escape);});
 const colors = { 数学: '#718af0', 英语: '#f0a462', '408': '#58b99c', 政治: '#ae89e6' };
@@ -25,9 +38,9 @@ const colors = { 数学: '#718af0', 英语: '#f0a462', '408': '#58b99c', 政治:
     <article v-for="task in tasks" :key="task.id" class="sf-task-row" tabindex="0" @contextmenu="openMenu($event,task)" @keydown.shift.f10="openMenu($event,task)">
       <input v-if="selecting" v-model="selected" type="checkbox" :value="task.id" :aria-label="`选择 ${task.title}`">
       <button class="task-checkbox" :class="{ checked: task.done }" :aria-label="task.done ? '取消完成' : '标记完成'" @click="emit('toggle', task.id)">{{ task.done ? '✓' : '' }}</button>
-      <div class="task-detail"><div class="task-name" :class="{ completed: task.done }">{{ task.title }}</div><div class="task-subline"><span><i class="subject-indicator" :style="{ background: colors[task.subject] || '#999' }"></i>{{ task.subject }}</span><span>◷ {{ task.minutes }} 分钟</span><span v-if="task.start && task.end">{{ task.start }}—{{ task.end }}</span><span v-else-if="showDate">{{ task.due }}</span><span v-if="task.priority === '高'" class="priority-chip">优先</span></div></div>
+      <div class="task-detail"><button class="task-name task-title-button" :class="{ completed: task.done }" @click="emit('edit',task)">{{ task.title }}</button><div class="task-subline"><span><i class="subject-indicator" :style="{ background: colors[task.subject] || '#999' }"></i>{{ task.subject }}</span><span>◷ {{ task.minutes }} 分钟</span><span v-if="task.start && task.end">{{ task.start }}—{{ task.end }}</span><span v-else-if="showDate">{{ task.due }}</span><span v-if="task.priority === '高'" class="priority-chip">优先</span></div></div>
       <div class="task-row-actions"><button type="button" class="tiny-action" title="编辑" :aria-label="`编辑 ${task.title}`" @click="emit('edit', task)">编辑</button><button v-if="!task.done" type="button" class="tiny-play" title="专注学习" :aria-label="`专注学习 ${task.title}`" @click="emit('focus', task.id)">▶</button></div>
     </article>
   </div>
-  <Teleport to="body"><div v-if="menu" class="task-context-menu" role="menu" :style="{left:`${menu.x}px`,top:`${menu.y}px`}"><button role="menuitem" @click="act('edit')">编辑任务</button><button role="menuitem" @click="act('toggle')">{{menu.task.done?'标记未完成':'标记完成'}}</button><button v-if="!menu.task.done" role="menuitem" @click="act('focus')">开始专注</button><button v-if="!menu.task.done" role="menuitem" @click="emit('move',{ids:[menu.task.id],date:localDay()});menu=null">移至今天</button><button v-if="!menu.task.done" role="menuitem" @click="emit('move',{ids:[menu.task.id],date:shiftDay(localDay(),1)});menu=null">移至明天</button><button role="menuitem" @click="act('delete')">删除任务</button></div></Teleport>
+  <Teleport to="body"><div v-if="menu" ref="menuElement" class="task-context-menu" role="menu" aria-label="任务操作" @keydown="menuKeys" :style="{left:`${menu.x}px`,top:`${menu.y}px`}"><button role="menuitem" @click="act('edit')">编辑任务</button><button role="menuitem" @click="act('toggle')">{{menu.task.done?'标记未完成':'标记完成'}}</button><button v-if="!menu.task.done" role="menuitem" @click="act('focus')">开始专注</button><button v-if="!menu.task.done" role="menuitem" @click="move(localDay())">移至今天</button><button v-if="!menu.task.done" role="menuitem" @click="move(shiftDay(localDay(),1))">移至明天</button><button role="menuitem" @click="act('delete')">删除任务</button></div></Teleport>
 </template>

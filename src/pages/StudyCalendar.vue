@@ -1,24 +1,25 @@
 <script setup>
+import {useToday} from '../lib/day-clock.mjs';
 import {computed} from 'vue';
 import {localDay} from '../lib/planner.mjs';
 import {dayMinutes,isStudyDay,monthDates,shiftMonth,studyStreak,planProgress,monthPlanProgress,yearPlanProgress} from '../lib/metrics.mjs';
 const props=defineProps({state:{type:Object,required:true}});
 const emit=defineEmits(['month','date','checkin','navigate','view','year']);
-const today=localDay();
-const currentMonth=computed(()=>props.state.calendarMonth||today.slice(0,7));
-const selected=computed(()=>props.state.calendarDate||today);
+const today=useToday();
+const currentMonth=computed(()=>props.state.calendarMonth||today.value.slice(0,7));
+const selected=computed(()=>props.state.calendarDate||today.value);
 const view=computed(()=>props.state.calendarView==='year'?'year':'month');
 const calendarYear=computed(()=>Number(props.state.calendarYear)||Number(currentMonth.value.slice(0,4)));
 const month=computed(()=>monthDates(currentMonth.value));
-const monthStats=computed(()=>monthPlanProgress(props.state,currentMonth.value,today));
-const yearStats=computed(()=>yearPlanProgress(props.state,calendarYear.value,today));
+const monthStats=computed(()=>monthPlanProgress(props.state,currentMonth.value,today.value));
+const yearStats=computed(()=>yearPlanProgress(props.state,calendarYear.value,today.value));
 const selectedTasks=computed(()=>props.state.tasks.filter(t=>t.due===selected.value));
-const selectedProgress=computed(()=>planProgress(selectedTasks.value,today));
+const selectedProgress=computed(()=>planProgress(selectedTasks.value,today.value));
 const selectedMinutes=computed(()=>dayMinutes(props.state.sessions,selected.value));
 const checked=computed(()=>props.state.checkins.includes(selected.value));
-function dayProgress(day){return planProgress(props.state.tasks.filter(t=>t.due===day),today);}
+function dayProgress(day){return planProgress(props.state.tasks.filter(t=>t.due===day),today.value);}
 function openMonth(monthKey){emit('month',monthKey);emit('view','month');}
-function jumpToday(){emit('date',today);emit('view','month');emit('year',Number(today.slice(0,4)));}
+function jumpToday(){emit('date',today.value);emit('view','month');emit('year',Number(today.value.slice(0,4)));}
 function percent(value){return value===null?'—':`${value}%`;}
 </script>
 <template>

@@ -35,5 +35,5 @@ export function reviewNote(note,day=localDay(),level='ok') {
 export function queryNotes(notes,{type='all',subject='全部',query='',dueOnly=false,day=localDay()}={}) {
   const q=query.trim().toLowerCase();
   return notes.filter(n=>(type==='all'||n.type===type)&&(subject==='全部'||n.subject===subject)&&(!dueOnly||noteIsDue(n,day))&&
-    (!q||[n.title,n.content,n.subject,n.tags,n.reason].some(s=>String(s||'').toLowerCase().includes(q))));
+    (!q||[n.title,n.content,n.subject,n.tags,n.reason,n.knowledgePoint].some(s=>String(s||'').toLowerCase().includes(q))));
 }

@@ -1,6 +1,6 @@
 <script setup>
+import {useToday} from '../lib/day-clock.mjs';
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import { localDay } from '../lib/planner.mjs';
 import { focusElapsedSeconds, POMODORO_SECONDS } from '../lib/focus-core.mjs';
 
 const props = defineProps({ state: {type:Object,required:true}, draft:{type:Object,required:true},now:{type:Number,required:true} });
@@ -15,8 +15,8 @@ const clock = computed(() => `${String(Math.floor(remaining.value/60)).padStart(
 const circlePercent = computed(() => isPomodoro.value ? Math.min(100,elapsed.value/POMODORO_SECONDS*100) : Math.min(100,elapsed.value/(60*60)*100));
 const selected = computed(() => props.state.tasks.find(t => t.id === props.draft.taskId));
 const locked = computed(() => isRunning.value || hasProgress.value);
-const today = localDay();
-const todaySessions = computed(() => props.state.sessions.filter(s => s.date === today));
+const today=useToday();
+const todaySessions = computed(() => props.state.sessions.filter(s => s.date === today.value));
 const todayMinutes = computed(() => todaySessions.value.reduce((total,s) => total+s.minutes,0));
 const totalSessions = computed(() => props.state.sessions.length);
 const recentSessions = computed(() => [...props.state.sessions].slice(-5).reverse().map(s => ({

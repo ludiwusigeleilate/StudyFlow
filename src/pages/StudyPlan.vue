@@ -1,4 +1,5 @@
 <script setup>
+import {useToday} from '../lib/day-clock.mjs';
 import { computed, ref, watch } from 'vue';
 import {suggestAdaptivePlan} from '../lib/learning.mjs';
 import QuickTask from '../components/QuickTask.vue';
@@ -7,10 +8,11 @@ import { localDay, shiftDay, suggestSchedule, suggestRecovery, SUBJECTS } from '
 
 const props = defineProps({ state: { type: Object, required: true } });
 const emit = defineEmits(['quick-add','move','create','mode','date','filter','batch','toggle','edit','delete','focus','apply-schedule','apply-recovery']);
+const today=useToday();
 const previewOpen = ref(false);
 const recoveryOpen = ref(false);
 const statusFilter=ref('pending'),query=ref('');
-const day = computed(() => props.state.selectedDate || localDay());
+const day = computed(() => props.state.selectedDate || today.value);
 const dayTasks = computed(() => props.state.tasks.filter(t => t.due === day.value));
 const visibleTasks = computed(() => dayTasks.value.filter(t => (props.state.filter === '全部' || t.subject === props.state.filter)&&(statusFilter.value==='all'||(statusFilter.value==='done'?t.done:!t.done))&&t.title.toLowerCase().includes(query.value.toLowerCase().trim())));
 const sortedTasks = computed(() => [...visibleTasks.value].sort((a, b) => (a.start || '99:99').localeCompare(b.start || '99:99')));
@@ -21,7 +23,7 @@ const week = computed(() => {
   return Array.from({length:7}, (_, i) => shiftDay(day.value,i-dayOfWeek));
 });
 const draftSchedule = computed(() => suggestSchedule(props.state.tasks, day.value));
-const recovery = computed(() => suggestAdaptivePlan(props.state,localDay()));
+const recovery = computed(() => suggestAdaptivePlan(props.state,today.value));
 watch(() => [props.state.selectedDate, props.state.mode, props.state.tasks], () => { previewOpen.value = false;recoveryOpen.value=false; });
 function chooseDate(date) { previewOpen.value = false; emit('date',date); }
 function apply() { emit('apply-schedule', draftSchedule.value.assignments);previewOpen.value = false; }
@@ -31,8 +33,8 @@ function applyRecovery(){emit('apply-recovery',recovery.value.assignments);recov
 <template>
   <div class="native-page plan-page">
     <header class="native-heading"><div><div class="eyebrow">计划管理 / 任务安排</div><h1>学习计划</h1></div><button class="sf-button primary" @click="emit('create')">新建任务</button></header>
-    <div class="plan-control-panel"><div class="plan-mode-tabs"><button :class="{ active: state.mode === 'flex' }" @click="emit('mode','flex')">任务清单</button><button :class="{ active: state.mode === 'fixed' }" @click="emit('mode','fixed')">时间安排</button></div><div class="plan-week-controls"><button class="tiny-action" @click="chooseDate(shiftDay(day,-7))" aria-label="上一周">‹</button><input :value="day" type="date" aria-label="选择日期" @change="chooseDate($event.target.value)" /><button class="tiny-action" @click="chooseDate(shiftDay(day,7))" aria-label="下一周">›</button><button class="tiny-action" @click="chooseDate(localDay())">今天</button></div></div>
-    <div class="date-strip"><button v-for="(date,index) in week" :key="date" class="date-cell" :class="{ selected: date === day, today: date === localDay() }" @click="chooseDate(date)"><span>周{{ ['一','二','三','四','五','六','日'][index] }}</span><strong>{{ Number(date.slice(-2)) }}</strong><i v-if="state.tasks.some(t=>t.due===date)"></i></button></div>
+    <div class="plan-control-panel"><div class="plan-mode-tabs"><button :class="{ active: state.mode === 'flex' }" @click="emit('mode','flex')">任务清单</button><button :class="{ active: state.mode === 'fixed' }" @click="emit('mode','fixed')">时间安排</button></div><div class="plan-week-controls"><button class="tiny-action" @click="chooseDate(shiftDay(day,-7))" aria-label="上一周">‹</button><input :value="day" type="date" aria-label="选择日期" @change="chooseDate($event.target.value)" /><button class="tiny-action" @click="chooseDate(shiftDay(day,7))" aria-label="下一周">›</button><button class="tiny-action" @click="chooseDate(today)">今天</button></div></div>
+    <div class="date-strip"><button v-for="(date,index) in week" :key="date" class="date-cell" :class="{ selected: date === day, today: date === today }" @click="chooseDate(date)"><span>周{{ ['一','二','三','四','五','六','日'][index] }}</span><strong>{{ Number(date.slice(-2)) }}</strong><i v-if="state.tasks.some(t=>t.due===date)"></i></button></div>
     <div class="plan-columns"><div class="panel-stack">
       <section class="sf-panel"><div class="panel-heading"><div><h3>{{ day }} · 任务安排</h3><p>{{ dayTasks.length }} 项计划，已完成 {{ done }} 项</p></div><div class="progress-caption">{{ progress }}% <span>已完成</span></div></div><div class="plan-task-tools"><div class="plain-tabs"><button v-for="f in [{id:'pending',name:'待完成'},{id:'done',name:'已完成'},{id:'all',name:'全部'}]" :key="f.id" :class="{active:statusFilter===f.id}" @click="statusFilter=f.id">{{f.name}}</button></div><input v-model="query" type="search" aria-label="筛选当日任务" placeholder="筛选任务"><select :value="state.filter" aria-label="计划科目" @change="emit('filter',$event.target.value)"><option v-for="subject in ['全部',...SUBJECTS]" :key="subject">{{subject}}</option></select></div><QuickTask :date="day" @add="fields=>emit('quick-add',fields)" /><p v-if="!sortedTasks.length" class="empty-state">没有符合条件的任务。</p><TaskRows v-if="sortedTasks.length" @move="p=>emit('move',p)" @batch="payload=>emit('batch',payload)" :tasks="sortedTasks" @toggle="id=>emit('toggle',id)" @edit="task=>emit('edit',task)" @delete="task=>emit('delete',task)" @focus="id=>emit('focus',id)" /></section>
       <section v-if="state.mode === 'fixed'" class="sf-panel"><div class="panel-heading"><div><h3>今日时间轴</h3><p>仅展示设置过开始和结束时间的任务</p></div></div><div v-if="!dayTasks.some(t=>t.start&&t.end)" class="empty-state">还没有固定时段，创建任务或试试智能排期。</div><div v-for="task in [...dayTasks].filter(t=>t.start&&t.end).sort((a,b)=>a.start.localeCompare(b.start))" :key="task.id" class="timeline-entry"><span>{{task.start}}<br />{{task.end}}</span><div><strong>{{task.title}}</strong><small>{{task.subject}} · {{task.minutes}} 分钟</small></div></div></section>

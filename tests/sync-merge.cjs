@@ -32,3 +32,8 @@ const deviceB=snap([{id:91,title:'并行专注',actual:25}],[],[{id:901,taskId:9
 const parallel=mergeStudySnapshots(baseline,deviceA,deviceB);
 assert.equal(parallel.conflicts.length,0);assert.equal(parallel.snapshot.tasks[0].actual,50,'task total derives from merged unique sessions');
 assert.equal(mergeStudySnapshots(parallel.snapshot,parallel.snapshot,parallel.snapshot).snapshot.tasks[0].actual,50,'repeat sync cannot double-count a session');
+
+const compactLocal={...snap([a]),compactSidebar:true};
+const expandedRemote={...snap([a]),compactSidebar:false};
+assert.equal(mergeStudySnapshots(base,compactLocal,expandedRemote).snapshot.compactSidebar,true,'sidebar choice remains local during cloud merge');
+assert.equal('compactSidebar' in contentOf(compactLocal),false,'sidebar preference is not uploaded');

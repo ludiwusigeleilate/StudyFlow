@@ -1,19 +1,19 @@
 <script setup>
+import {useToday} from '../lib/day-clock.mjs';
 import {computed,ref} from 'vue';
 import TaskRows from '../components/TaskRows.vue';
 import QuickTask from '../components/QuickTask.vue';
-import {localDay} from '../lib/planner.mjs';
 import {noteIsDue} from '../lib/notes.mjs';
 const props=defineProps({state:{type:Object,required:true}});
 const emit=defineEmits(['create','quick-add','navigate','batch','toggle','edit','delete','focus','checkin','move','review-due']);
-const today=localDay(),tab=ref('today');
-const tasks=computed(()=>props.state.tasks.filter(t=>t.due===today));
-const overdue=computed(()=>props.state.tasks.filter(t=>t.due<today&&!t.done));
+const today=useToday(),tab=ref('today');
+const tasks=computed(()=>props.state.tasks.filter(t=>t.due===today.value));
+const overdue=computed(()=>props.state.tasks.filter(t=>t.due<today.value&&!t.done));
 const pending=computed(()=>tasks.value.filter(t=>!t.done));
 const done=computed(()=>tasks.value.filter(t=>t.done));
 const visible=computed(()=>[...(tab.value==='overdue'?overdue.value:pending.value)].sort((a,b)=>({'高':0,'中':1,'低':2}[a.priority]-{'高':0,'中':1,'低':2}[b.priority])||(a.start||'99:99').localeCompare(b.start||'99:99')));
-const minutes=computed(()=>props.state.sessions.filter(s=>s.date===today).reduce((sum,s)=>sum+s.minutes,0));
-const dueReviews=computed(()=>props.state.notes.filter(n=>noteIsDue(n,today)).length);
+const minutes=computed(()=>props.state.sessions.filter(s=>s.date===today.value).reduce((sum,s)=>sum+s.minutes,0));
+const dueReviews=computed(()=>props.state.notes.filter(n=>noteIsDue(n,today.value)).length);
 </script>
 <template><div class="native-page dashboard-page">
 <header class="native-heading"><div><h1>今日总览</h1><p class="subtle">{{today}} · {{pending.length}} 项待完成<span v-if="minutes"> · 已专注 {{minutes}} 分钟</span></p></div><button class="sf-button secondary" @click="emit('create')">新建任务</button></header>
