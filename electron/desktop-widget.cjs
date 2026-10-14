@@ -9,6 +9,12 @@ function createDesktopWidget({BrowserWindow,screen,ipcMain,baseDir,root,devUrl,g
  const summary=()=>({...widgetSummary(getState(),getWorkspaceId()),pinned:preferences.pinned,collapsed:preferences.collapsed});
  function refresh(){if(!win||win.isDestroyed())return;const next=summary(),signature=JSON.stringify(next);if(signature!==last){last=signature;win.webContents.send('studyflow:widget:update',next);}}
  function rememberBounds(){if(!win||win.isDestroyed())return;const bounds=win.getBounds();preferences.bounds={x:bounds.x,y:bounds.y};save();}
+ function resize(){
+  // Windows locks a non-resizable window to its current size. Release that
+  // constraint while changing height, then keep manual resizing disabled.
+  win.setResizable(true);
+  try{win.setSize(win.getBounds().width,preferences.collapsed?144:440);}finally{win.setResizable(false);}
+ }
  function open(){
   if(win&&!win.isDestroyed()){win.show();refresh();return {ok:true};}
   preferences.enabled=true;save();
@@ -27,7 +33,7 @@ function createDesktopWidget({BrowserWindow,screen,ipcMain,baseDir,root,devUrl,g
   if(event.sender!==win?.webContents)return {ok:false,error:'不允许的调用来源'};
   if(input?.type==='close'){win.close();return {ok:true};}
   if(input?.type==='pin'){preferences.pinned=!preferences.pinned;win.setAlwaysOnTop(preferences.pinned);save();refresh();return {ok:true};}
-  if(input?.type==='collapse'){preferences.collapsed=!preferences.collapsed;win.setSize(win.getBounds().width,preferences.collapsed?144:440);save();refresh();return {ok:true};}
+  if(input?.type==='collapse'){preferences.collapsed=!preferences.collapsed;resize();save();refresh();return {ok:true};}
   if(['open','settings','task'].includes(input?.type)){
    if(input.workspaceId!==getWorkspaceId()){refresh();return {ok:false,error:'账号已切换，请重试'};}
    const task=input.type==='task'?getState()?.tasks?.find(task=>task.id===input.id):null;

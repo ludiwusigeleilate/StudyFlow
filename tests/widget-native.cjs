@@ -15,8 +15,8 @@ app.whenReady().then(async()=>{
   widget.restore();assert.equal(BrowserWindow.getAllWindows().length,0);widget.open();const win=BrowserWindow.getAllWindows()[0];
   await wait(()=>win.webContents.executeJavaScript("document.querySelector('#tasks')?.textContent.includes('原生浮窗测试')"));await wait(()=>win.isVisible());assert.equal(win.isAlwaysOnTop(),true);
   await win.webContents.executeJavaScript("document.querySelector('#pin').click()");await wait(()=>win.webContents.executeJavaScript("document.querySelector('#pin').getAttribute('aria-pressed')==='false'"));assert.equal(win.isAlwaysOnTop(),false);
-  await win.webContents.executeJavaScript("document.querySelector('#collapse').click()");await wait(()=>win.getBounds().height===144);
-  await win.webContents.executeJavaScript("document.querySelector('#collapse').click()");await wait(()=>win.getBounds().height===440);
+  await win.webContents.executeJavaScript("document.querySelector('#collapse').click()");await wait(()=>win.getBounds().height===144);assert.equal(win.isResizable(),false);
+  await win.webContents.executeJavaScript("document.querySelector('#collapse').click()");await wait(()=>win.getBounds().height===440);assert.equal(win.isResizable(),false);
   await win.webContents.executeJavaScript("document.querySelector('.task').click()");await wait(()=>opened?.id===1);
   account='account-b';state={tasks:[],examDate:''};widget.refresh();await wait(()=>win.webContents.executeJavaScript("document.querySelector('#tasks').textContent.includes('今日任务已完成')"));
   const denied=await win.webContents.executeJavaScript("window.studyflowWidget.action({type:'task',id:1,workspaceId:'account-a'})");assert.equal(denied.ok,false);
