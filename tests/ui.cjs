@@ -45,7 +45,8 @@ const server=http.createServer((req,res)=>{
       workspaceListBackups:async()=>({ok:true,items:[]}),workspaceCheckpoint:ok,
       updateStatus:async()=>({configured:false,state:'unavailable',reason:'尚未配置更新源'}),
       updateReminder:ok,previewReminder:ok,focusNotify:ok,
-      aiStatus:async()=>({providers:{openai:{configured:!!window.__ui.aiConfigured,model:'fixture-model'}},canRemember:false}),
+      aiStatus:async()=>({providers:{zhipu:{configured:!!window.__ui.freeConfigured,model:'glm-4.7-flash'},openai:{configured:!!window.__ui.aiConfigured,model:'fixture-model'}},canRemember:false}),
+      configureAI:async input=>{window.__ui.freeConfiguration=copy(input);window.__ui.freeConfigured=!input.clear;return {ok:true};},
       askAI:async input=>{window.__ui.aiInput=copy(input);return {ok:true,answer:'先判空，再遍历；用空链表和单节点验证边界。'};},
       cloudHistory:async()=>({ok:true,items:[]}),
       exportBackup:async content=>{window.__ui.exported=content;return {ok:true};},
@@ -110,6 +111,13 @@ const server=http.createServer((req,res)=>{
   await nav('学习助手');
   assert.equal(await page.getByLabel('学习问题').isDisabled(),true,'offline actions do not require a model');
   assert.equal(await page.getByLabel('选择服务商').isVisible(),false,'connection settings are collapsed');
+  assert.equal(await page.getByRole('button',{name:'连接默认免费模型',exact:true}).count(),1);
+  await page.getByRole('button',{name:'连接默认免费模型',exact:true}).click();
+  assert.equal(await page.getByLabel('选择服务商').inputValue(),'zhipu');
+  assert.equal(await page.getByLabel('模型名称').inputValue(),'glm-4.7-flash');
+  assert(await page.getByLabel('模型名称').evaluate(el=>el.readOnly));
+  assert.equal(await page.evaluate(()=>window.__ui.aiInput),undefined,'opening setup never sends a question');
+  await page.locator('.assistant-connection>summary').click();
   await page.getByRole('button',{name:'复习 2 道错题',exact:true}).click();
   await page.getByRole('button',{name:'关闭复习',exact:true}).click();
   await page.getByRole('button',{name:'专注：链表边界条件',exact:true}).click();
@@ -134,6 +142,22 @@ const server=http.createServer((req,res)=>{
   await page.getByRole('button',{name:'保存记录',exact:true}).click();
   await page.waitForFunction(()=>window.__ui.get().notes.some(n=>n.title==='链表边界怎么判断'&&n.type==='note'&&n.subject==='英语'));
   await page.screenshot({path:path.join(screenshots,'assistant-blue.png')});
+  // Existing configured providers remain usable; new free setup selects a fixed model.
+  assert.equal(await page.evaluate(()=>window.__ui.aiInput.provider),'openai');
+  await page.locator('.assistant-connection>summary').click();
+  await page.getByLabel('选择服务商').selectOption('zhipu');
+  await page.getByLabel('智谱（默认免费模型） API Key').fill('fixture-free-key-123456');
+  await page.getByRole('button',{name:'连接 智谱（默认免费模型）',exact:true}).click();
+  await page.getByRole('button',{name:'清除当前服务商密钥',exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>window.__ui.freeConfiguration.model),'glm-4.7-flash');
+  await nav('今日总览');await nav('学习助手');
+  await page.waitForFunction(()=>!document.querySelector('.ai-input-row textarea').disabled);
+  await page.getByLabel('学习问题').fill('默认免费模型学习建议');
+  await page.getByRole('button',{name:'发送问题 →',exact:true}).click();
+  await page.getByRole('button',{name:'保存为笔记',exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>window.__ui.aiInput.provider),'zhipu');
+  assert.equal(await page.evaluate(()=>window.__ui.aiInput.context),'');
+  await page.screenshot({path:path.join(screenshots,'assistant-default-free.png')});
   await nav('今日总览');
   await page.locator('.batch-entry>summary').click();
   await page.getByLabel('批量任务名称').fill('批量有效任务\n'+'字'.repeat(61));
@@ -284,6 +308,6 @@ const server=http.createServer((req,res)=>{
   assert.equal(await page.getByRole('button',{name:'收起侧栏',exact:true}).count(),1);
   await page.evaluate(()=>{window.__clockOffset=0;});
   assert.deepEqual(errors,[],'no renderer runtime errors');
-  console.log('PASS UI: blue theme, visible assistant, offline shortcuts, answer-to-note, atomic multiline entry, compact sidebar, title editing, keyboard menu, read-only notes, filtered review, midnight refresh, simple navigation, quick entry, overdue move, batch date changes, continuous review, free focus, nine pages, keyboard and IME, right-click/undo, persisted task, adaptive plan, review feedback, forecast, suspend/quit, calendar, backup, themes and narrow layout');
+  console.log('PASS UI: default free model setup, existing provider compatibility, blue theme, visible assistant, offline shortcuts, answer-to-note, atomic multiline entry, compact sidebar, title editing, keyboard menu, read-only notes, filtered review, midnight refresh, simple navigation, quick entry, overdue move, batch date changes, continuous review, free focus, nine pages, keyboard and IME, right-click/undo, persisted task, adaptive plan, review feedback, forecast, suspend/quit, calendar, backup, themes and narrow layout');
  }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
 })().catch(error=>{console.error(error);process.exitCode=1;});

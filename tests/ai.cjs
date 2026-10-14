@@ -7,23 +7,23 @@ const service=createAIService({fetchImpl:async(url,init)=>{
   return {ok:true,json:async()=>url===API_URL?({output:[{content:[{type:'output_text',text:'建议先复习数据结构。'}]}]}):({choices:[{message:{content:'先完成高优先级任务。'}}]})};
 }});
 async function main(){
-  assert.equal((await service.ask({question:'如何安排？'})).ok,false);
+  assert.equal((await service.ask({provider:'openai',question:'如何安排？'})).ok,false);
   assert.equal(service.configure({provider:'custom',apiKey:'secret-1234567890123'}).ok,false,'custom provider requires safe endpoint');
   for(const endpoint of ['http://api.example.com/v1/chat/completions','https://localhost/v1/chat/completions','https://127.0.0.1/v1/chat/completions','https://example.local/v1/chat/completions','https://admin:pass@example.com/v1/chat/completions','https://api.example.com:8443/v1/chat/completions','https://api.example.com/v1/chat/completions?token=abc']){
     assert.equal(validCustomEndpoint(endpoint),false,`unsafe custom endpoint rejected: ${endpoint}`);
   }
   assert.equal(validCustomEndpoint('https://gateway.example.com/v1/chat/completions'),true);
-  assert.equal(service.configure({apiKey:'sk-invalid?secret',model:'gpt-4.1-mini'}).ok,false);
-  assert.equal(service.configure({apiKey:'sk-test_123456789012345',model:'gpt-4.1-mini'}).ok,true);
-  assert.equal(service.status().configured,true);
-  assert.equal((await service.ask({question:'x'.repeat(2401)})).ok,false);
-  const reply=await service.ask({question:'怎么复习 408？',includeContext:false,context:'秘密内容'});
+  assert.equal(service.configure({provider:'openai',apiKey:'sk-invalid?secret',model:'gpt-4.1-mini'}).ok,false);
+  assert.equal(service.configure({provider:'openai',apiKey:'sk-test_123456789012345',model:'gpt-4.1-mini'}).ok,true);
+  assert.equal(service.status().providers.openai.configured,true);
+  assert.equal((await service.ask({provider:'openai',question:'x'.repeat(2401)})).ok,false);
+  const reply=await service.ask({provider:'openai',question:'怎么复习 408？',includeContext:false,context:'秘密内容'});
   assert.equal(reply.answer,'建议先复习数据结构。');
   assert.equal(seen.url,API_URL);
   assert.equal(seen.init.headers.Authorization,'Bearer sk-test_123456789012345');
   assert(!seen.init.body.includes('秘密内容'),'no context uploaded by default');
   assert.equal(JSON.parse(seen.init.body).store,false,'API server-side retention disabled');
-  await service.ask({question:'建议',includeContext:true,context:'今天复习408'});
+  await service.ask({provider:'openai',question:'建议',includeContext:true,context:'今天复习408'});
   assert(seen.init.body.includes('今天复习408'),'opt-in context is used');
   assert.equal(service.configure({provider:'deepseek',apiKey:'sk-deepseek123456789',model:PROVIDERS.deepseek.defaultModel}).ok,true);
   const deepseek=await service.ask({provider:'deepseek',question:'推荐复习顺序',includeContext:false,context:'绝不上传的内容'});
@@ -35,8 +35,8 @@ async function main(){
   assert.equal((await service.ask({provider:'qwen',question:'数学怎么复习'})).ok,true);
   assert.equal(seen.url,'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions');
   assert.equal(service.status().providers.deepseek.configured,true);
-  service.configure({clear:true});
-  assert.equal(service.status().configured,false);
+  service.configure({provider:'openai',clear:true});
+  assert.equal(service.status().providers.openai.configured,false);
   assert.equal(service.status().providers.deepseek.configured,true,'clearing one provider does not remove others');
   service.configure({provider:'deepseek',clear:true});
   assert.equal(service.status().providers.deepseek.configured,false);
@@ -53,8 +53,38 @@ async function main(){
   assert.equal(encryptedAPI.configure({provider:'deepseek',clear:true}).ok,true);
   assert.equal(saved.deepseek,undefined,'clearing a provider also clears disk representation');
   const rejected=createAIService({fetchImpl:async()=>({ok:false,status:401})});
-  rejected.configure({apiKey:'sk-test_123456789012345'});
-  assert.match((await rejected.ask({question:'hi'})).error,/无效/);
+  rejected.configure({provider:'openai',apiKey:'sk-test_123456789012345'});
+  assert.match((await rejected.ask({provider:'openai',question:'hi'})).error,/无效/);
+  // Default requests use only the verified free model, never a paid fallback.
+  let defaultCalls=0,defaultRequest;
+  const free=createAIService({fetchImpl:async(url,init)=>{
+    defaultCalls++;defaultRequest={url,init};
+    return {ok:true,json:async()=>({choices:[{message:{content:'免费模型的学习建议',reasoning_content:'do not display this'}}]})};
+  }});
+  assert.equal(free.status().provider,'zhipu');
+  assert.equal(free.status().configured,false);
+  assert.equal((await free.ask({question:'建议'})).ok,false);
+  assert.equal(defaultCalls,0,'no request is made without a key');
+  assert.equal(free.configure({apiKey:'fixture-zhipu-key-123456',model:'glm-5.3'}).ok,false,'default service rejects paid model changes');
+  assert.equal(free.configure({apiKey:'fixture-zhipu-key-123456'}).ok,true);
+  assert.equal(free.status().configured,true);
+  assert.equal((await free.ask({question:'怎么复习',context:'私人任务'})).answer,'免费模型的学习建议');
+  assert.equal(defaultRequest.url,PROVIDERS.zhipu.endpoint);
+  assert.equal(JSON.parse(defaultRequest.init.body).model,'glm-4.7-flash');
+  assert.deepEqual(JSON.parse(defaultRequest.init.body).thinking,{type:'disabled'});
+  assert(!defaultRequest.init.body.includes('私人任务'));
+  assert.equal(defaultRequest.init.redirect,'error');
+  let throttledCalls=0;
+  const throttled=createAIService({fetchImpl:async()=>{throttledCalls++;return {ok:false,status:429};}});
+  throttled.configure({apiKey:'fixture-zhipu-key-123456'});
+  assert.equal((await throttled.ask({question:'建议'})).ok,false);
+  assert.equal(throttledCalls,1,'no retry or switch to a paid provider');
+  const restoredFree=createAIService({loadStored:()=>({zhipu:{apiKey:'fixture-zhipu-key-123456',model:'glm-4.7-flash',remember:true},openai:{apiKey:'sk-other-1234567890123',model:'gpt-4.1-mini',remember:true}})});
+  assert.equal(restoredFree.status().providers.zhipu.configured,true);
+  restoredFree.configure({clear:true});
+  assert.equal(restoredFree.status().providers.openai.configured,true,'clearing the default leaves existing provider credentials intact');
+  const badVault=createAIService({loadStored:()=>({zhipu:{apiKey:'fixture-zhipu-key-123456',model:'glm-5.3',remember:true}})});
+  assert.equal(badVault.status().configured,false,'a modified vault cannot change the default to a paid model');
   console.log('PASS AI: official/custom providers, endpoint safety, opt-in vault, consent and errors');
 }
 main().catch(err=>{console.error(err);process.exitCode=1;});
