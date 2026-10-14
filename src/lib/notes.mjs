@@ -1,4 +1,5 @@
-import { SUBJECTS, localDay, shiftDay } from './planner.mjs';
+import {validSubject} from './subjects.mjs';
+import { localDay, shiftDay } from './planner.mjs';
 
 const intervals = [1, 3, 7, 14, 30, 60];
 export function noteIsDue(note, day=localDay()) {
@@ -8,7 +9,7 @@ export function noteIsDue(note, day=localDay()) {
 
 export function validateNote(note) {
   if(!['mistake','note'].includes(note.type))return '请选择记录类型。';
-  if(!SUBJECTS.includes(note.subject))return '请选择有效科目。';
+  if(!validSubject(note.subject))return '请选择有效科目。';
   if(!String(note.title||'').trim() || String(note.title).trim().length>80)return '标题不能为空且最多 80 字。';
   if(!String(note.content||'').trim() || String(note.content).length>50000)return '内容不能为空且最多 50000 字。';
   if(String(note.tags||'').length>500)return '标签最多 500 字。';

@@ -1,3 +1,4 @@
+import {validSubject} from './subjects.mjs';
 import { localDay } from './planner.mjs';
 
 export const POMODORO_SECONDS = 25 * 60;
@@ -15,10 +16,10 @@ function validTimestamp(value) {
 export function normalizeFocus(raw, tasks = []) {
   const safeTasks = Array.isArray(tasks) ? tasks : [];
   const preferred = safeTasks.find(t => !t.done) || safeTasks[0];
-  const free=raw?.free===true&&['数学','英语','408','政治'].includes(raw?.subject);
+  const free=raw?.free===true&&validSubject(raw?.subject);
   const taskId = free?null:Number.isSafeInteger(raw?.taskId) && raw.taskId > 0 ? raw.taskId : preferred?.id ?? null;
   const match = safeTasks.find(t => t.id === taskId);
-  const subject = ['数学','英语','408','政治'].includes(raw?.subject) ? raw.subject : match?.subject || '';
+  const subject = validSubject(raw?.subject) ? raw.subject : match?.subject || '';
   const mode = raw?.mode === 'pomodoro' ? 'pomodoro' : 'stopwatch';
   const status = ['idle','paused','running'].includes(raw?.status) ? raw.status : 'idle';
   const sourceSegments = (Array.isArray(raw?.segments) ? raw.segments : []).slice(0, 1500)

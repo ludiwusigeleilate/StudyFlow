@@ -3,6 +3,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 // Only expose purpose-specific calls, never expose ipcRenderer itself.
 contextBridge.exposeInMainWorld('studyflowDesktop', Object.freeze({
+  widgetOpen:()=>ipcRenderer.invoke('studyflow:widget:open'),
+  onWidgetAction:fn=>{const listener=(_event,value)=>fn(value);ipcRenderer.on('studyflow:widget:navigate',listener);return ()=>ipcRenderer.removeListener('studyflow:widget:navigate',listener);},
   updateReminder: (payload) => ipcRenderer.invoke('studyflow:reminder:update', payload),
   previewReminder: () => ipcRenderer.invoke('studyflow:reminder:preview'),
   loadData: () => ipcRenderer.invoke('studyflow:data:load'),

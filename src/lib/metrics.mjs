@@ -1,4 +1,5 @@
-import { localDay, shiftDay, SUBJECTS } from './planner.mjs';
+import {allSubjects} from './subjects.mjs';
+import { localDay, shiftDay } from './planner.mjs';
 
 export function dayMinutes(sessions,day,subject='') {
   return sessions.filter(s=>s.date===day&&(!subject||s.subject===subject)).reduce((sum,s)=>sum+Math.max(0,Number(s.minutes)||0),0);
@@ -16,7 +17,7 @@ export function rangeDays(end=localDay(),count=7) {
   return Array.from({length:count},(_,i)=>shiftDay(end,i-count+1));
 }
 export function subjectTotals(state,days) {
-  return SUBJECTS.map(subject=>({subject,minutes:days.reduce((sum,d)=>sum+dayMinutes(state.sessions,d,subject),0)}));
+  return allSubjects(state).map(subject=>({subject,minutes:days.reduce((sum,d)=>sum+dayMinutes(state.sessions,d,subject),0)}));
 }
 export function periodStats(state,days) {
   const total=days.reduce((sum,d)=>sum+dayMinutes(state.sessions,d),0);

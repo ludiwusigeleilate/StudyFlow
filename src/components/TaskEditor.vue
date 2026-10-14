@@ -1,6 +1,9 @@
 <script setup>
+import {inject} from 'vue';
+import {SUBJECTS_KEY,DEFAULT_SUBJECTS} from '../lib/subjects.mjs';
+const subjects=inject(SUBJECTS_KEY,{value:DEFAULT_SUBJECTS});
 import { computed, reactive, ref, watch } from 'vue';
-import { SUBJECTS, toClock, toMinute } from '../lib/planner.mjs';
+import { toClock, toMinute } from '../lib/planner.mjs';
 import {taskDetails} from '../lib/task-details.mjs';
 
 const props = defineProps({ task: { type: Object, default: null }, date: { type: String, required: true }, mode: { type: String, required: true }, error: { type: String, default: '' } });
@@ -17,7 +20,7 @@ function initialize() {
   const duration = task?.minutes || 45;
   const defaultStart = props.mode === 'fixed' ? (duration > 230 ? '08:00' : '20:00') : '';
   Object.assign(form, {
-    title: task?.title || '', subject: task?.subject || '408', minutes: duration,
+    title: task?.title || '', subject: task?.subject || subjects.value[0], minutes: duration,
     priority: task?.priority || '中', due: task?.due || props.date,
     start: task?.start || defaultStart,
     end: task?.end || (props.mode === 'fixed' ? toClock(toMinute(defaultStart) + duration) : ''),
@@ -47,9 +50,9 @@ function save() {
       <div class="dialog-title"><div><div class="eyebrow">STUDY TASK</div><h2 id="edit-heading">{{ editing ? '编辑学习任务' : '创建学习任务' }}</h2></div><button class="icon-button" type="button" aria-label="关闭编辑框" @click="emit('close')">×</button></div>
       <p class="muted-note">{{ editing ? '修改当前这一个任务；历史计时记录会保留。' : '按计划安排复习，也可以一次创建多天的重复任务。' }}</p>
       <form class="task-form" @submit.prevent="save">
-        <label class="field full">任务名称<input v-model.trim="form.title" maxlength="60" required autofocus placeholder="例如：408 数据结构 · 链表练习" /></label>
+        <label class="field full">任务名称<input v-model.trim="form.title" maxlength="60" required autofocus placeholder="例如：第三章复习与练习" /></label>
         <div class="form-grid">
-          <label class="field">学习科目<select v-model="form.subject"><option v-for="subject in SUBJECTS" :key="subject">{{ subject }}</option></select></label>
+          <label class="field">学习科目<select v-model="form.subject"><option v-for="subject in subjects" :key="subject">{{ subject }}</option></select></label>
           <label class="field">优先级<select v-model="form.priority"><option>高</option><option>中</option><option>低</option></select></label>
           <label class="field">计划日期<input v-model="form.due" type="date" required /></label>
           <label class="field">预计时长（分钟）<input v-model.number="form.minutes" type="number" min="5" max="600" required @change="updateEndFromDuration" /></label>

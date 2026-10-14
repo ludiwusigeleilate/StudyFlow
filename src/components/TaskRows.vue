@@ -1,4 +1,5 @@
 <script setup>
+import {subjectColor} from '../lib/subjects.mjs';
 import AppIcon from './AppIcon.vue';
 import {localDay,shiftDay} from '../lib/planner.mjs';
 import { ref, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
@@ -30,7 +31,6 @@ function dismiss(event){if(!event.target.closest('.task-context-menu'))closeMenu
 function escape(event){if(menu.value&&event.key==='Escape')closeMenu(true);}
 onMounted(()=>{document.addEventListener('pointerdown',dismiss);document.addEventListener('keydown',escape);});
 onBeforeUnmount(()=>{document.removeEventListener('pointerdown',dismiss);document.removeEventListener('keydown',escape);});
-const colors = { 数学: '#718af0', 英语: '#f0a462', '408': '#4a8dc4', 政治: '#ae89e6' };
 </script>
 
 <template>
@@ -39,7 +39,7 @@ const colors = { 数学: '#718af0', 英语: '#f0a462', '408': '#4a8dc4', 政治:
     <article v-for="task in tasks" :key="task.id" class="sf-task-row" tabindex="0" @contextmenu="openMenu($event,task)" @keydown.shift.f10="openMenu($event,task)">
       <input v-if="selecting" v-model="selected" type="checkbox" :value="task.id" :aria-label="`选择 ${task.title}`">
       <button class="task-checkbox" :class="{ checked: task.done }" :aria-label="task.done ? '取消完成' : '标记完成'" @click="emit('toggle', task.id)">{{ task.done ? '✓' : '' }}</button>
-      <div class="task-detail"><button class="task-name task-title-button" :class="{ completed: task.done }" @click="emit('edit',task)">{{ task.title }}</button><div class="task-subline"><span><i class="subject-indicator" :style="{ background: colors[task.subject] || '#999' }"></i>{{ task.subject }}</span><span>{{ task.minutes }} 分钟</span><span v-if="task.start && task.end">{{ task.start }}—{{ task.end }}</span><span v-else-if="showDate">{{ task.due }}</span><span v-if="task.checklist?.length">步骤 {{task.checklist.filter(s=>s.done).length}}/{{task.checklist.length}}</span><span v-if="task.priority === '高'" class="priority-chip">优先</span></div><p v-if="task.description" class="task-description">{{task.description}}</p><details v-if="task.checklist?.length" class="task-step-details"><summary>查看步骤</summary><label v-for="step in task.checklist" :key="step.id" class="task-step"><input type="checkbox" :checked="step.done" :aria-label="`完成 ${task.title} 的步骤 ${step.title}`" @change="emit('step',{taskId:task.id,stepId:step.id})"><span :class="{completed:step.done}">{{step.title}}</span></label></details></div>
+      <div class="task-detail"><button class="task-name task-title-button" :class="{ completed: task.done }" @click="emit('edit',task)">{{ task.title }}</button><div class="task-subline"><span><i class="subject-indicator" :style="{ background: subjectColor(task.subject) || '#999' }"></i>{{ task.subject }}</span><span>{{ task.minutes }} 分钟</span><span v-if="task.start && task.end">{{ task.start }}—{{ task.end }}</span><span v-else-if="showDate">{{ task.due }}</span><span v-if="task.checklist?.length">步骤 {{task.checklist.filter(s=>s.done).length}}/{{task.checklist.length}}</span><span v-if="task.priority === '高'" class="priority-chip">优先</span></div><p v-if="task.description" class="task-description">{{task.description}}</p><details v-if="task.checklist?.length" class="task-step-details"><summary>查看步骤</summary><label v-for="step in task.checklist" :key="step.id" class="task-step"><input type="checkbox" :checked="step.done" :aria-label="`完成 ${task.title} 的步骤 ${step.title}`" @change="emit('step',{taskId:task.id,stepId:step.id})"><span :class="{completed:step.done}">{{step.title}}</span></label></details></div>
       <div class="task-row-actions"><button type="button" class="tiny-action" title="编辑" :aria-label="`编辑 ${task.title}`" @click="emit('edit', task)">编辑</button><button v-if="!task.done" type="button" class="tiny-play" title="专注学习" :aria-label="`专注学习 ${task.title}`" @click="emit('focus', task.id)"><AppIcon name="play"/></button></div>
     </article>
   </div>

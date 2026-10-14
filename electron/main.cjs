@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, Notification, Tray, Menu, dialog, safeStorage, net, powerMonitor } = require('electron');
+const { app, BrowserWindow, screen, ipcMain, Notification, Tray, Menu, dialog, safeStorage, net, powerMonitor } = require('electron');
 const path = require('node:path');
 const { fileURLToPath } = require('node:url');
 const fs = require('node:fs');
@@ -18,6 +18,8 @@ const {
   DEFAULT, normalizeReminder, localDateKey, shouldFireReminder, reminderText, dueTitles,
 } = require('./reminder-core.cjs');
 
+const {createDesktopWidget}=require('./desktop-widget.cjs');
+let desktopWidget;
 const isDev = process.argv.includes('--studyflow-dev');
 const devUrl = 'http://127.0.0.1:5173';
 let mainWindow;
@@ -110,6 +112,7 @@ function createTray() {
     tray.setToolTip('StudyFlow · 考研学习工作台');
     tray.setContextMenu(Menu.buildFromTemplate([
       { label: '打开 StudyFlow', click: showMainWindow },
+      { label: '桌面浮窗', click: ()=>desktopWidget?.open() },
       { label: '预览今日任务提醒', click: () => notify('StudyFlow · 今日学习清单', reminderText(dueTitles(reminderSettings, new Date()))) },
       { type: 'separator' },
       { label: '退出 StudyFlow', click: () => { isQuitting = true; app.quit(); } },
@@ -238,7 +241,7 @@ else {
         const packet=snapshot?.snapshot?snapshot:{snapshot};
         if(packet.workspaceId&&packet.workspaceId!==workspaces.status().workspaceId)return {ok:false,error:'账号工作区已切换，请重新加载'};
         const result=workspaces.saveState(packet.snapshot,packet.base);
-        syncEngine?.localChanged();return result;
+        syncEngine?.localChanged();desktopWidget?.refresh();return result;
       }
       catch (error) { return { ok:false, error:error.message }; }
     });
@@ -267,10 +270,10 @@ else {
       return result;
     }));
     syncEngine=createSyncEngine({store:workspaces,cloud:cloudService,online:()=>net.isOnline?.()!==false,
-      onChange:event=>mainWindow?.webContents?.send?.('studyflow:sync:event',event)});
+      onChange:event=>{mainWindow?.webContents?.send?.('studyflow:sync:event',event);desktopWidget?.refresh();}});
     const mutateCloud=async action=>{
       await cloudInitPromise;await syncEngine.pause();
-      try{return await action();}finally{syncEngine.resume();}
+      try{return await action();}finally{syncEngine.resume();desktopWidget?.refresh();}
     };
     const selectAuthenticatedWorkspace=()=>{
       const status=cloudService.status();
@@ -374,8 +377,11 @@ else {
     networkInterval=setInterval(()=>{const current=net.isOnline?.()!==false;if(current&&!wasOnline)syncEngine.reconnect();wasOnline=current;},5000);
     powerMonitor?.on?.('suspend',()=>{mainWindow?.webContents?.send?.('studyflow:focus:suspend');});
     powerMonitor?.on?.('resume',()=>{syncEngine.reconnect();mainWindow?.webContents?.send?.('studyflow:focus:suspend');});
+    desktopWidget=createDesktopWidget({BrowserWindow,screen,ipcMain,baseDir:app.getPath('userData'),root:path.join(__dirname,'..'),devUrl:isDev?devUrl:null,getState:()=>workspaces.loadState(),getWorkspaceId:()=>workspaces.status().workspaceId,isQuitting:()=>isQuitting,onOpen:input=>{showMainWindow();mainWindow?.webContents?.send?.('studyflow:widget:navigate',input);}});
+    secureHandle('studyflow:widget:open',()=>desktopWidget.open());
     createTray();
     createWindow();
+    cloudInitPromise.then(()=>desktopWidget.restore());
     checkReminder();
     reminderInterval = setInterval(checkReminder, 15_000);
     app.on('activate', () => {
@@ -402,6 +408,7 @@ else {
     clearInterval(reminderInterval);
     clearInterval(updateInterval);
     try { workspaces?.close(); } catch (error) { console.warn('关闭数据库时出错：',error); }
+    desktopWidget?.close();
     tray?.destroy();
   });
 }

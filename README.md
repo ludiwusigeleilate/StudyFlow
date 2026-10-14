@@ -4,7 +4,7 @@ Windows 考研学习管理软件，基于 Electron、Vue 3、Vite、SQLite 与�
 
 ## 使用功能
 
-- 今日任务、固定/弹性计划、重复任务、日历与专注计时。
+- 自定义科目、考研倒计时、桌面任务浮窗；今日任务、固定/弹性计划、重复任务、日历与专注计时。
 - 错题和笔记、知识点检索、掌握反馈、间隔复习与薄弱点追踪。
 - 自适应七日排程与学习负荷预测；无需 AI 接口也能使用。
 - 按账号隔离本地数据、后台自动同步、冲突选择、独立备份和历史恢复。
@@ -33,7 +33,7 @@ npx playwright install chromium
 npm run test:ui
 ```
 
-`verify` 包含 25 个测试脚本与生产构建，UI 测试另外运行 Chromium。CI 对 main、codex 开发分支与 PR 执行 Windows 验证和打包。
+`verify` 包含 27 个测试脚本与生产构建，UI 测试另外运行 Chromium。CI 对 main、codex 开发分支与 PR 执行 Windows 验证和打包。
 
 ## Windows 构建
 

@@ -1,4 +1,5 @@
 import {taskDetails} from './task-details.mjs';
+import {getSubjects} from './subjects.mjs';
 import {validAvatar} from './avatar.mjs';
 export const BACKUP_FORMAT='studyflow-backup-v1';
 const DATE=/^\d{4}-\d{2}-\d{2}$/;
@@ -41,7 +42,8 @@ export function parseBackup(source) {
     theme:['light','dark'].includes(s.theme)?s.theme:'light',
     mode:['flex','fixed'].includes(s.mode)?s.mode:'flex',
     page:'home',focusDraft:null,
-    profile:{avatar:validAvatar(profile.avatar)?profile.avatar:'',nickname:short(profile.nickname,24).trim()||'考研同学',examYear:[2027,2028,2029,2030,2031].includes(Number(profile.examYear))?Number(profile.examYear):2028},
+    profile:{avatar:validAvatar(profile.avatar)?profile.avatar:'',nickname:short(profile.nickname,24).trim()||'考研同学',examYear:Number.isInteger(Number(profile.examYear))&&Number(profile.examYear)>=2000&&Number(profile.examYear)<=2100?Number(profile.examYear):new Date().getFullYear()+1},
+    subjects:getSubjects(s),
     examDate:DATE.test(s.examDate)?s.examDate:'',
     settings:{reminderTime:CLOCK.test(settings.reminderTime)?settings.reminderTime:'10:00',reminderEnabled:settings.reminderEnabled!==false,autoStart:settings.autoStart===true,threshold:[0,15,30,60].includes(settings.threshold)?settings.threshold:15,...(Number.isFinite(settings.dailyBudget)?{dailyBudget:Math.max(30,Math.min(960,Math.round(settings.dailyBudget)))}:{})},
     filter:short(s.filter,32)||'全部',selectedDate:DATE.test(s.selectedDate)?s.selectedDate:new Date().toISOString().slice(0,10),

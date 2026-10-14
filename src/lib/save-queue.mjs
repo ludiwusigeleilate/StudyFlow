@@ -20,6 +20,7 @@ export function createSaveQueue(write, onError) {
         failedBase=next.base;
         const result = await write(next.snapshot,next.base);
         if (!result?.ok) throw new Error(result?.error || '保存未成功');
+        failedBase=null;
       }
     } catch (error) {
       failed = true;

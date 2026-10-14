@@ -25,7 +25,7 @@ const includeContext=ref(false);
 const loading=ref(false);
 const error=ref('');
 const messages=ref([]);
-const suggested=['帮我安排今天尚未完成的任务顺序','如何高效复习计算机 408 的数据结构？','今天学习效率不高，怎么调整？'];
+const suggested=['帮我安排今天尚未完成的任务顺序','如何高效复习我正在学的科目？','今天学习效率不高，怎么调整？'];
 const advice=computed(()=>offlineAdvice(props.state,today.value));
 const nextTask=computed(()=>nextStudyTask(props.state,today.value));
 const dueCount=computed(()=>props.state.notes.filter(n=>noteIsDue(n,today.value)).length);
@@ -86,7 +86,7 @@ const question=ref('');
     <header class="native-heading"><div><div class="eyebrow">学习工具 / AI</div><h1>学习助手</h1><p class="subtle">安排学习、复盘知识点，或直接开始今天的任务。</p></div></header>
     <div class="ai-columns">
       <section class="sf-panel ai-main-panel">
-        <div class="panel-heading"><div><h3>学习对话</h3><p>计划拆解、408 知识复盘、学习节奏建议</p></div><span class="soft-pill">{{configured?`已连接 ${current.label}`:'当前服务未连接'}}</span></div>
+        <div class="panel-heading"><div><h3>学习对话</h3><p>计划拆解、知识复盘、学习节奏建议</p></div><span class="soft-pill">{{configured?`已连接 ${current.label}`:'当前服务未连接'}}</span></div>
         <div class="ai-chat-log" aria-live="polite"><div v-if="!messages.length" class="ai-empty"><span class="ai-empty-symbol">?</span><strong>还没有对话记录</strong><p>输入一道疑难题、复盘一个知识点，或请助手调整学习节奏。考试政策以官方信息为准。</p><button v-if="!configured" class="sf-button secondary" @click="openConnection">连接默认免费模型</button></div><div v-for="(msg,index) in messages" :key="index" class="ai-chat-item" :class="msg.role"><strong>{{msg.role==='you'?'我':msg.service}}</strong><p>{{msg.content}}</p><button v-if="msg.role==='ai'" class="link-button answer-save" @click="emit('save-answer',{title:msg.question,content:msg.content})">保存为笔记</button></div><p v-if="loading" class="subtle">正在获取回答…</p></div>
         <div class="ai-suggestions"><button v-for="prompt in suggested" :key="prompt" class="ai-suggestion" :disabled="!configured||loading" @click="ask(prompt)">{{prompt}}</button></div>
         <form class="ai-input-row" @submit.prevent="ask()"><textarea v-model="question" rows="3" maxlength="2400" :disabled="!configured||loading" aria-label="学习问题" placeholder="输入你的学习问题…（最多 2400 字）"></textarea><button type="submit" class="sf-button primary" :disabled="!configured||!question.trim()||loading">{{loading?'思考中…':'发送问题 →'}}</button></form>

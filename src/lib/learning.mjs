@@ -1,11 +1,12 @@
-import {localDay,shiftDay,SUBJECTS,PRIORITIES} from './planner.mjs';
+import {allSubjects} from './subjects.mjs';
+import {localDay,shiftDay,PRIORITIES} from './planner.mjs';
 import {noteIsDue} from './notes.mjs';
 const clamp=(n,low,high)=>Math.max(low,Math.min(high,n));
 const minutes=n=>Math.max(0,Number(n)||0);
 const median=values=>{const sorted=[...values].sort((a,b)=>a-b);return sorted.length?sorted[Math.floor(sorted.length/2)]:1;};
 
 export function remainingWork(state){
-  const factors=Object.fromEntries(SUBJECTS.map(subject=>{
+  const factors=Object.fromEntries(allSubjects(state).map(subject=>{
     const completed=state.tasks.filter(t=>t.subject===subject&&t.done&&t.actual>0&&t.minutes>0);
     return [subject,{factor:completed.length>=3?clamp(median(completed.map(t=>t.actual/t.minutes)),.5,2.5):1,samples:completed.length}];
   }));

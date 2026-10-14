@@ -1,6 +1,7 @@
 // Pure, deterministic scheduling rules. No database or UI dependencies.
 import {taskDetails} from './task-details.mjs';
-export const SUBJECTS = ['数学', '英语', '408', '政治'];
+import {DEFAULT_SUBJECTS,validSubject} from './subjects.mjs';
+export const SUBJECTS = DEFAULT_SUBJECTS;
 export const PRIORITIES = ['高', '中', '低'];
 
 export function localDay(date = new Date()) {
@@ -38,7 +39,7 @@ export function validateTaskFields(data) {
   if(data.description!=null&&(typeof data.description!=='string'||data.description.length>4000))return '任务说明最多 4000 字。';
   if(data.checklist!=null&&(!Array.isArray(data.checklist)||data.checklist.length>20||data.checklist.some(s=>!s||typeof s.title!=='string'||!s.title.trim()||s.title.length>120||typeof s.id!=='string'||!/^[a-zA-Z0-9_-]{1,64}$/.test(s.id))) )return '最多 20 个步骤，每个步骤需填写且不超过 120 字。';
   if(data.checklist&&new Set(data.checklist.map(s=>s.id)).size!==data.checklist.length)return '步骤标识重复，请重新添加。';
-  if (!SUBJECTS.includes(data.subject)) return '请选择有效科目。';
+  if (!validSubject(data.subject)) return '请选择有效科目。';
   if (!PRIORITIES.includes(data.priority)) return '请选择有效优先级。';
   try {
     if (shiftDay(data.due, 0) !== data.due) return '请选择有效日期。';

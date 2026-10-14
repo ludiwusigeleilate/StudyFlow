@@ -3,7 +3,7 @@
 // Three-way merge of study *content*. Device-local UI state, in-progress timers
 // and cloud credentials must never be moved between devices.
 const COLLECTIONS=['tasks','notes','sessions','checkins'];
-const SETTINGS=['profile.nickname','profile.examYear','profile.avatar','examDate','mode',
+const SETTINGS=['profile.nickname','profile.examYear','profile.avatar','examDate','subjects','mode',
   'settings.reminderEnabled','settings.reminderTime','settings.dailyBudget'];
 const clone=value=>value===undefined?undefined:JSON.parse(JSON.stringify(value));
 const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);

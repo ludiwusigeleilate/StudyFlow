@@ -35,6 +35,9 @@ jobs:
       - name: Validate desktop interface
         run: npm run test:ui
 
+      - name: Validate native desktop widget
+        run: npm run test:widget:desktop
+
       - name: Build Windows installer
         run: npm run build:win
         env:

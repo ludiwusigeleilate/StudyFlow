@@ -1,4 +1,5 @@
 <script setup>
+import {daysUntilExam,examText} from '../lib/exam.mjs';
 import {useToday} from '../lib/day-clock.mjs';
 import {computed,ref} from 'vue';
 import TaskRows from '../components/TaskRows.vue';
@@ -7,6 +8,7 @@ import {noteIsDue} from '../lib/notes.mjs';
 const props=defineProps({state:{type:Object,required:true}});
 const emit=defineEmits(['create','quick-add','quick-add-many','navigate','batch','toggle','step','duplicate','edit','delete','focus','checkin','move','review-due']);
 const today=useToday(),tab=ref('today');
+const examDays=computed(()=>daysUntilExam(props.state.examDate,today.value));
 const tasks=computed(()=>props.state.tasks.filter(t=>t.due===today.value));
 const overdue=computed(()=>props.state.tasks.filter(t=>t.due<today.value&&!t.done));
 const pending=computed(()=>tasks.value.filter(t=>!t.done));
@@ -17,6 +19,7 @@ const dueReviews=computed(()=>props.state.notes.filter(n=>noteIsDue(n,today.valu
 </script>
 <template><div class="native-page dashboard-page">
 <header class="native-heading"><div><h1>今日总览</h1><p class="subtle">{{today}} · {{pending.length}} 项待完成<span v-if="minutes"> · 已专注 {{minutes}} 分钟</span></p></div><button class="sf-button secondary" @click="emit('create')">新建任务</button></header>
+<button class="exam-countdown" @click="emit('navigate','settings')"><span>{{examText(examDays)}}</span><small>{{state.examDate||'选择你的考试日期'}}</small></button>
 <div v-if="dueReviews" class="review-inline"><span>{{dueReviews}} 道错题待复习</span><button class="link-button" @click="emit('review-due')">开始复习 →</button></div>
 <section class="task-workspace"><div class="workspace-toolbar"><div class="plain-tabs"><button :class="{active:tab==='today'}" @click="tab='today'">今天 <small>{{pending.length}}</small></button><button v-if="overdue.length" :class="{active:tab==='overdue'}" @click="tab='overdue'">逾期 <small>{{overdue.length}}</small></button></div><button class="link-button" @click="emit('navigate','plan')">查看计划</button></div>
 <QuickTask :date="today" @add="(fields,done)=>emit('quick-add',fields,done)" @add-many="(fields,done)=>emit('quick-add-many',fields,done)" />

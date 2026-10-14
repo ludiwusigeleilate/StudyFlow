@@ -15,7 +15,7 @@ const server=http.createServer((req,res)=>{
  try{
   const screenshots=path.join(__dirname,'../test-results');fs.mkdirSync(screenshots,{recursive:true});
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
-  browser=await chromium.launch({headless:true,args:['--no-sandbox']});
+  browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_EXECUTABLE_PATH||undefined,headless:true,args:['--no-sandbox']});
   const context=await browser.newContext({viewport:{width:1360,height:860},timezoneId:'Asia/Shanghai'});
   await context.addInitScript(()=>{
     if(window!==window.top)return;
@@ -44,7 +44,9 @@ const server=http.createServer((req,res)=>{
       quitReady:async()=>{window.__ui.quitReady=true;return {ok:true};},
       workspaceListBackups:async()=>({ok:true,items:[]}),workspaceCheckpoint:ok,
       updateStatus:async()=>({configured:false,state:'unavailable',reason:'尚未配置更新源'}),
-      updateReminder:ok,previewReminder:ok,focusNotify:ok,
+      updateReminder:async payload=>{window.__ui.reminder=copy(payload);return {ok:true};},previewReminder:ok,focusNotify:ok,
+      widgetOpen:async()=>{window.__ui.widgetOpened=true;return {ok:true};},
+      onWidgetAction:fn=>{window.__ui.widgetAction=fn;return ()=>{};},
       aiStatus:async()=>({providers:{zhipu:{configured:!!window.__ui.freeConfigured,model:'glm-4.7-flash'},openai:{configured:!!window.__ui.aiConfigured,model:'fixture-model'}},canRemember:false}),
       configureAI:async input=>{window.__ui.freeConfiguration=copy(input);window.__ui.freeConfigured=!input.clear;return {ok:true};},
       askAI:async input=>{window.__ui.aiInput=copy(input);return {ok:true,answer:'先判空，再遍历；用空链表和单节点验证边界。'};},
@@ -373,6 +375,27 @@ const server=http.createServer((req,res)=>{
   await nav('数据统计');await page.locator('.forecast-details>summary').click();
   assert.equal(await page.getByRole('button',{name:'收起侧栏',exact:true}).count(),1);
   await page.evaluate(()=>{window.__clockOffset=0;});
+  // Custom subjects flow through every learning surface and retain old records.
+  assert.equal(await page.locator('iframe').count(),0,'no legacy renderer is retained');
+  await nav('专注计时');if(await page.getByRole('button',{name:'结束并保存',exact:true}).isEnabled())await page.getByRole('button',{name:'结束并保存',exact:true}).click();
+  await nav('设置与数据');await page.getByLabel('科目 3',{exact:true}).fill('专业课');await page.getByRole('button',{name:/添加科目/}).click();await page.getByLabel('科目 5',{exact:true}).fill('论文写作');await page.getByRole('button',{name:'保存科目',exact:true}).click();
+  await page.waitForFunction(()=>window.__ui.get().subjects.includes('专业课'));
+  const renamed=await page.evaluate(()=>window.__ui.get());assert(renamed.tasks.some(t=>t.subject==='专业课'));assert(!renamed.notes.some(n=>n.subject==='408'));assert.equal(renamed.subjects[4],'论文写作');
+  await nav('今日总览');await page.getByLabel('快速任务科目').selectOption('论文写作');await page.getByLabel('快速添加任务',{exact:true}).fill('整理实验结果');await page.getByLabel('快速添加任务',{exact:true}).press('Enter');await page.getByText('整理实验结果',{exact:true}).waitFor();
+  await page.getByRole('button',{name:/距考研 10 天/}).waitFor();assert.equal(await page.locator('.exam-countdown').innerText(),`距考研 10 天\n${await page.evaluate(()=>window.__ui.get().examDate)}`);
+  await page.getByRole('button',{name:'桌面浮窗',exact:true}).click();assert.equal(await page.evaluate(()=>window.__ui.widgetOpened),true);
+  await page.evaluate(()=>window.__ui.widgetAction({type:'task',id:window.__ui.get().tasks.find(t=>t.title==='整理实验结果').id}));await page.getByRole('heading',{name:'编辑学习任务',exact:true}).waitFor();assert.equal(await page.getByLabel('学习科目').inputValue(),'论文写作');await page.keyboard.press('Escape');
+  await nav('专注计时');await page.getByLabel('选择当前学习任务').selectOption('0');await page.getByLabel('自由专注科目').selectOption('论文写作');await page.getByRole('button',{name:/开始专注/}).click();await page.getByRole('button',{name:'暂停计时',exact:true}).click();
+  await page.reload();await page.getByLabel('自由专注科目').waitFor();assert.equal(await page.getByLabel('自由专注科目').inputValue(),'论文写作');
+  await nav('设置与数据');await page.getByText('备份与恢复',{exact:true}).click();await page.getByRole('button',{name:'导出 JSON',exact:true}).click();const backup=await page.evaluate(()=>JSON.parse(window.__ui.exported));assert(backup.state.subjects.includes('论文写作'));assert(backup.state.tasks.some(t=>t.title==='整理实验结果'&&t.subject==='论文写作'));
+  const reminder=await page.evaluate(()=>window.__ui.reminder);assert.equal(reminder.enabled,true);assert(reminder.taskSchedule.some(t=>t.title==='整理实验结果'),'reminder still receives native tasks after removing legacy iframe');
+  await nav('今日总览');await page.screenshot({path:path.join(screenshots,'custom-subject-countdown.png')});
+  // Float renderer uses text-only summaries, including untrusted task titles.
+  const widgetPage=await context.newPage();
+  await widgetPage.addInitScript(()=>{let listener,summary={workspaceId:'a',day:'2026-10-14',theme:'light',days:66,examDate:'2026-12-19',completed:1,todayTotal:3,pendingTotal:3,pinned:true,collapsed:false,tasks:[{id:1,title:'第三章复习与练习',subject:'专业课',minutes:45,due:'2026-10-14'},{id:2,title:'<img src=x onerror=alert(1)>',subject:'论文写作',minutes:30,due:'2026-10-13'}]};window.__widgetActions=[];window.studyflowWidget={load:async()=>({ok:true,summary}),onUpdate:fn=>{listener=fn;},action:async input=>{window.__widgetActions.push(input);if(input.type==='pin')summary.pinned=!summary.pinned;if(input.type==='collapse')summary.collapsed=!summary.collapsed;listener(summary);return {ok:true};}};window.__widgetTheme=()=>{summary.theme='dark';listener(summary);};});
+  await widgetPage.goto(`http://127.0.0.1:${server.address().port}/widget.html`);await widgetPage.getByText('66天',{exact:true}).waitFor();assert.equal(await widgetPage.locator('#tasks img').count(),0);assert.equal(await widgetPage.getByText('专业课 · 45 分钟',{exact:true}).count(),1);await widgetPage.setViewportSize({width:360,height:440});await widgetPage.screenshot({path:path.join(screenshots,'desktop-widget-light.png')});
+  await widgetPage.getByLabel('切换置顶').click();assert.equal(await widgetPage.getByLabel('切换置顶').getAttribute('aria-pressed'),'false');await widgetPage.getByText('第三章复习与练习',{exact:true}).click();assert.equal((await widgetPage.evaluate(()=>window.__widgetActions.at(-1))).id,1);
+  await widgetPage.getByLabel('折叠浮窗').click();assert.equal(await widgetPage.locator('#body').isVisible(),false);await widgetPage.getByLabel('展开浮窗').click();await widgetPage.evaluate(()=>window.__widgetTheme());await widgetPage.screenshot({path:path.join(screenshots,'desktop-widget-dark.png')});await widgetPage.getByLabel('关闭浮窗').click();assert.equal((await widgetPage.evaluate(()=>window.__widgetActions.at(-1))).type,'close');await widgetPage.close();
   assert.deepEqual(errors,[],'no renderer runtime errors');
   console.log('PASS UI: avatar upload/restart/remove, task description/steps/copy, redesigned workspace, default free model setup, existing provider compatibility, blue theme, visible assistant, offline shortcuts, answer-to-note, atomic multiline entry, compact sidebar, title editing, keyboard menu, read-only notes, filtered review, midnight refresh, simple navigation, quick entry, overdue move, batch date changes, continuous review, free focus, nine pages, keyboard and IME, right-click/undo, persisted task, adaptive plan, review feedback, forecast, suspend/quit, calendar, backup, themes and narrow layout');
  }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}

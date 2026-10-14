@@ -61,6 +61,7 @@ async function run() {
     vm.runInNewContext(source,{
       require(name){
         if(name==='electron')return electron;
+        if(name==='./desktop-widget.cjs')return require('../electron/desktop-widget.cjs');
         if(name==='./database.cjs')return require('../electron/database.cjs');
         if(name==='./sync-engine.cjs')return require('../electron/sync-engine.cjs');
         if(name==='./reminder-core.cjs')return require('../electron/reminder-core.cjs');
@@ -77,7 +78,7 @@ async function run() {
       },
       __dirname:path.join(__dirname,'..','electron'),
       process:{argv:['electron','main.cjs','--studyflow-dev'],platform:'win32'},
-      console,setInterval:()=>1,clearInterval:()=>{},
+      console,setInterval:()=>1,clearInterval:()=>{},setTimeout:()=>1,clearTimeout:()=>{},
     },{filename:'electron/main.cjs'});
     await new Promise(resolve=>setImmediate(resolve));
     assert(window,'desktop window created');

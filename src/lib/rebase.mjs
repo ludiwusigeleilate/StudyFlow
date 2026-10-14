@@ -18,7 +18,7 @@ export function rebaseStudyState(base, local, remote) {
       if(next!==undefined)result[collection].push(next);
     }
   }
-  for(const field of ['examDate','mode'])result[field]=pick(base?.[field],local?.[field],remote?.[field]);
+  for(const field of ['examDate','subjects','mode'])result[field]=pick(base?.[field],local?.[field],remote?.[field]);
   for(const field of ['settings','profile']){
     result[field]={...remote?.[field],...local?.[field]};
     for(const name of Object.keys(remote?.[field]||{}))result[field][name]=pick(base?.[field]?.[name],local?.[field]?.[name],remote[field][name]);
