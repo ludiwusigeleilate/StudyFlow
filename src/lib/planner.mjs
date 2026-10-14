@@ -89,6 +89,19 @@ export function createTaskInstances(tasks, fields, rule = 'none', count = 1, edi
   return { created, error: '' };
 }
 
+export function createTaskBatch(tasks, fieldsList) {
+  if (!Array.isArray(fieldsList) || !fieldsList.length || fieldsList.length > 30) {
+    return { created: [], error: '每次可添加 1–30 项任务。' };
+  }
+  const created = [];
+  for (const [index, fields] of fieldsList.entries()) {
+    const result = createTaskInstances([...tasks, ...created], fields);
+    if (result.error) return { created: [], error: `第 ${index + 1} 项：${result.error}` };
+    created.push(...result.created);
+  }
+  return { created, error: '' };
+}
+
 const WINDOWS = [[8 * 60, 12 * 60], [14 * 60, 18 * 60], [19 * 60, 22 * 60]];
 
 export function suggestSchedule(tasks, day, breakMinutes = 10) {

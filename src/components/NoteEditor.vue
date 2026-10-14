@@ -8,7 +8,7 @@ watch(()=>props.note,n=>Object.assign(form,{type:n?.type||'mistake',subject:n?.s
 </script>
 <template>
  <div class="modal-overlay" @click.self="emit('close')"><section class="edit-dialog note-edit-dialog" role="dialog" aria-modal="true" aria-labelledby="note-editor-title">
-   <div class="dialog-title"><div><div class="eyebrow">YOUR KNOWLEDGE</div><h2 id="note-editor-title">{{ note ? '编辑学习记录' : '新建错题或笔记' }}</h2></div><button class="icon-button" @click="emit('close')" aria-label="关闭">×</button></div>
+   <div class="dialog-title"><div><div class="eyebrow">YOUR KNOWLEDGE</div><h2 id="note-editor-title">{{ note?.id!=null ? '编辑学习记录' : '新建错题或笔记' }}</h2></div><button class="icon-button" @click="emit('close')" aria-label="关闭">×</button></div>
    <p class="muted-note">写下错误原因、复习提示与关键词，方便之后检索回顾。</p>
    <form class="task-form" @submit.prevent="emit('save',{...form,id:note?.id??null})">
      <div class="form-grid"><label class="field">记录类型<select v-model="form.type"><option value="mistake">错题</option><option value="note">知识笔记</option></select></label><label class="field">学习科目<select v-model="form.subject"><option v-for="subject in SUBJECTS" :key="subject">{{subject}}</option></select></label></div>

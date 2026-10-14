@@ -29,7 +29,7 @@ function dismiss(event){if(!event.target.closest('.task-context-menu'))closeMenu
 function escape(event){if(menu.value&&event.key==='Escape')closeMenu(true);}
 onMounted(()=>{document.addEventListener('pointerdown',dismiss);document.addEventListener('keydown',escape);});
 onBeforeUnmount(()=>{document.removeEventListener('pointerdown',dismiss);document.removeEventListener('keydown',escape);});
-const colors = { 数学: '#718af0', 英语: '#f0a462', '408': '#58b99c', 政治: '#ae89e6' };
+const colors = { 数学: '#718af0', 英语: '#f0a462', '408': '#4a8dc4', 政治: '#ae89e6' };
 </script>
 
 <template>

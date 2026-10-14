@@ -32,7 +32,7 @@ const values=computed(()=>{
   return chunks;
 });
 const maxValue=computed(()=>annualView.value?100:Math.max(60,...values.value.map(v=>v.value)));
-const colors={数学:'#708bf4',英语:'#f0a45d','408':'#5aba9c',政治:'#af8bee'};
+const colors={数学:'#708bf4',英语:'#f0a45d','408':'#4a8dc4',政治:'#af8bee'};
 const title=computed(()=>range.value==='year'?`${selectedYear.value} 年度`:range.value==='month'?`${selectedMonth.value} 自然月`:range.value==='fourWeeks'?'最近 28 天':'最近 7 天');
 </script>
 <template>

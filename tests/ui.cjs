@@ -45,7 +45,8 @@ const server=http.createServer((req,res)=>{
       workspaceListBackups:async()=>({ok:true,items:[]}),workspaceCheckpoint:ok,
       updateStatus:async()=>({configured:false,state:'unavailable',reason:'尚未配置更新源'}),
       updateReminder:ok,previewReminder:ok,focusNotify:ok,
-      aiStatus:async()=>({configured:false,provider:'deepseek',canRemember:false}),
+      aiStatus:async()=>({providers:{openai:{configured:!!window.__ui.aiConfigured,model:'fixture-model'}},canRemember:false}),
+      askAI:async input=>{window.__ui.aiInput=copy(input);return {ok:true,answer:'先判空，再遍历；用空链表和单节点验证边界。'};},
       cloudHistory:async()=>({ok:true,items:[]}),
       exportBackup:async content=>{window.__ui.exported=content;return {ok:true};},
     };
@@ -56,7 +57,9 @@ const server=http.createServer((req,res)=>{
   await page.getByRole('heading',{name:'今日总览',exact:true}).waitFor();
   const visible=await page.locator('body').innerText();assert(!/v1\.5|RC|开发验收版|开发版/.test(visible),'release labels removed from visible UI');
   assert.equal(await page.locator('.sf-task-row').count(),2);
-  assert.equal(await page.locator('.desktop-sidebar').getByText(/账号|AI|登录|注册/).count(),0,'daily navigation has no account or AI entry');
+  assert.equal(await page.locator('.desktop-sidebar').getByText(/账号|登录|注册/).count(),0,'daily navigation has no account entry');
+  assert.equal(await page.locator('.desktop-nav').getByRole('button',{name:'学习助手',exact:true}).count(),1,'assistant is directly accessible');
+  assert.equal(await page.locator('.app-shell').evaluate(el=>getComputedStyle(el).getPropertyValue('--blue').trim()),'#355fb3');
   assert.equal(await page.locator('.desktop-topbar').getByRole('button',{name:/登录|注册|我的账号/}).count(),0);
   // Compact navigation is device-local and does not discard draft input.
   await page.getByLabel('快速添加任务',{exact:true}).fill('尚未保存的草稿');
@@ -68,7 +71,7 @@ const server=http.createServer((req,res)=>{
   await page.getByRole('button',{name:'展开侧栏',exact:true}).click();
   // Keyboard creation, save, and restart persist the new task.
   await page.keyboard.press('Control+n');
-  await page.getByLabel('任务名称').fill('线性表复习');
+  await page.getByLabel('任务名称',{exact:true}).fill('线性表复习');
   await page.getByRole('button',{name:'创建任务',exact:true}).click();
   await page.getByText('线性表复习',{exact:true}).waitFor();
   await page.reload();await page.getByText('线性表复习',{exact:true}).waitFor();
@@ -98,15 +101,55 @@ const server=http.createServer((req,res)=>{
   await page.getByRole('heading',{name:'编辑学习任务',exact:true}).waitFor();await page.keyboard.press('Escape');
   const nav=async name=>{
     if(name==='设置与数据'){await page.locator('.sidebar-settings').click();return;}
-    if(name==='账号中心'||name==='AI 学习助手'){
+    if(name==='账号中心'){
       await page.locator('.sidebar-settings').click();
-      if(name==='账号中心')await page.getByRole('button',{name:'管理账号与同步',exact:true}).click();
-      else {await page.locator('summary').filter({hasText:'学习助手（可选）'}).click();await page.getByRole('button',{name:'打开学习助手',exact:true}).click();}
-      return;
+      await page.getByRole('button',{name:'管理账号与同步',exact:true}).click();return;
     }
     await page.locator('.desktop-nav').getByRole('button',{name:name==='数据统计'?'学习统计':name,exact:true}).click();
   };
+  await nav('学习助手');
+  assert.equal(await page.getByLabel('学习问题').isDisabled(),true,'offline actions do not require a model');
+  assert.equal(await page.getByLabel('选择服务商').isVisible(),false,'connection settings are collapsed');
+  await page.getByRole('button',{name:'复习 2 道错题',exact:true}).click();
+  await page.getByRole('button',{name:'关闭复习',exact:true}).click();
+  await page.getByRole('button',{name:'专注：链表边界条件',exact:true}).click();
+  await page.getByRole('heading',{name:'专注计时',exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>window.__ui.get().focusDraft.taskId),1);
+  await nav('学习助手');await page.getByRole('button',{name:'写复盘笔记',exact:true}).click();
+  await page.getByRole('heading',{name:'新建错题或笔记',exact:true}).waitFor();await page.keyboard.press('Escape');
+  await page.evaluate(()=>{window.__ui.aiConfigured=true;});await nav('今日总览');await nav('学习助手');
+  await page.getByLabel('学习问题').waitFor();await page.waitForFunction(()=>!document.querySelector('.ai-input-row textarea').disabled);
+  await page.getByLabel('学习问题').fill('链表边界怎么判断');
+  await page.getByRole('button',{name:'发送问题 →',exact:true}).click();
+  await page.getByRole('button',{name:'保存为笔记',exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>window.__ui.aiInput.includeContext),false);
+  assert.equal(await page.evaluate(()=>window.__ui.aiInput.context),'','summary is omitted without opting in');
+  await page.getByRole('button',{name:'保存为笔记',exact:true}).click();
+  assert.equal(await page.getByLabel('标题',{exact:true}).inputValue(),'链表边界怎么判断');
+  assert.equal(await page.getByLabel('记录类型').inputValue(),'note');
+  await page.getByRole('button',{name:'取消',exact:true}).click();
+  assert.equal(await page.evaluate(()=>window.__ui.get().notes.length),2,'cancel does not save a note');
+  await page.getByRole('button',{name:'保存为笔记',exact:true}).click();
+  await page.getByLabel('学习科目').selectOption('英语');
+  await page.getByRole('button',{name:'保存记录',exact:true}).click();
+  await page.waitForFunction(()=>window.__ui.get().notes.some(n=>n.title==='链表边界怎么判断'&&n.type==='note'&&n.subject==='英语'));
+  await page.screenshot({path:path.join(screenshots,'assistant-blue.png')});
   await nav('今日总览');
+  await page.locator('.batch-entry>summary').click();
+  await page.getByLabel('批量任务名称').fill('批量有效任务\n'+'字'.repeat(61));
+  const taskCount=await page.evaluate(()=>window.__ui.get().tasks.length);
+  await page.getByRole('button',{name:'添加 2 项',exact:true}).click();
+  await page.getByRole('alert').getByText(/第 2 项/).waitFor();
+  assert.equal(await page.evaluate(()=>window.__ui.get().tasks.length),taskCount,'invalid batch creates nothing');
+  assert((await page.getByLabel('批量任务名称').inputValue()).includes('批量有效任务'),'failed batch keeps draft');
+  await page.getByLabel('快速任务科目').selectOption('英语');
+  await page.getByLabel('快速任务预计时长').selectOption('45');
+  await page.getByLabel('批量任务名称').fill('批量阅读训练\n\n批量单词复盘');
+  await page.getByRole('button',{name:'添加 2 项',exact:true}).click();
+  await page.waitForFunction(()=>window.__ui.get().tasks.filter(t=>['批量阅读训练','批量单词复盘'].includes(t.title)).length===2);
+  assert.equal(await page.getByLabel('批量任务名称').inputValue(),'');
+  await page.reload();await page.getByRole('button',{name:'批量阅读训练',exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>window.__ui.get().tasks.find(t=>t.title==='批量阅读训练').minutes),45);
   // Quick entry, overdue discovery and batch date change work without opening an editor.
   await page.getByLabel('快速添加任务',{exact:true}).fill('快速复习任务');
   const imePrevented=await page.getByLabel('快速添加任务',{exact:true}).evaluate(el=>{
@@ -137,13 +180,13 @@ const server=http.createServer((req,res)=>{
   assert.equal(await page.evaluate(()=>window.__ui.get().tasks.find(t=>t.id===999).done),false);
 
   await nav('错题与笔记');
-  const reviewCountBefore=await page.evaluate(()=>window.__ui.get().notes[0].reviewCount);
+  const reviewCountBefore=await page.evaluate(()=>window.__ui.get().notes.find(n=>n.id===100).reviewCount);
   await page.getByRole('button',{name:'空链表判定',exact:true}).click();
   await page.getByRole('dialog').getByText('先检查 head 是否为空，再访问 next。',{exact:true}).waitFor();
   await page.screenshot({path:path.join(screenshots,'note-reader.png')});
   await page.keyboard.press('Escape');assert.equal(await page.getByRole('dialog').count(),0);
   assert.equal(await page.evaluate(()=>document.activeElement.textContent.trim()),'空链表判定','reading dialog returns keyboard focus');
-  assert.equal(await page.evaluate(()=>window.__ui.get().notes[0].reviewCount),reviewCountBefore,'reading is not review feedback');
+  assert.equal(await page.evaluate(()=>window.__ui.get().notes.find(n=>n.id===100).reviewCount),reviewCountBefore,'reading is not review feedback');
   await page.getByLabel('搜索学习记录',{exact:true}).fill('单调性');
   assert.equal(await page.locator('.knowledge-card').count(),1,'knowledge point search works');
   await page.getByRole('button',{name:'连续复习 1 道',exact:true}).click();
@@ -153,10 +196,10 @@ const server=http.createServer((req,res)=>{
   await page.getByRole('button',{name:'连续复习 2 道',exact:true}).click();
   await page.getByRole('button',{name:'查看错题记录',exact:true}).click();
   await page.getByRole('button',{name:'仍不会',exact:true}).click();
-  await page.waitForFunction(()=>window.__ui.get().notes[0].reviewLevel==='again');
+  await page.waitForFunction(()=>window.__ui.get().notes.find(n=>n.id===100).reviewLevel==='again');
   await page.getByRole('heading',{name:'导数符号判断',exact:true,level:2}).waitFor();
   await page.getByRole('button',{name:'查看错题记录',exact:true}).click();await page.getByRole('button',{name:'熟练掌握',exact:true}).click();
-  await page.waitForFunction(()=>window.__ui.get().notes[1].reviewLevel==='easy');
+  await page.waitForFunction(()=>window.__ui.get().notes.find(n=>n.id===101).reviewLevel==='easy');
   assert.equal(await page.evaluate(()=>window.__ui.get().tasks.find(t=>t.id===999).done),true,'review task finishes only after feedback');
   await nav('学习计划');
   assert.equal(await page.getByText('自适应七日排程',{exact:true}).isVisible(),false,'planning tools are optional');
@@ -167,6 +210,10 @@ const server=http.createServer((req,res)=>{
   // A deliberately early review can complete its selected future task.
   await page.evaluate(date=>{const before=window.__ui.get(),data=window.__ui.get();data.tasks.push({id:1000,title:'提前复习：空链表',subject:'408',minutes:15,actual:0,done:false,priority:'高',due:date,start:'',end:'',reviewNoteId:100});window.__ui.emit({workspaceId:'ui-account',before,snapshot:data});},tomorrow);
   await page.getByLabel('选择日期',{exact:true}).fill(tomorrow);
+  await page.locator('.batch-entry>summary').click();
+  await page.getByLabel('批量任务名称').fill('次日批量任务');
+  await page.getByRole('button',{name:'添加 1 项',exact:true}).click();
+  await page.waitForFunction(date=>window.__ui.get().tasks.some(t=>t.title==='次日批量任务'&&t.due===date),tomorrow);
   await page.locator('.sf-task-row').filter({hasText:'提前复习：空链表'}).getByRole('button',{name:'标记完成',exact:true}).click();
   await page.getByRole('button',{name:'查看错题记录',exact:true}).click();await page.getByRole('button',{name:'可以掌握',exact:true}).click();
   await page.waitForFunction(()=>window.__ui.get().tasks.find(t=>t.id===1000).done===true);
@@ -200,15 +247,21 @@ const server=http.createServer((req,res)=>{
     if(theme==='light'){await nav('设置与数据');await page.locator('.theme-control').click();}
     for(const size of [{width:1360,height:860},{width:880,height:600}]){
       await page.setViewportSize(size);
-      for(const name of ['今日总览','学习计划','专注计时','错题与笔记','学习日历','数据统计','设置与数据']){
+      for(const name of ['今日总览','学习计划','专注计时','错题与笔记','学习日历','数据统计','学习助手','设置与数据']){
         await nav(name);await page.locator('.native-page').waitFor();
         assert(await page.locator('.content-container').evaluate(el=>el.scrollWidth<=el.clientWidth+2),`no clipping: ${theme} ${size.width} ${name}`);
-        await page.screenshot({animations:'disabled',path:path.join(screenshots,`${theme}-${size.width}-${['今日总览','学习计划','专注计时','错题与笔记','学习日历','数据统计','设置与数据'].indexOf(name)}.png`)});
+        if(name==='学习助手'){
+          await page.locator('.assistant-connection>summary').click();
+          assert(await page.getByLabel('选择服务商').isVisible());
+          assert(await page.locator('.content-container').evaluate(el=>el.scrollWidth<=el.clientWidth+2),'model connection fits narrow windows');
+          await page.locator('.assistant-connection>summary').click();
+        }
+        await page.screenshot({animations:'disabled',path:path.join(screenshots,`${theme}-${size.width}-${['今日总览','学习计划','专注计时','错题与笔记','学习日历','数据统计','学习助手','设置与数据'].indexOf(name)}.png`)});
       }
     }
   }
   await page.setViewportSize({width:960,height:720});
-  for(const name of ['今日总览','学习计划','专注计时','错题与笔记','学习日历','数据统计','AI 学习助手','账号中心','设置与数据']){
+  for(const name of ['今日总览','学习计划','专注计时','错题与笔记','学习日历','数据统计','学习助手','账号中心','设置与数据']){
     await nav(name);await page.locator('.native-page').waitFor();
     assert(await page.locator('.content-container').evaluate(el=>el.scrollWidth<=el.clientWidth+2),`no horizontal clipping on ${name}`);
   }
@@ -231,6 +284,6 @@ const server=http.createServer((req,res)=>{
   assert.equal(await page.getByRole('button',{name:'收起侧栏',exact:true}).count(),1);
   await page.evaluate(()=>{window.__clockOffset=0;});
   assert.deepEqual(errors,[],'no renderer runtime errors');
-  console.log('PASS UI: compact sidebar, title editing, keyboard menu, read-only notes, filtered review, midnight refresh, simple navigation, quick entry, overdue move, batch date changes, continuous review, free focus, nine pages, keyboard and IME, right-click/undo, persisted task, adaptive plan, review feedback, forecast, suspend/quit, calendar, backup, themes and narrow layout');
+  console.log('PASS UI: blue theme, visible assistant, offline shortcuts, answer-to-note, atomic multiline entry, compact sidebar, title editing, keyboard menu, read-only notes, filtered review, midnight refresh, simple navigation, quick entry, overdue move, batch date changes, continuous review, free focus, nine pages, keyboard and IME, right-click/undo, persisted task, adaptive plan, review feedback, forecast, suspend/quit, calendar, backup, themes and narrow layout');
  }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
 })().catch(error=>{console.error(error);process.exitCode=1;});

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createTaskInstances, detectConflict, localDay, overlaps, repeatDates, shiftDay, suggestSchedule, suggestRecovery, validateTaskFields } from '../src/lib/planner.mjs';
+import { createTaskBatch, createTaskInstances, detectConflict, localDay, overlaps, repeatDates, shiftDay, suggestSchedule, suggestRecovery, validateTaskFields } from '../src/lib/planner.mjs';
 
 const day = '2026-10-12';
 const fields = { title: '算法与数据结构', subject: '408', priority: '高', due: day, minutes: 60, start: '', end: '' };
@@ -65,3 +65,15 @@ assert.equal(moved.count,1);assert.equal(moved.tasks[0].start,'09:00');assert.eq
 assert(rescheduleTasks(source,[101],'2026-02-30').error);
 assert(rescheduleTasks(source,[101,102],'2026-10-15').error,'selected tasks must not collide with each other');
 console.log('PASS task date changes: atomic conflicts, fixed-slot preservation, completed history and invalid dates');
+
+// Multi-line creation must validate the entire batch before any write.
+const batch=createTaskBatch([previous],[{...fields,title:'阅读'},{...fields,title:'练习'}]);
+assert.equal(batch.error,'');
+assert.equal(new Set(batch.created.map(t=>t.id)).size,2);
+assert(batch.created.every(t=>t.id!==previous.id&&!t.done&&t.actual===0));
+const invalidBatch=createTaskBatch([previous],[fields,{...fields,title:'字'.repeat(61)}]);
+assert.equal(invalidBatch.created.length,0);
+assert.match(invalidBatch.error,/第 2 项/);
+assert(createTaskBatch([],Array(31).fill(fields)).error);
+assert(createTaskBatch([previous],[fields,{...fields,start:'08:30',end:'09:30'}]).error);
+console.log('PASS task batch: unique IDs, limits and atomic validation');

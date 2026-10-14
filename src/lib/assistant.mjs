@@ -1,4 +1,10 @@
 import { localDay } from './planner.mjs';
+import { noteIsDue } from './notes.mjs';
+
+export function nextStudyTask(state, day=localDay()) {
+  const tasks=(state.tasks||[]).filter(t=>t.due===day&&!t.done);
+  return tasks.find(t=>t.priority==='高') || tasks[0] || null;
+}
 
 export function todaySummary(state, day=localDay()) {
   const tasks=(state.tasks||[]).filter(task=>task.due===day);
@@ -9,9 +15,9 @@ export function todaySummary(state, day=localDay()) {
 
 export function offlineAdvice(state, day=localDay()) {
   const remaining=(state.tasks||[]).filter(t=>t.due===day&&!t.done);
-  const due=(state.notes||[]).filter(n=>n.type==='mistake' && n.nextReview && n.nextReview<=day);
+  const due=(state.notes||[]).filter(n=>noteIsDue(n,day));
   if(!remaining.length && !due.length)return '今天没有待办任务或到期错题。可以整理一条复盘笔记，也别忘了休息。';
-  const priority=remaining.find(t=>t.priority==='高') || remaining[0];
+  const priority=nextStudyTask(state,day);
   const parts=[];
   if(priority) parts.push(`先用 25 分钟启动「${priority.title}」，完成后再评估是否继续。`);
   if(due.length)parts.push(`当前有 ${due.length} 道到期错题，建议安排 15–30 分钟针对性回顾。`);
