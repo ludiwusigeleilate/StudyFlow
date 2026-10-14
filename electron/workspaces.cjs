@@ -7,6 +7,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const {createHash,randomBytes}=require('node:crypto');
 const {openStudyDatabase}=require('./database.cjs');
+const {mergeStudySnapshots}=require('./sync-merge.cjs');
 
 const BACKUP_FORMAT='studyflow-backup-v1';
 const ALLOWED_REASON=new Set(['before-cloud-pull','before-import','before-guest-copy','manual']);
@@ -44,7 +45,19 @@ function createWorkspaceStore({baseDir,dbFactory=openStudyDatabase,fsImpl=fs}={}
     return {ok:true,...status(),changed:true};
   }
   function loadState(){return database.loadState();}
-  function saveState(state){return database.saveState(state);}
+  function saveState(state,base){
+    let target=state;
+    const current=base!==undefined?database.loadState():null;
+    if(current){
+      let merged=mergeStudySnapshots(base,state,current);
+      if(merged.conflicts.length){const choices=Object.fromEntries(merged.conflicts.map(c=>[c.key,'local']));merged=mergeStudySnapshots(base,state,current,{resolutions:choices});}
+      target=merged.snapshot;
+    }
+    const result=database.saveState(target);return {...result,data:database.loadState(),workspaceId:scope};
+  }
+  function readSyncState(){return database.readSyncState();}
+  function patchSyncState(patch){return database.patchSyncState(patch);}
+  function saveSyncResult(snapshot,base,pending,at){return database.saveSyncResult(snapshot,base,pending,at);}
   function backupDirectory(){return path.join(baseDir,'local-backups',scope);}
   function checkpoint(reason){
     if(!ALLOWED_REASON.has(reason))throw new Error('不允许的备份类型');
@@ -79,6 +92,7 @@ function createWorkspaceStore({baseDir,dbFactory=openStudyDatabase,fsImpl=fs}={}
   function syncBasePath(){return path.join(baseDir,'profiles',scope,'cloud-sync-base.json');}
   function readSyncBase(){
     if(scope==='guest')return null;
+    const persisted=database.readSyncState?.().base;if(persisted)return persisted;
     try{
       const file=syncBasePath();
       if(fsImpl.statSync(file).size>8_000_000)throw new Error('云同步基线体积超出限制');
@@ -99,6 +113,7 @@ function createWorkspaceStore({baseDir,dbFactory=openStudyDatabase,fsImpl=fs}={}
     return {ok:true};
   }
   function forgetSyncBase(){
+    database.patchSyncState?.({base:null,dirty:true,blocked:false,conflicts:[],lastSuccess:null});
     if(scope!=='guest')try{fsImpl.unlinkSync(syncBasePath());}catch(error){if(error?.code!=='ENOENT')throw error;}
   }
   function purgeActiveAccount(){
@@ -113,7 +128,7 @@ function createWorkspaceStore({baseDir,dbFactory=openStudyDatabase,fsImpl=fs}={}
   }
   function close(){database.close();}
   return {status,switchTo,loadState,saveState,checkpoint,listCheckpoints,readCheckpoint,guestData,
-    readSyncBase,writeSyncBase,forgetSyncBase,purgeActiveAccount,close};
+    readSyncState,patchSyncState,saveSyncResult,readSyncBase,writeSyncBase,forgetSyncBase,purgeActiveAccount,close};
 }
 
 module.exports={createWorkspaceStore,identityKey};

@@ -3,12 +3,14 @@
 // Provider keys never enter SQLite. Optional local persistence requires Windows
 // DPAPI encryption. Custom endpoint opt-in accepts only public HTTPS hosts.
 const PROVIDERS=Object.freeze({
+  zhipu:Object.freeze({label:'智谱（默认免费模型）',endpoint:'https://open.bigmodel.cn/api/paas/v4/chat/completions',defaultModel:'glm-4.7-flash',format:'chat',fixedModel:true}),
   openai:Object.freeze({label:'OpenAI',endpoint:'https://api.openai.com/v1/responses',defaultModel:'gpt-4.1-mini',format:'responses'}),
   deepseek:Object.freeze({label:'DeepSeek',endpoint:'https://api.deepseek.com/chat/completions',defaultModel:'deepseek-flash',format:'chat'}),
   qwen:Object.freeze({label:'通义千问（阿里云百炼）',endpoint:'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions',defaultModel:'qwen-plus',format:'chat'}),
   custom:Object.freeze({label:'其他 OpenAI 兼容接口',endpoint:'',defaultModel:'custom-model',format:'chat'}),
 });
 const API_URL=PROVIDERS.openai.endpoint;
+const DEFAULT_PROVIDER='zhipu';
 const SYSTEM_MESSAGE='你是 StudyFlow 考研学习助手，擅长数学、英语、政治及计算机408备考规划。用简体中文给出具体、谨慎、可执行的建议。不要假称已修改用户计划，不要猜测官方考试日期或分数线。若涉及事实不确定，应提醒用户核实。';
 
 function validModel(model){return typeof model==='string' && /^[a-zA-Z0-9._-]{2,70}$/.test(model);}
@@ -39,6 +41,7 @@ function createAIService({fetchImpl=globalThis.fetch,loadStored=()=>({}),saveSto
     const stored=loadStored();
     for(const [provider,entry] of Object.entries(stored||{})){
       if(!Object.hasOwn(PROVIDERS,provider)||!validKey(entry.apiKey)||!validModel(entry.model))continue;
+      if(PROVIDERS[provider].fixedModel&&entry.model!==PROVIDERS[provider].defaultModel)continue;
       if(provider==='custom'&&!validCustomEndpoint(entry.endpoint))continue;
       credentials.set(provider,{apiKey:entry.apiKey,model:entry.model,endpoint:entry.endpoint||'',remember:true});
     }
@@ -48,15 +51,15 @@ function createAIService({fetchImpl=globalThis.fetch,loadStored=()=>({}),saveSto
   }
   function status(){
     return {
-      configured:credentials.has('openai'),provider:'openai',
-      model:credentials.get('openai')?.model||PROVIDERS.openai.defaultModel,
+      configured:credentials.has(DEFAULT_PROVIDER),provider:DEFAULT_PROVIDER,
+      model:credentials.get(DEFAULT_PROVIDER)?.model||PROVIDERS[DEFAULT_PROVIDER].defaultModel,
       canRemember,
       providers:Object.fromEntries(Object.entries(PROVIDERS).map(([id,info])=>[id,{label:info.label,configured:credentials.has(id),model:credentials.get(id)?.model||info.defaultModel,endpoint:credentials.get(id)?.endpoint||'',remember:!!credentials.get(id)?.remember}])),
     };
   }
   function configure(input){
     if(!input||typeof input!=='object')return {ok:false,error:'无效的 AI 配置'};
-    const provider=input.provider||'openai';
+    const provider=input.provider||DEFAULT_PROVIDER;
     if(!Object.hasOwn(PROVIDERS,provider))return {ok:false,error:'不支持的 AI 服务商'};
     if(input.clear===true){
       const old=credentials.get(provider);credentials.delete(provider);
@@ -71,6 +74,7 @@ function createAIService({fetchImpl=globalThis.fetch,loadStored=()=>({}),saveSto
       return {ok:false,error:'请输入该服务商提供的有效 API Key（不能含空格或换行）'};
     }
     if(!validModel(model))return {ok:false,error:'模型名称不符合要求'};
+    if(PROVIDERS[provider].fixedModel&&model!==PROVIDERS[provider].defaultModel)return {ok:false,error:'默认服务仅使用 glm-4.7-flash，不会切换到收费模型'};
     if(provider==='custom'&&!validCustomEndpoint(endpoint))return {ok:false,error:'请输入公开 HTTPS 域名的完整 /chat/completions 地址（不允许 IP、内网域名、参数或非标准端口）'};
     if(remember&&!canRemember)return {ok:false,error:'当前系统不支持安全记住 AI 密钥，请取消勾选'};
     const previous=credentials.get(provider);
@@ -82,7 +86,7 @@ function createAIService({fetchImpl=globalThis.fetch,loadStored=()=>({}),saveSto
     return {ok:true,configured:true,provider,model,remember};
   }
   async function ask(input){
-    const provider=input?.provider||'openai';
+    const provider=input?.provider||DEFAULT_PROVIDER;
     if(!Object.hasOwn(PROVIDERS,provider))return {ok:false,error:'不支持的 AI 服务商'};
     const settings=credentials.get(provider);
     if(!settings)return {ok:false,error:`请先连接 ${PROVIDERS[provider].label} API Key`};
@@ -95,6 +99,9 @@ function createAIService({fetchImpl=globalThis.fetch,loadStored=()=>({}),saveSto
     const payload=info.format==='responses'
       ?{model:settings.model,input:messages,max_output_tokens:800,store:false}
       :{model:settings.model,messages,max_tokens:800,stream:false};
+    // Keep the default short-answer service from exhausting the output budget
+    // on reasoning tokens before returning its visible answer.
+    if(provider==='zhipu')payload.thinking={type:'disabled'};
     try{
       const response=await fetchImpl(provider==='custom'?settings.endpoint:info.endpoint,{
         method:'POST',headers:{Authorization:`Bearer ${settings.apiKey}`,'Content-Type':'application/json'},

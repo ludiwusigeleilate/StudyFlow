@@ -26,6 +26,15 @@ try {
   const sessions=result.minutes.map((s,i)=>({id:900+i,taskId:44,subject:'408',date:s.date,minutes:s.minutes}));
   db.saveState({...loaded,sessions,focusDraft:result.draft});
   assert.equal(db.loadState().sessions[0].minutes,1,'finalized focus session persists in SQLite');
+  const freeDraft=checkpointFocus(startFocus(emptyFocus(null,'英语','stopwatch',true),base),base+61_000);
+  db.saveState({...db.loadState(),focusDraft:freeDraft});db.close();db=openStudyDatabase(file);
+  const freeLoaded=db.loadState();const freeRecovered=restoreFocus(freeLoaded.focusDraft,freeLoaded.tasks);
+  assert.equal(freeRecovered.taskId,null);assert.equal(freeRecovered.free,true);
+  const freeFinished=finishFocus(freeRecovered,base+3600_000);
+  const freeSessions=freeFinished.minutes.map((entry,i)=>({id:950+i,taskId:null,subject:'英语',...entry}));
+  db.saveState({...freeLoaded,sessions:[...freeLoaded.sessions,...freeSessions],focusDraft:freeFinished.draft});
+  assert.equal(db.loadState().sessions.at(-1).taskId,null);assert.equal(db.loadState().sessions.at(-1).subject,'英语');
+  assert.equal(db.loadState().tasks[0].actual,0,'free focus must not increase an unrelated task');
   db.close();
   console.log('PASS V5 SQLite focus checkpoint, crash recovery and session finalization');
 } finally { fs.rmSync(dir,{recursive:true,force:true}); }

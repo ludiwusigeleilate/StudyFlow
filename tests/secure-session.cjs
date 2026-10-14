@@ -12,7 +12,7 @@ try{
     encryptString:text=>Buffer.from(Buffer.from(text).toString('base64')),
     decryptString:buffer=>Buffer.from(buffer.toString(),'base64').toString()};
   const anonKey=`a.${Buffer.from(JSON.stringify({role:'anon',sub:'anon',aud:'studyflow-123'})).toString('base64url')}.b`;
-  const session={provider:'cloudbase',envId:'studyflow-123',url:'https://studyflow-123.api.tcloudbasegateway.com',anonKey,refreshToken:'refresh-secret-123',email:'test@163.com'};
+  const session={provider:'cloudbase',envId:'studyflow-123',url:'https://studyflow-123.api.tcloudbasegateway.com',anonKey,refreshToken:'refresh-secret-123',email:'test@163.com',userId:'user123'};
   const store=createSecureSessionStore(file,safeStorage);
   assert.equal(store.enabled,true);
   assert.equal(store.save(session),true);

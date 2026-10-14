@@ -13,3 +13,5 @@ assert.equal(second.nextReview,'2026-10-16');
 assert.equal(queryNotes([original,first],{query:'链表',dueOnly:true,day}).length,1);
 assert.equal(queryNotes([original],{type:'note'}).length,0);
 console.log('PASS V1 notes: validation, tags, search, spaced review intervals');
+
+assert.equal(queryNotes([{type:'mistake',subject:'数学',title:'练习',content:'解题过程',knowledgePoint:'单调性'}],{query:'单调性'}).length,1,'knowledge points participate in search');

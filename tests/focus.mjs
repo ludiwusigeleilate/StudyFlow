@@ -34,3 +34,13 @@ const overlap=normalizeFocus({taskId:7,status:'paused',segments:[[base,base+60_0
 assert.equal(focusElapsedSeconds(overlap),90,'overlapping imported intervals cannot double-count');
 assert.equal(focusElapsedSeconds(startFocus(emptyFocus(7,'408','pomodoro'),base),base+1_500_000),1500,'25-minute pomodoro threshold');
 console.log('PASS V5: elapsed time, pause/resume, checkpoints, interrupted restore and midnight allocation');
+
+const free=emptyFocus(null,'英语','stopwatch',true);
+const freeCheckpoint=checkpointFocus(startFocus(free,base),base+61_000);
+const freeRestored=restoreFocus(freeCheckpoint,[{id:7,subject:'408',done:false}]);
+assert.equal(freeRestored.taskId,null,'free focus never attaches to a task during recovery');
+assert.equal(freeRestored.free,true);assert.equal(freeRestored.subject,'英语');
+assert.equal(finishFocus(freeRestored,base+70_000).minutes[0].minutes,1);
+assert.equal(finishFocus(freeRestored,base+70_000).draft.free,true);
+assert.equal(startFocus(emptyFocus(),base).status,'idle','missing subject is not silently counted');
+console.log('PASS free focus: no dummy task, subject preserved, checkpoint/restart and finish');

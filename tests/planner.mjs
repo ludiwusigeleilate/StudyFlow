@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createTaskInstances, detectConflict, localDay, overlaps, repeatDates, shiftDay, suggestSchedule, suggestRecovery, validateTaskFields } from '../src/lib/planner.mjs';
+import { createTaskBatch, createTaskInstances, detectConflict, localDay, overlaps, repeatDates, shiftDay, suggestSchedule, suggestRecovery, validateTaskFields } from '../src/lib/planner.mjs';
 
 const day = '2026-10-12';
 const fields = { title: '算法与数据结构', subject: '408', priority: '高', due: day, minutes: 60, start: '', end: '' };
@@ -53,3 +53,34 @@ assert.equal(recovery.assignments[1].due,'2026-10-15','daily budget respected');
 assert.equal(recovery.skipped.length,1,'fixed time blocks require manual changes');
 assert.equal(JSON.stringify(missed),original,'preview must not mutate plans');
 console.log('PASS PLANNER: recurring tasks, conflict checks, scheduling and overdue recovery');
+
+// Rescheduling must preserve fixed slots and fail atomically on collisions.
+const {rescheduleTasks}=await import('../src/lib/task-actions.mjs');
+const source=[{id:101,title:'固定数学课',subject:'数学',minutes:60,priority:'中',due:'2026-10-12',done:false,start:'09:00',end:'10:00'}, {id:102,title:'英语课',subject:'英语',minutes:60,priority:'中',due:'2026-10-13',done:false,start:'09:30',end:'10:30'}, {id:103,title:'已完成',subject:'408',minutes:30,priority:'中',due:'2026-10-12',done:true,start:'',end:''}];
+const before=JSON.stringify(source);
+assert(rescheduleTasks(source,[101],'2026-10-13').error.includes('冲突'));
+assert.equal(JSON.stringify(source),before,'failed move never mutates original tasks');
+const moved=rescheduleTasks(source,[101,103],'2026-10-14');
+assert.equal(moved.count,1);assert.equal(moved.tasks[0].start,'09:00');assert.equal(moved.tasks[2].due,'2026-10-12','completed history is not moved');
+assert(rescheduleTasks(source,[101],'2026-02-30').error);
+assert(rescheduleTasks(source,[101,102],'2026-10-15').error,'selected tasks must not collide with each other');
+console.log('PASS task date changes: atomic conflicts, fixed-slot preservation, completed history and invalid dates');
+
+// Multi-line creation must validate the entire batch before any write.
+const batch=createTaskBatch([previous],[{...fields,title:'阅读'},{...fields,title:'练习'}]);
+assert.equal(batch.error,'');
+assert.equal(new Set(batch.created.map(t=>t.id)).size,2);
+assert(batch.created.every(t=>t.id!==previous.id&&!t.done&&t.actual===0));
+const invalidBatch=createTaskBatch([previous],[fields,{...fields,title:'字'.repeat(61)}]);
+assert.equal(invalidBatch.created.length,0);
+assert.match(invalidBatch.error,/第 2 项/);
+assert(createTaskBatch([],Array(31).fill(fields)).error);
+assert(createTaskBatch([previous],[fields,{...fields,start:'08:30',end:'09:30'}]).error);
+console.log('PASS task batch: unique IDs, limits and atomic validation');
+
+const detailTask=createTaskInstances([],{...fields,description:'第三章',checklist:[{id:'read',title:'阅读',done:false}]},'daily',2);
+assert.equal(detailTask.error,'');
+detailTask.created[0].checklist[0].done=true;
+assert.equal(detailTask.created[1].checklist[0].done,false,'recurring task instances have independent step progress');
+assert(validateTaskFields({...fields,checklist:[{id:'x',title:'甲'},{id:'x',title:'乙'}]}));
+assert(validateTaskFields({...fields,description:'字'.repeat(4001)}));

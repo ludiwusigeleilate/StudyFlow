@@ -40,6 +40,11 @@ try {
   assert.equal(data.tasks.length,0,'removal persists');
   assert.equal(data.checkins.length,0,'check-ins can be cleared');
   db.close();
+  const details={...sample,profile:{nickname:'头像同学',examYear:2028,avatar:'data:image/jpeg;base64,/9j/AA=='},tasks:[{...sample.tasks[0],description:'教材 3.2 节',checklist:[{id:'read',title:'阅读例题',done:true},{id:'practice',title:'完成练习',done:false}]}]};
+  db=openStudyDatabase(file);db.saveState(details);db.close();
+  db=openStudyDatabase(file);
+  assert.deepEqual(db.loadState(),details,'avatar, task description and steps survive real SQLite restart');
+  db.close();
   const legacyFile=path.join(dir,'v05-legacy.sqlite');
   const legacy=new DatabaseSync(legacyFile);
   legacy.exec("CREATE TABLE notes (id TEXT PRIMARY KEY, position INTEGER NOT NULL, type TEXT NOT NULL, subject TEXT NOT NULL, title TEXT NOT NULL, content TEXT NOT NULL, reason TEXT, tags TEXT, reviewed INTEGER NOT NULL, updated TEXT); INSERT INTO notes VALUES ('99',0,'mistake','408','旧错题','完整保留','原因','链表',0,'2026-10-10'); PRAGMA user_version = 1;");
@@ -48,9 +53,9 @@ try {
   const checked=new DatabaseSync(legacyFile);
   assert.equal(checked.prepare('SELECT title FROM notes WHERE id=?').get('99').title,'旧错题','v0.5 note survives in-place schema migration');
   assert.equal(checked.prepare('SELECT review_count FROM notes WHERE id=?').get('99').review_count,0,'new review fields default safely');
-  assert.equal(checked.prepare('PRAGMA user_version').get().user_version,2,'schema version upgraded once');
+  assert.equal(checked.prepare('PRAGMA user_version').get().user_version,3,'schema version upgraded once');
   checked.close();
-  console.log('PASS SQLite: schema v2 migration, note reviews, snapshot transactions and disk persistence');
+  console.log('PASS SQLite: schema v3 migration, note reviews, snapshot transactions and disk persistence');
 } finally {
   fs.rmSync(dir,{recursive:true,force:true});
 }

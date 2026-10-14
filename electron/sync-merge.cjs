@@ -3,8 +3,8 @@
 // Three-way merge of study *content*. Device-local UI state, in-progress timers
 // and cloud credentials must never be moved between devices.
 const COLLECTIONS=['tasks','notes','sessions','checkins'];
-const SETTINGS=['profile.nickname','profile.examYear','examDate','mode',
-  'settings.reminderEnabled','settings.reminderTime'];
+const SETTINGS=['profile.nickname','profile.examYear','profile.avatar','examDate','subjects','mode',
+  'settings.reminderEnabled','settings.reminderTime','settings.dailyBudget'];
 const clone=value=>value===undefined?undefined:JSON.parse(JSON.stringify(value));
 const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const has=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
@@ -33,7 +33,7 @@ function pickThreeWay(base,local,remote,key,conflicts,resolutions,label=key){
   conflicts.push({key,label,local:clone(local),remote:clone(remote)});
   return clone(local); // Not committed while conflicts exist.
 }
-function mergeRecord(base,local,remote,collection,id,conflicts,resolutions){
+function mergeRecord(base,local,remote,collection,id,conflicts,resolutions,derivedActual=new Set()){
   const key=`${collection}:${id}`;
   const prefix={tasks:'学习任务',notes:'学习笔记',sessions:'专注记录',checkins:'打卡日期'}[collection];
   const label=`${prefix} · ${local?.title||remote?.title||id}`;
@@ -42,6 +42,7 @@ function mergeRecord(base,local,remote,collection,id,conflicts,resolutions){
   if(collection==='checkins')return pickThreeWay(base,local,remote,key,conflicts,resolutions,label);
   const merged={};
   for(const property of new Set([...Object.keys(base||{}),...Object.keys(local),...Object.keys(remote)])){
+    if(collection==='tasks'&&property==='actual'&&derivedActual.has(id)){merged.actual=local.actual;continue;}
     const result=pickThreeWay(base?.[property],local[property],remote[property],`${key}:${property}`,
       conflicts,resolutions,`${label} · ${property}`);
     if(result!==undefined)merged[property]=result;
@@ -58,15 +59,24 @@ function mergeStudySnapshots(base,local,remote,{resolutions={}}={}){
   if(!local||typeof local!=='object')throw new Error('缺少本地学习记录');
   const conflicts=[];
   const merged=clone(local);
+  const derivedActual=new Set([...(base?.sessions||[]),...(local?.sessions||[]),...(remote?.sessions||[])].filter(s=>s.taskId!=null).map(s=>String(s.taskId)));
   for(const collection of COLLECTIONS){
     const b=records(base,collection),l=records(local,collection),r=records(remote,collection);
     const all=new Set([...b.keys(),...l.keys(),...r.keys()]);
     merged[collection]=[];
     for(const id of all){
-      const chosen=mergeRecord(b.get(id),l.get(id),r.get(id),collection,id,conflicts,resolutions);
+      const chosen=mergeRecord(b.get(id),l.get(id),r.get(id),collection,id,conflicts,resolutions,derivedActual);
       if(chosen!==undefined)merged[collection].push(chosen);
     }
     if(collection==='checkins')merged[collection].sort();
+  }
+  const actualFor=(snapshot,id)=>(snapshot?.sessions||[]).filter(s=>String(s.taskId)===id).reduce((sum,s)=>sum+Math.max(0,Number(s.minutes)||0),0);
+  for(const task of merged.tasks){
+    const id=String(task.id);if(!derivedActual.has(id))continue;
+    const basetask=base?.tasks?.find(t=>String(t.id)===id);
+    const legacy=basetask?Math.max(0,(Number(basetask.actual)||0)-actualFor(base,id)):
+      Math.max(0,...[local,remote].map(s=>Math.max(0,(Number(s?.tasks?.find(t=>String(t.id)===id)?.actual)||0)-actualFor(s,id))));
+    task.actual=legacy+actualFor(merged,id);
   }
   for(const path of SETTINGS){
     const key=`field:${path}`;

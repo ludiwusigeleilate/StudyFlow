@@ -15,3 +15,11 @@ assert.equal(poisoned.profile.nickname,'考研同学');
 assert.equal(poisoned.settings.reminderTime,'10:00');
 assert.equal(poisoned.cloudConfig,undefined,'remote backup never configures a cloud destination');
 console.log('PASS BACKUP: round-trip, malformed data, duplicates and focus safety');
+
+const enriched={...source,profile:{nickname:'测试',examYear:2028,avatar:'data:image/jpeg;base64,/9j/AA=='},tasks:[{...source.tasks[0],description:'章节说明',checklist:[{id:'read',title:'读书',done:true}]}]};
+const enrichedRestore=parseBackup(createBackup(enriched));
+assert.equal(enrichedRestore.profile.avatar,enriched.profile.avatar);
+assert.deepEqual(enrichedRestore.tasks[0].checklist,enriched.tasks[0].checklist);
+assert.equal(enrichedRestore.tasks[0].description,'章节说明');
+const blockedAvatar=parseBackup(createBackup({...source,profile:{avatar:'data:image/svg+xml;base64,PHN2Zz4='}}));
+assert.equal(blockedAvatar.profile.avatar,'','executable/unsupported avatar formats do not enter restored state');

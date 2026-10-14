@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, Notification, Tray, Menu, dialog, safeStorage, net } = require('electron');
+const { app, BrowserWindow, screen, ipcMain, Notification, Tray, Menu, dialog, safeStorage, net, powerMonitor } = require('electron');
 const path = require('node:path');
 const { fileURLToPath } = require('node:url');
 const fs = require('node:fs');
@@ -9,6 +9,7 @@ const { createAIService } = require('./ai-service.cjs');
 const { createAIKeyVault } = require('./ai-key-vault.cjs');
 const { createCloudBaseService } = require('./cloudbase-service.cjs');
 const {createUpdateService}=require('./update-service.cjs');
+const {createSyncEngine}=require('./sync-engine.cjs');
 const {autoUpdater}=require('electron-updater');
 const { createSecureSessionStore } = require('./secure-session.cjs');
 const { readPublicCloudConfig } = require('./public-cloud-config.cjs');
@@ -17,6 +18,8 @@ const {
   DEFAULT, normalizeReminder, localDateKey, shouldFireReminder, reminderText, dueTitles,
 } = require('./reminder-core.cjs');
 
+const {createDesktopWidget}=require('./desktop-widget.cjs');
+let desktopWidget;
 const isDev = process.argv.includes('--studyflow-dev');
 const devUrl = 'http://127.0.0.1:5173';
 let mainWindow;
@@ -31,9 +34,11 @@ let aiService;
 let secureSessionStore;
 let cloudSetupError='';
 let cloudInitPromise=Promise.resolve();
-let pendingCloudSync=null;
 let updateService;
 let updateInterval;
+let syncEngine;
+let networkInterval;
+let quitReady=false,quitTimer=null;
 // Electron's Chromium network stack honors Windows system proxy settings.
 // Keep the function lazy: net.fetch is only available after app.ready.
 const cloudService=createCloudBaseService({fetchImpl:(url,options)=>net.fetch(url,options),onSessionChanged:record=>{
@@ -55,6 +60,12 @@ function initializeCloudAccount(){
   }else if(stored?.provider==='cloudbase'){
     selected={provider:'cloudbase',envId:stored.envId,anonKey:stored.anonKey};
     cloudService.configure(selected);
+  }
+  if(stored&&cloudService.matchesConfiguration(stored)&&cloudService.restoreOffline(stored)){
+    // Reopen the encrypted session's account cache immediately, including offline
+    // startup. The worker refreshes the credential before every remote access.
+    workspaces.switchTo({envId:stored.envId,userId:stored.userId});
+    return;
   }
   if(stored&&cloudService.matchesConfiguration(stored)){
     cloudInitPromise=cloudService.resume(stored.refreshToken,stored.email).then(result=>{
@@ -101,6 +112,7 @@ function createTray() {
     tray.setToolTip('StudyFlow · 考研学习工作台');
     tray.setContextMenu(Menu.buildFromTemplate([
       { label: '打开 StudyFlow', click: showMainWindow },
+      { label: '桌面浮窗', click: ()=>desktopWidget?.open() },
       { label: '预览今日任务提醒', click: () => notify('StudyFlow · 今日学习清单', reminderText(dueTitles(reminderSettings, new Date()))) },
       { type: 'separator' },
       { label: '退出 StudyFlow', click: () => { isQuitting = true; app.quit(); } },
@@ -135,10 +147,10 @@ function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1360,
     height: 860,
-    minWidth: 1040,
-    minHeight: 690,
+    minWidth: 880,
+    minHeight: 600,
     show: false,
-    backgroundColor: '#f7f8fc',
+    backgroundColor: '#f4f5f4',
     autoHideMenuBar: true,
     title: 'StudyFlow · 考研学习管理',
     icon: path.join(__dirname, '..', 'assets', process.platform === 'win32' ? 'studyflow.ico' : 'studyflow.png'),
@@ -220,12 +232,17 @@ else {
 
     ipcMain.handle('studyflow:data:load', async event => {
       if (event.sender !== mainWindow?.webContents) return { ok:false, error:'不允许的数据读取来源' };
-      try { await cloudInitPromise;return { ok:true, data:workspaces.loadState() }; }
+      try { await cloudInitPromise;return { ok:true, data:workspaces.loadState(), workspaceId:workspaces.status().workspaceId }; }
       catch (error) { return { ok:false, error:error.message }; }
     });
     ipcMain.handle('studyflow:data:save', (event, snapshot) => {
       if (event.sender !== mainWindow?.webContents) return { ok:false, error:'不允许的数据写入来源' };
-      try { return workspaces.saveState(snapshot); }
+      try {
+        const packet=snapshot?.snapshot?snapshot:{snapshot};
+        if(packet.workspaceId&&packet.workspaceId!==workspaces.status().workspaceId)return {ok:false,error:'账号工作区已切换，请重新加载'};
+        const result=workspaces.saveState(packet.snapshot,packet.base);
+        syncEngine?.localChanged();desktopWidget?.refresh();return result;
+      }
       catch (error) { return { ok:false, error:error.message }; }
     });
 
@@ -246,102 +263,79 @@ else {
         canRestore:!!secureSessionStore?.load()?.refreshToken,setupError:cloudSetupError,
         workspace:workspaces.status()};
     });
-    secureHandle('studyflow:cloud:configure',async input=>{
+    secureHandle('studyflow:cloud:configure',async input=>mutateCloud(async()=>{
       await cloudInitPromise;
       const result=cloudService.configure(input);
-      if(result.ok&&result.changed)try{secureSessionStore?.save(null);}catch{}
+      if(result.ok&&result.changed){workspaces.switchTo(null);try{secureSessionStore?.save(null);}catch{}}
       return result;
-    });
+    }));
+    syncEngine=createSyncEngine({store:workspaces,cloud:cloudService,online:()=>net.isOnline?.()!==false,
+      onChange:event=>{mainWindow?.webContents?.send?.('studyflow:sync:event',event);desktopWidget?.refresh();}});
+    const mutateCloud=async action=>{
+      await cloudInitPromise;await syncEngine.pause();
+      try{return await action();}finally{syncEngine.resume();desktopWidget?.refresh();}
+    };
     const selectAuthenticatedWorkspace=()=>{
       const status=cloudService.status();
       if(!status.user)throw new Error('登录成功但缺少用户身份，已阻止读取其他账号资料');
       workspaces.switchTo({envId:status.envId,userId:status.user.id});
-      pendingCloudSync=null;
     };
-    secureHandle('studyflow:cloud:signup',async input=>{
+    secureHandle('studyflow:cloud:signup',async input=>mutateCloud(async()=>{
       await cloudInitPromise;const result=await cloudService.signUp(input);
       if(result.ok)selectAuthenticatedWorkspace();return result;
-    });
+    }));
     secureHandle('studyflow:cloud:send-code',async input=>{await cloudInitPromise;return cloudService.sendVerification(input);});
-    secureHandle('studyflow:cloud:signin',async input=>{
+    secureHandle('studyflow:cloud:signin',async input=>mutateCloud(async()=>{
       await cloudInitPromise;const result=await cloudService.signIn(input);
       if(result.ok)selectAuthenticatedWorkspace();return result;
-    });
-    secureHandle('studyflow:cloud:restore',async()=>{
+    }));
+    secureHandle('studyflow:cloud:restore',async()=>mutateCloud(async()=>{
       await cloudInitPromise;
       const stored=secureSessionStore?.load();
       if(!stored)return {ok:false,error:'本机没有安全保存的登录信息，请使用邮箱密码登录'};
       if(!cloudService.matchesConfiguration(stored))return {ok:false,error:'保存的登录状态属于其他云项目，请重新登录'};
       const result=await cloudService.resume(stored.refreshToken,stored.email);
       if(result.ok)selectAuthenticatedWorkspace();return result;
-    });
-    secureHandle('studyflow:cloud:signout',async()=>{
+    }));
+    secureHandle('studyflow:cloud:signout',async()=>mutateCloud(async()=>{
       await cloudInitPromise;const result=await cloudService.signOut();
-      pendingCloudSync=null;workspaces.switchTo(null);return result;
-    });
+      workspaces.switchTo(null);return result;
+    }));
     secureHandle('studyflow:cloud:password-code',async()=>{await cloudInitPromise;return cloudService.requestPasswordChangeCode();});
     secureHandle('studyflow:cloud:password-change',async input=>{await cloudInitPromise;return cloudService.changePassword(input);});
     secureHandle('studyflow:cloud:recovery-code',async input=>{await cloudInitPromise;return cloudService.requestRecoveryCode(input);});
-    secureHandle('studyflow:cloud:password-reset',async input=>{
+    secureHandle('studyflow:cloud:password-reset',async input=>mutateCloud(async()=>{
       await cloudInitPromise;const result=await cloudService.resetPassword(input);
       if(result.ok&&result.signedIn)selectAuthenticatedWorkspace();return result;
-    });
+    }));
     secureHandle('studyflow:cloud:delete-code',async()=>{await cloudInitPromise;return cloudService.requestDeletionCode();});
-    secureHandle('studyflow:cloud:delete-account',async input=>{
+    secureHandle('studyflow:cloud:delete-account',async input=>mutateCloud(async()=>{
       await cloudInitPromise;
       const result=await cloudService.deleteAccount(input);
       if(result.ok){
-        pendingCloudSync=null;
-        try{
+          try{
           if(input?.eraseLocal)workspaces.purgeActiveAccount();
           else {workspaces.forgetSyncBase();workspaces.switchTo(null);}
         }catch(error){result.warning=`云端账号已注销，但本机数据未能完全清理：${error.message}`;}
       }
       return result;
-    });
+    }));
     secureHandle('studyflow:focus:notify',type=>{
       if(type==='break-done')return {ok:notify('StudyFlow · 休息结束','休息时间到了，可以开始下一轮学习。')};
       if(type==='pomodoro-done')return {ok:notify('StudyFlow · 番茄钟完成','25 分钟学习已记录，建议现在休息 5 分钟。')};
       return {ok:false,error:'不允许的通知类型'};
     });
-    secureHandle('studyflow:cloud:pull',async()=>{
-      await cloudInitPromise;const result=await cloudService.pull();
-      if(result.ok&&result.found)pendingCloudSync={snapshot:result.snapshot,updatedAt:result.updatedAt};
-      return result;
-    });
-    secureHandle('studyflow:cloud:ack-pull',timestamp=>{
-      const result=cloudService.acknowledgePull(timestamp);
-      if(result.ok&&pendingCloudSync?.updatedAt===timestamp){
-        try{workspaces.writeSyncBase(pendingCloudSync);}catch(error){return {ok:false,error:error.message};}
-        pendingCloudSync=null;
-      }
-      return result;
-    });
-    secureHandle('studyflow:cloud:push',async snapshot=>{
-      await cloudInitPromise;const result=await cloudService.push(snapshot);
-      if(result.ok)try{workspaces.writeSyncBase({updatedAt:result.updatedAt,snapshot:snapshot?.snapshot||snapshot});}
-      catch(error){return {ok:false,error:`云端已上传，但同步记录未保存：${error.message}`};}
-      return result;
-    });
+    // Daily use is exclusively the guarded background worker. Legacy destructive
+    // push/pull IPC is disabled; recovery lives in the backup/history tools.
+    secureHandle('studyflow:cloud:pull',()=>({ok:false,error:'请使用自动同步或历史恢复'}));
+    secureHandle('studyflow:cloud:push',()=>({ok:false,error:'请使用自动同步，禁止直接覆盖云端'}));
+    secureHandle('studyflow:cloud:ack-pull',()=>({ok:false,error:'同步由后台服务管理'}));
     secureHandle('studyflow:cloud:sync',async input=>{
-      await cloudInitPromise;
-      if(workspaces.status().kind!=='account')return {ok:false,error:'访客区不能云同步'};
-      let base;
-      try{base=workspaces.readSyncBase();}catch(error){return {ok:false,error:`同步基线读取失败：${error.message}`};}
-      const result=await cloudService.sync({snapshot:input?.snapshot,base,resolutions:input?.resolutions});
-      if(result.ok)pendingCloudSync={updatedAt:result.updatedAt,snapshot:result.snapshot};
-      return result;
+      await cloudInitPromise;return syncEngine.run(input?.resolutions);
     });
-    secureHandle('studyflow:cloud:sync-ack',input=>{
-      if(!pendingCloudSync||input?.updatedAt!==pendingCloudSync.updatedAt)
-        return {ok:false,error:'自动同步结果已过期，请重新同步'};
-      try{
-        workspaces.writeSyncBase(pendingCloudSync);
-        const result=cloudService.acknowledgePull(pendingCloudSync.updatedAt);
-        pendingCloudSync=null;
-        return result.ok?{ok:true}: {ok:true}; // A successful upload is already observed.
-      }catch(error){return {ok:false,error:error.message};}
-    });
+    secureHandle('studyflow:cloud:sync-status',()=>syncEngine.status());
+    secureHandle('studyflow:cloud:sync-ack',()=>({ok:true}));
+    secureHandle('studyflow:quit-ready',()=>{quitReady=true;clearTimeout(quitTimer);app.quit();return {ok:true};});
     secureHandle('studyflow:cloud:history',async()=>{await cloudInitPromise;return cloudService.listHistory();});
     secureHandle('studyflow:cloud:history-read',async id=>{await cloudInitPromise;return cloudService.readHistory(id);});
     secureHandle('studyflow:workspace:status',()=>workspaces.status());
@@ -378,8 +372,16 @@ else {
       }catch{return {ok:false,error:'无法读取备份文件'};}
     });
 
+    cloudInitPromise.then(()=>syncEngine.start());
+    let wasOnline=net.isOnline?.()!==false;
+    networkInterval=setInterval(()=>{const current=net.isOnline?.()!==false;if(current&&!wasOnline)syncEngine.reconnect();wasOnline=current;},5000);
+    powerMonitor?.on?.('suspend',()=>{mainWindow?.webContents?.send?.('studyflow:focus:suspend');});
+    powerMonitor?.on?.('resume',()=>{syncEngine.reconnect();mainWindow?.webContents?.send?.('studyflow:focus:suspend');});
+    desktopWidget=createDesktopWidget({BrowserWindow,screen,ipcMain,baseDir:app.getPath('userData'),root:path.join(__dirname,'..'),devUrl:isDev?devUrl:null,getState:()=>workspaces.loadState(),getWorkspaceId:()=>workspaces.status().workspaceId,isQuitting:()=>isQuitting,onOpen:input=>{showMainWindow();mainWindow?.webContents?.send?.('studyflow:widget:navigate',input);}});
+    secureHandle('studyflow:widget:open',()=>desktopWidget.open());
     createTray();
     createWindow();
+    cloudInitPromise.then(()=>desktopWidget.restore());
     checkReminder();
     reminderInterval = setInterval(checkReminder, 15_000);
     app.on('activate', () => {
@@ -389,11 +391,24 @@ else {
   });
 
   app.on('window-all-closed', () => { if (!tray) app.quit(); });
-  app.on('before-quit', () => {
+  app.on('before-quit', event => {
     isQuitting = true;
+    if(!quitReady&&mainWindow?.webContents?.send){
+      event.preventDefault();
+      mainWindow.webContents.send('studyflow:before-quit');
+      if(!quitTimer)quitTimer=setTimeout(()=>{
+        quitTimer=null;isQuitting=false;
+        dialog.showErrorBox('学习记录尚未确认保存','请打开 StudyFlow 处理保存错误后再退出。');
+        showMainWindow();
+      },8000);
+      return;
+    }
+    syncEngine?.stop();
+    clearInterval(networkInterval);
     clearInterval(reminderInterval);
     clearInterval(updateInterval);
     try { workspaces?.close(); } catch (error) { console.warn('关闭数据库时出错：',error); }
+    desktopWidget?.close();
     tray?.destroy();
   });
 }

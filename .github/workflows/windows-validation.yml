@@ -3,6 +3,8 @@ name: StudyFlow Windows validation
 on:
   workflow_dispatch:
   push:
+    branches: [main, "codex/**"]
+  pull_request:
     branches: [main]
 
 permissions:
@@ -27,6 +29,15 @@ jobs:
       - name: Test and build
         run: npm run verify
 
+      - name: Install Chromium for UI validation
+        run: npx playwright install chromium
+
+      - name: Validate desktop interface
+        run: npm run test:ui
+
+      - name: Validate native desktop widget
+        run: npm run test:widget:desktop
+
       - name: Build Windows installer
         run: npm run build:win
         env:
@@ -36,6 +47,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: StudyFlow-Windows-install-QA
-          path: release/*.exe
+          path: |
+            release/*.exe
+            release/*.blockmap
+            release/latest.yml
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 14

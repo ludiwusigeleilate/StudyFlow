@@ -15,6 +15,7 @@ function createSecureSessionStore(file,safeStorage,fsImpl=fs){
       if(typeof parsed?.url!=='string'||typeof parsed?.anonKey!=='string'||typeof parsed.envId!=='string')return null;
       const result={provider:'cloudbase',envId:parsed.envId,url:parsed.url,
         anonKey:parsed.anonKey,refreshToken:parsed.refreshToken};
+      if(/^[-a-zA-Z0-9_]{3,64}$/.test(String(parsed.userId||'')))result.userId=parsed.userId;
       if(typeof parsed.email==='string')result.email=parsed.email.slice(0,250);
       return result;
     }catch{return null;}

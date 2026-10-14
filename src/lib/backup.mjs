@@ -1,3 +1,6 @@
+import {taskDetails} from './task-details.mjs';
+import {getSubjects} from './subjects.mjs';
+import {validAvatar} from './avatar.mjs';
 export const BACKUP_FORMAT='studyflow-backup-v1';
 const DATE=/^\d{4}-\d{2}-\d{2}$/;
 const CLOCK=/^([01]\d|2[0-3]):[0-5]\d$/;
@@ -28,17 +31,21 @@ export function parseBackup(source) {
   const settings=s.settings&&typeof s.settings==='object'?s.settings:{};
   return {
     tasks:s.tasks.map(t=>({id:Number(t.id),title:t.title,subject:short(t.subject,32)||'408',minutes:positive(t.minutes,600),done:!!t.done,
-      actual:positive(t.actual),priority:['高','中','低'].includes(t.priority)?t.priority:'中',start:CLOCK.test(t.start)?t.start:'',end:CLOCK.test(t.end)?t.end:'',due:t.due})),
+      actual:positive(t.actual),priority:['高','中','低'].includes(t.priority)?t.priority:'中',start:CLOCK.test(t.start)?t.start:'',end:CLOCK.test(t.end)?t.end:'',due:t.due,...taskDetails(t),...(Number.isSafeInteger(t.reviewNoteId)&&t.reviewNoteId>0?{reviewNoteId:t.reviewNoteId}:{})})),
     notes:s.notes.map(n=>({id:Number(n.id),type:n.type==='mistake'?'mistake':'note',subject:short(n.subject,32)||'408',title:n.title,content:short(n.content,50000),reason:short(n.reason,10000),tags:short(n.tags,500),reviewed:!!n.reviewed,
-      updated:DATE.test(n.updated)?n.updated:'',nextReview:DATE.test(n.nextReview)?n.nextReview:'',reviewCount:positive(n.reviewCount,10000)})),
+      updated:DATE.test(n.updated)?n.updated:'',nextReview:DATE.test(n.nextReview)?n.nextReview:'',reviewCount:positive(n.reviewCount,10000),
+      ...(typeof n.knowledgePoint==='string'?{knowledgePoint:short(n.knowledgePoint,120)}:{}),
+      ...(['again','hard','ok','easy'].includes(n.reviewLevel)?{reviewLevel:n.reviewLevel}:{}),
+      ...(Array.isArray(n.reviewHistory)?{reviewHistory:n.reviewHistory.slice(-120).filter(r=>DATE.test(r?.date)&&['again','hard','ok','easy'].includes(r?.level)).map(r=>({date:r.date,level:r.level}))}:{}),} )),
     sessions:s.sessions.map(r=>({id:Number(r.id),taskId:r.taskId==null?null:Number.isSafeInteger(Number(r.taskId))&&Number(r.taskId)>0?Number(r.taskId):null,subject:short(r.subject,32)||'408',date:r.date,minutes:positive(r.minutes)})),
     checkins:[...new Set(s.checkins)],
     theme:['light','dark'].includes(s.theme)?s.theme:'light',
     mode:['flex','fixed'].includes(s.mode)?s.mode:'flex',
     page:'home',focusDraft:null,
-    profile:{nickname:short(profile.nickname,24).trim()||'考研同学',examYear:[2027,2028,2029,2030,2031].includes(Number(profile.examYear))?Number(profile.examYear):2028},
+    profile:{avatar:validAvatar(profile.avatar)?profile.avatar:'',nickname:short(profile.nickname,24).trim()||'考研同学',examYear:Number.isInteger(Number(profile.examYear))&&Number(profile.examYear)>=2000&&Number(profile.examYear)<=2100?Number(profile.examYear):new Date().getFullYear()+1},
+    subjects:getSubjects(s),
     examDate:DATE.test(s.examDate)?s.examDate:'',
-    settings:{reminderTime:CLOCK.test(settings.reminderTime)?settings.reminderTime:'10:00',reminderEnabled:settings.reminderEnabled!==false,autoStart:settings.autoStart===true,threshold:[0,15,30,60].includes(settings.threshold)?settings.threshold:15},
+    settings:{reminderTime:CLOCK.test(settings.reminderTime)?settings.reminderTime:'10:00',reminderEnabled:settings.reminderEnabled!==false,autoStart:settings.autoStart===true,threshold:[0,15,30,60].includes(settings.threshold)?settings.threshold:15,...(Number.isFinite(settings.dailyBudget)?{dailyBudget:Math.max(30,Math.min(960,Math.round(settings.dailyBudget)))}:{})},
     filter:short(s.filter,32)||'全部',selectedDate:DATE.test(s.selectedDate)?s.selectedDate:new Date().toISOString().slice(0,10),
     calendarDate:DATE.test(s.calendarDate)?s.calendarDate:new Date().toISOString().slice(0,10),
     calendarMonth:/^\d{4}-(0[1-9]|1[0-2])$/.test(s.calendarMonth)?s.calendarMonth:new Date().toISOString().slice(0,7),

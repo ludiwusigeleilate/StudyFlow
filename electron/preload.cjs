@@ -3,10 +3,12 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 // Only expose purpose-specific calls, never expose ipcRenderer itself.
 contextBridge.exposeInMainWorld('studyflowDesktop', Object.freeze({
+  widgetOpen:()=>ipcRenderer.invoke('studyflow:widget:open'),
+  onWidgetAction:fn=>{const listener=(_event,value)=>fn(value);ipcRenderer.on('studyflow:widget:navigate',listener);return ()=>ipcRenderer.removeListener('studyflow:widget:navigate',listener);},
   updateReminder: (payload) => ipcRenderer.invoke('studyflow:reminder:update', payload),
   previewReminder: () => ipcRenderer.invoke('studyflow:reminder:preview'),
   loadData: () => ipcRenderer.invoke('studyflow:data:load'),
-  saveData: (snapshot) => ipcRenderer.invoke('studyflow:data:save', snapshot),
+  saveData: (snapshot,base,workspaceId) => ipcRenderer.invoke('studyflow:data:save', {snapshot,base,workspaceId}),
   aiStatus: () => ipcRenderer.invoke('studyflow:ai:status'),
   configureAI: input => ipcRenderer.invoke('studyflow:ai:configure', input),
   askAI: input => ipcRenderer.invoke('studyflow:ai:ask', input),
@@ -26,6 +28,11 @@ contextBridge.exposeInMainWorld('studyflowDesktop', Object.freeze({
   cloudPull: () => ipcRenderer.invoke('studyflow:cloud:pull'),
   cloudAcknowledgePull: timestamp => ipcRenderer.invoke('studyflow:cloud:ack-pull',timestamp),
   cloudPush: snapshot => ipcRenderer.invoke('studyflow:cloud:push', snapshot),
+  onSyncEvent: callback => {const listener=(_event,value)=>callback(value);ipcRenderer.on('studyflow:sync:event',listener);return ()=>ipcRenderer.removeListener('studyflow:sync:event',listener);},
+  onBeforeQuit: callback => {const listener=()=>callback();ipcRenderer.on('studyflow:before-quit',listener);return ()=>ipcRenderer.removeListener('studyflow:before-quit',listener);},
+  onSuspend: callback => {const listener=()=>callback();ipcRenderer.on('studyflow:focus:suspend',listener);return ()=>ipcRenderer.removeListener('studyflow:focus:suspend',listener);},
+  quitReady: () => ipcRenderer.invoke('studyflow:quit-ready'),
+  cloudSyncStatus: () => ipcRenderer.invoke('studyflow:cloud:sync-status'),
   cloudSync: input => ipcRenderer.invoke('studyflow:cloud:sync', input),
   cloudSyncAcknowledge: input => ipcRenderer.invoke('studyflow:cloud:sync-ack', input),
   cloudHistory: () => ipcRenderer.invoke('studyflow:cloud:history'),
