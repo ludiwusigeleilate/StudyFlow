@@ -56,6 +56,10 @@ const server=http.createServer((req,res)=>{
   page.on('dialog',dialog=>dialog.accept());
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
   await page.getByRole('heading',{name:'今日总览',exact:true}).waitFor();
+  await page.waitForFunction(()=>[...document.querySelectorAll('.title-logo,.brand-square')].every(img=>img.complete&&img.naturalWidth===192));
+  assert.equal(await page.locator('.title-logo,.brand-square').count(),2,'title and sidebar use the selected brand image');
+  const favicon=await page.request.get(new URL(await page.locator('link[rel=icon]').getAttribute('href'),page.url()).href);
+  assert.equal(favicon.status(),200,'packaged favicon is available');
   const visible=await page.locator('body').innerText();assert(!/v1\.5|RC|开发验收版|开发版/.test(visible),'release labels removed from visible UI');
   assert.equal(await page.locator('.sf-task-row').count(),2);
   assert.equal(await page.locator('.desktop-sidebar').getByText(/账号|登录|注册/).count(),0,'daily navigation has no account entry');

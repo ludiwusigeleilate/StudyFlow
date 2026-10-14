@@ -3,7 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>StudyFlow · V1.0 RC</title>
+  <title>StudyFlow · 学习工作台</title>
+  <link rel="icon" type="image/png" href="./icon-192.png">
   <style>
     :root { font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif; color-scheme: light; }
     * { box-sizing: border-box; }
@@ -29,13 +30,13 @@
     .embedded .view { max-width: none; padding: 27px 32px 48px; }
     .titlebar { height: 43px; background: var(--surface); border-bottom: 1px solid var(--line); display: flex; align-items:center; justify-content:space-between; padding: 0 24px; font-size: 12px; color: var(--muted); user-select:none; }
     .titlebar .window-id { display:flex;align-items:center;gap:8px;font-weight:700;color:var(--ink);letter-spacing:.2px; }
-    .tiny-logo { width:15px;height:15px;background:linear-gradient(145deg,#7c9df6,#596bdf);border-radius:5px;display:inline-block; }
+    .tiny-logo { width:18px;height:18px;object-fit:contain;display:inline-block; }
     .titlebar-right {display:flex;align-items:center;gap:16px;}
     .demo-mark { background: var(--blueWash); color: var(--blue); border-radius:999px; padding:5px 10px; font-size:11px;font-weight:700; }
     .frame { display:flex; min-height:calc(100vh - 43px); }
     .sidebar {width:228px;flex-shrink:0;background:var(--surface);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:27px 15px 18px;gap:20px;}
     .brand {display:flex;align-items:center;gap:11px;padding:0 13px 24px;}
-    .brand-icon {width:39px;height:39px;border-radius:12px;background:linear-gradient(135deg,#7797ff,#4a66dd);display:grid;place-items:center;color:#fff;font-size:21px;font-weight:800;box-shadow:0 7px 13px rgba(82,115,234,.2);}
+    .brand-icon {width:39px;height:39px;object-fit:contain;}
     .brand-name {font-size:19px;font-weight:800;letter-spacing:-.4px;line-height:1.12;}
     .brand-sub {color:var(--muted);font-size:10px;letter-spacing:1.3px;margin-top:5px;}
     .menu-label {font-size:10px;color:var(--muted);font-weight:700;letter-spacing:1.5px;padding-left:17px;margin-bottom:4px;}
@@ -248,12 +249,12 @@
 <body>
   <div class="app" id="app">
     <div class="titlebar">
-      <div class="window-id"><span class="tiny-logo"></span>StudyFlow <span style="font-weight:400;color:var(--muted)">/ 桌面开发版</span></div>
+      <div class="window-id"><img class="tiny-logo" src="./icon-192.png" alt="">StudyFlow <span style="font-weight:400;color:var(--muted)">/ 桌面开发版</span></div>
       <div class="titlebar-right"><span>Windows · v0.5</span><span class="demo-mark">本地演示数据</span></div>
     </div>
     <div class="frame">
       <aside class="sidebar">
-        <div class="brand"><div class="brand-icon">S</div><div><div class="brand-name">StudyFlow</div><div class="brand-sub">研 途 学 习 助 手</div></div></div>
+        <div class="brand"><img class="brand-icon" src="./icon-192.png" alt=""><div><div class="brand-name">StudyFlow</div><div class="brand-sub">研 途 学 习 助 手</div></div></div>
         <div><div class="menu-label">学习空间</div><div class="nav" id="nav"></div></div>
         <div><div class="menu-label">更多功能</div><div class="nav" id="nav-more"></div></div>
         <div class="side-bottom"><button class="theme-switch" data-action="theme" id="theme-button"></button><div class="profile"><div class="avatar">明</div><div><strong>明宇 · 演示用户</strong><small>2028 考研计划</small></div></div></div>

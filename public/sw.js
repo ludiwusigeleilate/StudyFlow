@@ -1,5 +1,5 @@
-const CACHE = 'studyflow-lite-v1.1-rc1';
-const CORE = ['./', './index.html', './studyflow.html', './manifest.webmanifest'];
+const CACHE = 'studyflow-lite-v1.5-brand-a';
+const CORE = ['./', './index.html', './studyflow.html', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(CORE)).then(() => self.skipWaiting()));

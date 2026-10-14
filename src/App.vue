@@ -1,4 +1,5 @@
 <script setup>
+const brandIcon = import.meta.env.BASE_URL + 'icon-192.png';
 import { computed, provide, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
 import TodayOverview from './pages/TodayOverview.vue';
 import StudyPlan from './pages/StudyPlan.vue';
@@ -641,8 +642,8 @@ onBeforeUnmount(() => {removeSyncListener?.();removeQuitListener?.();removeSuspe
 <template>
   <main class="app-shell" :class="{ dark: isDark, 'sidebar-compact':!!state?.compactSidebar }">
     <a class="skip-link" href="#study-content">跳到学习内容</a>
-    <div class="desktop-titlebar"><div class="desktop-title"><span class="title-logo"></span><strong>StudyFlow</strong></div></div>
-    <div class="desktop-layout"><aside class="desktop-sidebar"><div class="brand-row"><div class="brand-square">S</div><div><strong>StudyFlow</strong></div></div>
+    <div class="desktop-titlebar"><div class="desktop-title"><img class="title-logo" :src="brandIcon" alt="" /><strong>StudyFlow</strong></div></div>
+    <div class="desktop-layout"><aside class="desktop-sidebar"><div class="brand-row"><img class="brand-square" :src="brandIcon" alt="" /><div><strong>StudyFlow</strong></div></div>
       <nav class="desktop-nav" aria-label="学习空间"><button v-for="item in navPrimary" :key="item.id" :class="{active:activePage===item.id}" :aria-label="item.name" :title="state?.compactSidebar?item.name:undefined" :disabled="initializing || !!dataError" @click="navigate(item.id)"><AppIcon :name="item.id" /><span class="nav-label">{{ item.name }}</span><i v-if="item.id==='focus' && focusDraft.status==='running'" class="nav-running-dot"></i></button></nav>
 
       <div class="sidebar-footer"><button class="sidebar-profile" aria-label="个人资料" :title="profile.nickname" :disabled="initializing||!!dataError" @click="navigate('settings')"><UserAvatar :src="profile.avatar" :name="profile.nickname"/><span class="nav-label">{{profile.nickname}}</span></button><button class="sidebar-toggle" :disabled="initializing||!!dataError" :aria-label="state?.compactSidebar?'展开侧栏':'收起侧栏'" :title="state?.compactSidebar?'展开侧栏':'收起侧栏'" @click="commit({compactSidebar:!state.compactSidebar})"><AppIcon name="panel" /></button><button class="sidebar-settings" aria-label="设置" :title="state?.compactSidebar?'设置':undefined" :class="{active:['settings','account'].includes(activePage)}" :disabled="initializing || !!dataError" @click="navigate('settings')"><AppIcon name="settings" /><span class="nav-label">设置</span></button></div>
