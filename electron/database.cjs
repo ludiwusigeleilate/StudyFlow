@@ -25,7 +25,11 @@ function normalizeSnapshot(snapshot) {
     minutes: Math.max(0, Math.round(number(t.minutes))), done: t.done ? 1 : 0,
     actual: Math.max(0, Math.round(number(t.actual))), priority: string(t.priority, 16),
     start: string(t.start, 5), end: string(t.end, 5), due: string(t.due, 10),
-    learning:JSON.stringify(Number.isSafeInteger(t.reviewNoteId)&&t.reviewNoteId>0?{reviewNoteId:t.reviewNoteId}:{}),
+    learning:JSON.stringify({
+      ...(Number.isSafeInteger(t.reviewNoteId)&&t.reviewNoteId>0?{reviewNoteId:t.reviewNoteId}:{}),
+      ...(typeof t.description==='string'&&t.description.trim()?{description:string(t.description,4000)}:{}),
+      ...(Array.isArray(t.checklist)&&t.checklist.length?{checklist:t.checklist.slice(0,20).filter(s=>s&&typeof s.title==='string'&&s.title.trim()).map((s,i)=>({id:typeof s.id==='string'&&/^[a-zA-Z0-9_-]{1,64}$/.test(s.id)?s.id:`step-${i}`,title:string(s.title,120),done:s.done===true}))}:{}),
+    }),
   }));
   const notes = snapshot.notes.map((n, position) => ({
     id: identifier(n.id), position, type: string(n.type, 16), subject: string(n.subject, 32),

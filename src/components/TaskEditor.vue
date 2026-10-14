@@ -1,13 +1,16 @@
 <script setup>
 import { computed, reactive, ref, watch } from 'vue';
 import { SUBJECTS, toClock, toMinute } from '../lib/planner.mjs';
+import {taskDetails} from '../lib/task-details.mjs';
 
 const props = defineProps({ task: { type: Object, default: null }, date: { type: String, required: true }, mode: { type: String, required: true }, error: { type: String, default: '' } });
 const emit = defineEmits(['close', 'save']);
-const form = reactive({ title: '', subject: '408', minutes: 45, priority: '中', due: '', start: '', end: '' });
+const form = reactive({ title: '', subject: '408', minutes: 45, priority: '中', due: '', start: '', end: '',description:'',checklist:[] });
+const stepTitle=ref('');let stepSequence=0;
+function addStep(){if(!stepTitle.value.trim()||form.checklist.length>=20)return;form.checklist.push({id:`step-${Date.now()}-${stepSequence++}`,title:stepTitle.value.trim().slice(0,120),done:false});stepTitle.value='';}
 const repeat = ref('none');
 const count = ref(7);
-const editing = computed(() => !!props.task);
+const editing = computed(() => props.task?.id!=null);
 
 function initialize() {
   const task = props.task;
@@ -18,9 +21,10 @@ function initialize() {
     priority: task?.priority || '中', due: task?.due || props.date,
     start: task?.start || defaultStart,
     end: task?.end || (props.mode === 'fixed' ? toClock(toMinute(defaultStart) + duration) : ''),
+    description:task?.description||'',checklist:JSON.parse(JSON.stringify(taskDetails(task||{}).checklist||[])),
   });
   if (form.start && form.end) form.minutes = toMinute(form.end) - toMinute(form.start);
-  repeat.value = 'none';count.value = 7;
+  repeat.value = 'none';count.value = 7;stepTitle.value='';
 }
 watch(() => [props.task, props.date, props.mode], initialize, { immediate: true });
 
@@ -54,6 +58,7 @@ function save() {
           <label class="field">开始时间<input v-model="form.start" type="time" required @change="updateEndFromDuration" /></label>
           <label class="field">结束时间<input v-model="form.end" type="time" required @change="updateDurationFromTime" /></label>
         </div>
+        <details class="task-details-editor" :open="!!form.description||!!form.checklist.length"><summary>任务说明与步骤</summary><label class="field">任务说明<textarea v-model="form.description" rows="3" maxlength="4000" placeholder="学习范围、材料位置或需要注意的内容…"></textarea></label><div class="editor-step-list"><div v-for="(step,index) in form.checklist" :key="step.id" class="editor-step"><label><input v-model="step.done" type="checkbox" :aria-label="`完成步骤 ${step.title}`"><span>{{step.title}}</span></label><button class="tiny-action danger-hover" type="button" :aria-label="`移除步骤 ${step.title}`" @click="form.checklist.splice(index,1)">移除</button></div></div><div class="step-entry"><input v-model="stepTitle" aria-label="新步骤" maxlength="120" placeholder="添加一个学习步骤…" @keydown.enter.prevent="!$event.isComposing&&$event.keyCode!==229&&addStep()"><button class="sf-button secondary" type="button" :disabled="!stepTitle.trim()||form.checklist.length>=20" @click="addStep">添加步骤</button></div><p class="setting-hint">步骤勾选只记录进度，整项任务完成由你确认。</p></details>
         <div v-if="!editing" class="repeat-panel">
           <label class="field">重复方式<select v-model="repeat"><option value="none">不重复 · 仅一天</option><option value="daily">每天</option><option value="weekdays">每个工作日</option><option value="weekly">每周</option></select></label>
           <label v-if="repeat !== 'none'" class="field">生成次数（含首日，最多 30 次）<input v-model.number="count" type="number" min="2" max="30" required /></label>

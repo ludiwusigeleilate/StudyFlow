@@ -1,4 +1,5 @@
 // Pure, deterministic scheduling rules. No database or UI dependencies.
+import {taskDetails} from './task-details.mjs';
 export const SUBJECTS = ['数学', '英语', '408', '政治'];
 export const PRIORITIES = ['高', '中', '低'];
 
@@ -34,6 +35,9 @@ export function validateTaskFields(data) {
   const title = String(data.title || '').trim();
   const duration = Number(data.minutes);
   if (!title || title.length > 60) return '任务名称需填写，最多 60 字。';
+  if(data.description!=null&&(typeof data.description!=='string'||data.description.length>4000))return '任务说明最多 4000 字。';
+  if(data.checklist!=null&&(!Array.isArray(data.checklist)||data.checklist.length>20||data.checklist.some(s=>!s||typeof s.title!=='string'||!s.title.trim()||s.title.length>120||typeof s.id!=='string'||!/^[a-zA-Z0-9_-]{1,64}$/.test(s.id))) )return '最多 20 个步骤，每个步骤需填写且不超过 120 字。';
+  if(data.checklist&&new Set(data.checklist.map(s=>s.id)).size!==data.checklist.length)return '步骤标识重复，请重新添加。';
   if (!SUBJECTS.includes(data.subject)) return '请选择有效科目。';
   if (!PRIORITIES.includes(data.priority)) return '请选择有效优先级。';
   try {
@@ -80,6 +84,7 @@ export function createTaskInstances(tasks, fields, rule = 'none', count = 1, edi
     id: nextId++, title: String(fields.title).trim(), subject: fields.subject,
     minutes: Number(fields.minutes), done: false, actual: 0, priority: fields.priority,
     due, start: fields.start || '', end: fields.end || '',
+    ...taskDetails(fields),
   }));
   const withoutEdited = tasks.filter(t => t.id !== editId);
   for (const candidate of created) {

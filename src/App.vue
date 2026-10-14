@@ -13,6 +13,9 @@ import TaskEditor from './components/TaskEditor.vue';
 import NoteReader from './components/NoteReader.vue';
 import {DAY_CLOCK} from './lib/day-clock.mjs';
 import NoteEditor from './components/NoteEditor.vue';
+import UserAvatar from './components/UserAvatar.vue';
+import {taskDetails} from './lib/task-details.mjs';
+import {validAvatar} from './lib/avatar.mjs';
 import AppIcon from './components/AppIcon.vue';
 import {rescheduleTasks} from './lib/task-actions.mjs';
 import {noteIsDue} from './lib/notes.mjs';
@@ -49,8 +52,8 @@ const undoEntries=ref([]);
 const commandResults=computed(()=>{
  const q=commandQuery.value.trim().toLowerCase();
  if(!q)return [];
- return [...(state.value?.tasks||[]).filter(t=>[t.title,t.subject,t.due].some(v=>String(v).toLowerCase().includes(q))).map(t=>({type:'任务',record:t})),
- ...(state.value?.notes||[]).filter(n=>[n.title,n.tags,n.subject].some(v=>String(v).toLowerCase().includes(q))).map(n=>({type:'笔记',record:n}))].slice(0,30);
+ return [...(state.value?.tasks||[]).filter(t=>[t.title,t.subject,t.due,t.description,...(t.checklist||[]).map(s=>s.title)].some(v=>String(v).toLowerCase().includes(q))).map(t=>({type:'任务',record:t})),
+ ...(state.value?.notes||[]).filter(n=>[n.title,n.tags,n.subject,n.knowledgePoint].some(v=>String(v).toLowerCase().includes(q))).map(n=>({type:'笔记',record:n}))].slice(0,30);
 });
 function chooseSearch(item){commandOpen.value=false;if(item.type==='任务'){navigate('plan');chooseDate(item.record.due);openEdit(item.record);}else{navigate('notes');readNote(item.record);}}
 function rememberDelete(collection,records){undoEntries.value=[...undoEntries.value.slice(-19),{collection,records:copyStudySnapshot(records)}];}
@@ -108,7 +111,7 @@ const isNativePage = computed(() => ['home','plan','focus','notes','calendar','s
 const activeName = computed(() => [...navPrimary,...navSecondary].find(n => n.id === activePage.value)?.name || pageNames[activePage.value] || '今日总览');
 const isDark = computed(() => state.value?.theme === 'dark');
 const focusDraft = computed(() => normalizeFocus(state.value?.focusDraft, state.value?.tasks));
-const profile=computed(()=>({nickname:state.value?.profile?.nickname||'考研同学',examYear:state.value?.profile?.examYear||2028}));
+const profile=computed(()=>({nickname:state.value?.profile?.nickname||'考研同学',examYear:state.value?.profile?.examYear||2028,avatar:state.value?.profile?.avatar||''}));
 
 function sendLegacy(type, payload) {
   studyFrame.value?.contentWindow?.postMessage({ type, payload }, '*');
@@ -221,7 +224,7 @@ function saveTask({ fields, repeat, count, editId }) {
     if (error) { editorError.value = error;return; }
     const conflict = detectConflict(fields, state.value.tasks, editId);
     if (conflict) { editorError.value = `该时段与「${conflict.title}」冲突，请更换时间。`;return; }
-    const tasks = state.value.tasks.map(t => t.id === editId ? { ...t, ...fields, minutes: Number(fields.minutes), title: fields.title.trim() } : t);
+    const tasks = state.value.tasks.map(t => t.id === editId ? { ...t, ...fields,...taskDetails(fields), minutes: Number(fields.minutes), title: fields.title.trim() } : t);
     commit({ tasks, selectedDate: fields.due });
     notify('任务修改已保存');
   } else {
@@ -233,6 +236,14 @@ function saveTask({ fields, repeat, count, editId }) {
     notify(`已创建 ${result.created.length} 项学习任务`);
   }
   editorOpen.value = false;editingTask.value = null;editorError.value = '';
+}
+function duplicateTask(task){
+ const fields={title:task.title,subject:task.subject,minutes:task.minutes,priority:task.priority,due:localDay(),start:'',end:'',description:task.description||'',checklist:(task.checklist||[]).map((s,i)=>({...s,id:`step-${Date.now()}-${i}`,done:false}))};
+ editorError.value='';editingTask.value={...fields,id:null};editorOpen.value=true;
+}
+function toggleTaskStep({taskId,stepId}){
+ if(!state.value||dataError.value)return;
+ commit({tasks:state.value.tasks.map(t=>t.id===taskId?{...t,checklist:(t.checklist||[]).map(s=>s.id===stepId?{...s,done:!s.done}:s)}:t)});
 }
 function toggleTask(id) {
  if(!state.value)return;const task=state.value.tasks.find(t=>t.id===id);
@@ -426,7 +437,7 @@ function updateSettings(fields){
 }
 function updateProfile(input){
   const year=Number(input.examYear);
-  commit({profile:{nickname:String(input.nickname||'考研同学').trim().slice(0,24)||'考研同学',examYear:year>=2027&&year<=2031?year:2028}});
+  commit({profile:{nickname:String(input.nickname||'考研同学').trim().slice(0,24)||'考研同学',examYear:year>=2027&&year<=2031?year:2028,avatar:validAvatar(input.avatar)?input.avatar:''}});
   notify('个人资料已保存');
 }
 function updateExam(date){
@@ -629,14 +640,15 @@ onBeforeUnmount(() => {removeSyncListener?.();removeQuitListener?.();removeSuspe
 
 <template>
   <main class="app-shell" :class="{ dark: isDark, 'sidebar-compact':!!state?.compactSidebar }">
+    <a class="skip-link" href="#study-content">跳到学习内容</a>
     <div class="desktop-titlebar"><div class="desktop-title"><span class="title-logo"></span><strong>StudyFlow</strong></div></div>
     <div class="desktop-layout"><aside class="desktop-sidebar"><div class="brand-row"><div class="brand-square">S</div><div><strong>StudyFlow</strong></div></div>
       <nav class="desktop-nav" aria-label="学习空间"><button v-for="item in navPrimary" :key="item.id" :class="{active:activePage===item.id}" :aria-label="item.name" :title="state?.compactSidebar?item.name:undefined" :disabled="initializing || !!dataError" @click="navigate(item.id)"><AppIcon :name="item.id" /><span class="nav-label">{{ item.name }}</span><i v-if="item.id==='focus' && focusDraft.status==='running'" class="nav-running-dot"></i></button></nav>
 
-      <div class="sidebar-footer"><button class="sidebar-toggle" :disabled="initializing||!!dataError" :aria-label="state?.compactSidebar?'展开侧栏':'收起侧栏'" :title="state?.compactSidebar?'展开侧栏':'收起侧栏'" @click="commit({compactSidebar:!state.compactSidebar})"><AppIcon name="panel" /></button><button class="sidebar-settings" aria-label="设置" :title="state?.compactSidebar?'设置':undefined" :class="{active:['settings','account'].includes(activePage)}" :disabled="initializing || !!dataError" @click="navigate('settings')"><AppIcon name="settings" /><span class="nav-label">设置</span></button></div>
+      <div class="sidebar-footer"><button class="sidebar-profile" aria-label="个人资料" :title="profile.nickname" :disabled="initializing||!!dataError" @click="navigate('settings')"><UserAvatar :src="profile.avatar" :name="profile.nickname"/><span class="nav-label">{{profile.nickname}}</span></button><button class="sidebar-toggle" :disabled="initializing||!!dataError" :aria-label="state?.compactSidebar?'展开侧栏':'收起侧栏'" :title="state?.compactSidebar?'展开侧栏':'收起侧栏'" @click="commit({compactSidebar:!state.compactSidebar})"><AppIcon name="panel" /></button><button class="sidebar-settings" aria-label="设置" :title="state?.compactSidebar?'设置':undefined" :class="{active:['settings','account'].includes(activePage)}" :disabled="initializing || !!dataError" @click="navigate('settings')"><AppIcon name="settings" /><span class="nav-label">设置</span></button></div>
     </aside>
     <section class="desktop-main"><header class="desktop-topbar"><div class="topbar-left"><button v-if="activePage==='account'" class="link-button" @click="navigate('settings')">← 设置</button><span v-else>{{activeName}}</span></div><div class="topbar-right"><button class="command-button" title="搜索任务与笔记（Ctrl+K）" @click="openCommands"><AppIcon name="search" /><span>搜索</span><kbd>Ctrl K</kbd></button><button v-if="['offline','error','conflict'].includes(syncStatus.state)" class="status-badge" :class="syncStatus.state" @click="navigate('account')" :title="syncStatus.error"><i></i>{{syncStatus.state==='conflict'?'处理同步冲突':syncStatus.state==='offline'?'离线使用':'同步稍后重试'}}</button></div></header>
-      <div class="content-container" v-if="state && !initializing && !dataError" v-show="isNativePage"><TodayOverview v-if="activePage==='home'" :state="state" @create="openCreate" @quick-add="quickAdd" @quick-add-many="quickAddMany" @move="moveTasks" @review-due="reviewDue" @navigate="navigate" @batch="batchTasks" @toggle="toggleTask" @edit="openEdit" @delete="confirmDelete" @focus="focusTask" @checkin="toggleCheckin" /><StudyPlan v-else-if="activePage==='plan'" :state="state" @create="openCreate" @quick-add="quickAdd" @quick-add-many="quickAddMany" @move="moveTasks" @mode="changeMode" @date="chooseDate" @filter="changeFilter" @batch="batchTasks" @toggle="toggleTask" @edit="openEdit" @delete="confirmDelete" @focus="focusTask" @apply-schedule="applySchedule" @apply-recovery="applyRecovery" /><FocusTimer v-else-if="activePage==='focus'" :state="state" :draft="focusDraft" :now="timerNow" @start="startFocusSession" @pause="pauseFocusSession" @finish="()=>finishFocusSession()" @discard="discardFocusSession" @task="selectFocusTask" @subject="selectFocusSubject" @mode="changeFocusMode" /><StudyNotes v-else-if="activePage==='notes'" :state="state" @create="createNote" @open="readNote" @edit="editNote" @delete="confirmDeleteNote" @review="note=>openReview(note)" @review-due="reviewDue" @review-plan="createReviewTasks" /><StudyCalendar v-else-if="activePage==='calendar'" :state="state" @month="changeCalendarMonth" @date="changeCalendarDate" @checkin="calendarCheckin" @navigate="calendarNavigate" @view="changeCalendarView" @year="changeCalendarYear" /><StudyStats v-else-if="activePage==='stats'" :state="state" /><StudyAI v-else-if="activePage==='ai'" :state="state" :desktop="windowStudyflowIsDesktop" @focus="focusTask" @review-due="reviewDue" @create-note="createNote" @save-answer="noteFromAnswer" /><StudyAccount v-else-if="activePage==='account'" :state="state" :desktop="windowStudyflowIsDesktop" :busy="externalBusy" :cloud-status="cloudInfo" :sync-status="syncStatus" :cloud-history="cloudHistory" @configure="configureCloud" @signin="input=>cloudAction('cloudSignIn',input)" @restore="restoreCloudSession" @signup="input=>cloudAction('cloudSignUp',input)" @send-code="input=>cloudAction('cloudSendCode',input)" @signout="()=>cloudAction('cloudSignOut')" @navigate="navigate" @guest-import="importGuestData" @password-code="()=>cloudAction('cloudPasswordCode')" @password-change="input=>cloudAction('cloudPasswordChange',input)" @recovery-code="input=>cloudAction('cloudRecoveryCode',input)" @password-reset="input=>cloudAction('cloudPasswordReset',input)" @delete-code="()=>cloudAction('cloudDeleteCode')" @delete-account="deleteCloudAccount" @sync-now="()=>syncStudyData({})" @sync-resolve="choices=>syncStudyData(choices)" @history-refresh="refreshCloudHistory" @history-restore="restoreCloudHistory" /><StudySettings v-else-if="activePage==='settings'" :state="state" :desktop="windowStudyflowIsDesktop" :busy="externalBusy" :backups="localBackups" :cloud-status="cloudInfo" :update-status="updateStatus" :sync-status="syncStatus" @theme="switchTheme" @update-check="()=>updateAction('updateCheck')" @update-download="()=>updateAction('updateDownload')" @update-install="()=>updateAction('updateInstall')" @settings="updateSettings" @profile="updateProfile" @exam="updateExam" @preview="previewReminder" @export="()=>exportBackup()" @import="importBackup" @restore-backup="restoreLocalBackup" @refresh-backups="refreshLocalBackups" @cloud-configure="configureCloud" @cloud-signin="input=>cloudAction('cloudSignIn',input)" @cloud-signup="input=>cloudAction('cloudSignUp',input)" @cloud-signout="()=>cloudAction('cloudSignOut')" @navigate="navigate" /></div>
+      <div id="study-content" tabindex="-1" class="content-container" v-if="state && !initializing && !dataError" v-show="isNativePage"><TodayOverview v-if="activePage==='home'" :state="state" @create="openCreate" @quick-add="quickAdd" @quick-add-many="quickAddMany" @move="moveTasks" @review-due="reviewDue" @navigate="navigate" @batch="batchTasks" @toggle="toggleTask" @edit="openEdit" @duplicate="duplicateTask" @step="toggleTaskStep" @delete="confirmDelete" @focus="focusTask" @checkin="toggleCheckin" /><StudyPlan v-else-if="activePage==='plan'" :state="state" @create="openCreate" @quick-add="quickAdd" @quick-add-many="quickAddMany" @move="moveTasks" @mode="changeMode" @date="chooseDate" @filter="changeFilter" @batch="batchTasks" @toggle="toggleTask" @edit="openEdit" @duplicate="duplicateTask" @step="toggleTaskStep" @delete="confirmDelete" @focus="focusTask" @apply-schedule="applySchedule" @apply-recovery="applyRecovery" /><FocusTimer v-else-if="activePage==='focus'" :state="state" :draft="focusDraft" :now="timerNow" @start="startFocusSession" @pause="pauseFocusSession" @finish="()=>finishFocusSession()" @discard="discardFocusSession" @task="selectFocusTask" @subject="selectFocusSubject" @mode="changeFocusMode" /><StudyNotes v-else-if="activePage==='notes'" :state="state" @create="createNote" @open="readNote" @edit="editNote" @delete="confirmDeleteNote" @review="note=>openReview(note)" @review-due="reviewDue" @review-plan="createReviewTasks" /><StudyCalendar v-else-if="activePage==='calendar'" :state="state" @month="changeCalendarMonth" @date="changeCalendarDate" @checkin="calendarCheckin" @navigate="calendarNavigate" @view="changeCalendarView" @year="changeCalendarYear" /><StudyStats v-else-if="activePage==='stats'" :state="state" /><StudyAI v-else-if="activePage==='ai'" :state="state" :desktop="windowStudyflowIsDesktop" @focus="focusTask" @review-due="reviewDue" @create-note="createNote" @save-answer="noteFromAnswer" /><StudyAccount v-else-if="activePage==='account'" :state="state" :desktop="windowStudyflowIsDesktop" :busy="externalBusy" :cloud-status="cloudInfo" :sync-status="syncStatus" :cloud-history="cloudHistory" @configure="configureCloud" @signin="input=>cloudAction('cloudSignIn',input)" @restore="restoreCloudSession" @signup="input=>cloudAction('cloudSignUp',input)" @send-code="input=>cloudAction('cloudSendCode',input)" @signout="()=>cloudAction('cloudSignOut')" @navigate="navigate" @guest-import="importGuestData" @password-code="()=>cloudAction('cloudPasswordCode')" @password-change="input=>cloudAction('cloudPasswordChange',input)" @recovery-code="input=>cloudAction('cloudRecoveryCode',input)" @password-reset="input=>cloudAction('cloudPasswordReset',input)" @delete-code="()=>cloudAction('cloudDeleteCode')" @delete-account="deleteCloudAccount" @sync-now="()=>syncStudyData({})" @sync-resolve="choices=>syncStudyData(choices)" @history-refresh="refreshCloudHistory" @history-restore="restoreCloudHistory" /><StudySettings v-else-if="activePage==='settings'" :state="state" :desktop="windowStudyflowIsDesktop" :busy="externalBusy" :backups="localBackups" :cloud-status="cloudInfo" :update-status="updateStatus" :sync-status="syncStatus" @theme="switchTheme" @update-check="()=>updateAction('updateCheck')" @update-download="()=>updateAction('updateDownload')" @update-install="()=>updateAction('updateInstall')" @settings="updateSettings" @profile="updateProfile" @exam="updateExam" @preview="previewReminder" @export="()=>exportBackup()" @import="importBackup" @restore-backup="restoreLocalBackup" @refresh-backups="refreshLocalBackups" @cloud-configure="configureCloud" @cloud-signin="input=>cloudAction('cloudSignIn',input)" @cloud-signup="input=>cloudAction('cloudSignUp',input)" @cloud-signout="()=>cloudAction('cloudSignOut')" @navigate="navigate" /></div>
       <iframe ref="studyFrame" class="legacy-content-frame" src="./studyflow.html" title="StudyFlow 其他学习模块" :style="{ visibility: initializing || isNativePage || !!dataError ? 'hidden' : 'visible', position: isNativePage ? 'absolute' : 'relative' }" @load="loadDesktopData"></iframe>
       <div v-if="initializing && !dataError" class="loading-state">正在加载 StudyFlow 学习记录…</div>
       <div v-if="dataError" class="database-warning" role="alert"><h3>学习数据暂时未写入磁盘</h3><p>{{ dataError }}</p><p v-if="state">当前会话里的学习记录仍在内存中。请先导出 JSON 备份，再尝试重新保存。</p><div class="settings-actions" v-if="state"><button class="sf-button primary" @click="exportBackup(true)">先导出当前记录</button><button class="sf-button secondary" @click="retryDatabaseSave">重新尝试保存</button></div></div>

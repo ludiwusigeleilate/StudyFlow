@@ -37,3 +37,16 @@ const compactLocal={...snap([a]),compactSidebar:true};
 const expandedRemote={...snap([a]),compactSidebar:false};
 assert.equal(mergeStudySnapshots(base,compactLocal,expandedRemote).snapshot.compactSidebar,true,'sidebar choice remains local during cloud merge');
 assert.equal('compactSidebar' in contentOf(compactLocal),false,'sidebar preference is not uploaded');
+
+const avatarBase=snap([{...a,description:'范围',checklist:[{id:'read',title:'读书',done:false}]}]);
+avatarBase.profile.avatar='data:image/jpeg;base64,/9j/AA==';
+const avatarLocal=JSON.parse(JSON.stringify(avatarBase)),avatarRemote=JSON.parse(JSON.stringify(avatarBase));
+avatarRemote.profile.avatar='data:image/jpeg;base64,/9j/AQ==';
+avatarLocal.tasks[0].checklist[0].done=true;
+avatarRemote.tasks[0].description='新范围';
+const avatarMerged=mergeStudySnapshots(avatarBase,avatarLocal,avatarRemote);
+assert.equal(avatarMerged.conflicts.length,0);
+assert.equal(avatarMerged.snapshot.profile.avatar,avatarRemote.profile.avatar);
+assert.equal(avatarMerged.snapshot.tasks[0].checklist[0].done,true);
+assert.equal(avatarMerged.snapshot.tasks[0].description,'新范围');
+assert.equal(contentOf(avatarMerged.snapshot).profile.avatar,avatarRemote.profile.avatar);

@@ -77,3 +77,10 @@ assert.match(invalidBatch.error,/第 2 项/);
 assert(createTaskBatch([],Array(31).fill(fields)).error);
 assert(createTaskBatch([previous],[fields,{...fields,start:'08:30',end:'09:30'}]).error);
 console.log('PASS task batch: unique IDs, limits and atomic validation');
+
+const detailTask=createTaskInstances([],{...fields,description:'第三章',checklist:[{id:'read',title:'阅读',done:false}]},'daily',2);
+assert.equal(detailTask.error,'');
+detailTask.created[0].checklist[0].done=true;
+assert.equal(detailTask.created[1].checklist[0].done,false,'recurring task instances have independent step progress');
+assert(validateTaskFields({...fields,checklist:[{id:'x',title:'甲'},{id:'x',title:'乙'}]}));
+assert(validateTaskFields({...fields,description:'字'.repeat(4001)}));

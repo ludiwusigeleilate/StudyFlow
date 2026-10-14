@@ -1,4 +1,5 @@
 <script setup>
+import UserAvatar from '../components/UserAvatar.vue';
 import { ref, watch } from 'vue';
 
 const props = defineProps({
@@ -122,7 +123,7 @@ function resolveSync(){
             <div class="settings-actions"><span class="soft-pill">{{syncStatus.state==='synced'?'已同步':syncStatus.state==='syncing'?'正在同步':syncStatus.state==='conflict'?'等待处理冲突':syncStatus.state==='offline'?'等待网络':syncStatus.state==='error'?'稍后自动重试':'等待同步'}}</span><button class="sf-button secondary" :disabled="busy||syncStatus.state==='syncing'" @click="emit('sync-now')">重新检查</button></div>
             <p class="setting-hint" v-if="syncStatus.lastSuccess">上次成功：{{new Date(syncStatus.lastSuccess).toLocaleString('zh-CN')}}</p>
             <p v-if="cloudStatus.offlineSession" class="setting-hint">已打开此账号的本地记录，连接网络后自动恢复云端会话。</p><p class="account-validation" v-if="syncStatus.error" role="status">{{syncStatus.error}}</p>
-            <section v-if="syncStatus.conflicts?.length" class="account-conflicts"><h3>需要处理 {{syncStatus.conflicts.length}} 项冲突</h3><p class="setting-hint">两台设备同时编辑了同一字段。请逐项选择要保留的版本；不会在未经确认时覆盖。</p><div class="conflict-choice" v-for="item in syncStatus.conflicts" :key="item.key"><strong>{{item.label}}</strong><label><input v-model="conflictChoices[item.key]" type="radio" :name="item.key" value="local">本机：{{JSON.stringify(item.local)?.slice(0,90)||'已删除'}}</label><label><input v-model="conflictChoices[item.key]" type="radio" :name="item.key" value="remote">云端：{{JSON.stringify(item.remote)?.slice(0,90)||'已删除'}}</label></div><button class="sf-button primary" :disabled="busy" @click="resolveSync">合并已选版本</button></section>
+            <section v-if="syncStatus.conflicts?.length" class="account-conflicts"><h3>需要处理 {{syncStatus.conflicts.length}} 项冲突</h3><p class="setting-hint">两台设备同时编辑了同一字段。请逐项选择要保留的版本；不会在未经确认时覆盖。</p><div class="conflict-choice" v-for="item in syncStatus.conflicts" :key="item.key"><strong>{{item.label}}</strong><label><input v-model="conflictChoices[item.key]" type="radio" :name="item.key" value="local">本机：<template v-if="item.key==='field:profile.avatar'"><UserAvatar :src="typeof item.local==='string'?item.local:''" :size="28"/>{{item.local?'头像已设置':'无头像'}}</template><template v-else>{{JSON.stringify(item.local)?.slice(0,90)||'已删除'}}</template></label><label><input v-model="conflictChoices[item.key]" type="radio" :name="item.key" value="remote">云端：<template v-if="item.key==='field:profile.avatar'"><UserAvatar :src="typeof item.remote==='string'?item.remote:''" :size="28"/>{{item.remote?'头像已设置':'无头像'}}</template><template v-else>{{JSON.stringify(item.remote)?.slice(0,90)||'已删除'}}</template></label></div><button class="sf-button primary" :disabled="busy" @click="resolveSync">合并已选版本</button></section>
           </div>
 
           <button class="link-button" :disabled="busy" @click="emit('guest-import')">复制旧版／访客区学习记录到当前账号…</button>

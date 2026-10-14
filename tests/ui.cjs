@@ -73,9 +73,21 @@ const server=http.createServer((req,res)=>{
   // Keyboard creation, save, and restart persist the new task.
   await page.keyboard.press('Control+n');
   await page.getByLabel('任务名称',{exact:true}).fill('线性表复习');
+  await page.locator('.task-details-editor>summary').click();
+  await page.getByLabel('任务说明',{exact:true}).fill('指定教材范围：第三章第 2 节');
+  await page.getByLabel('新步骤',{exact:true}).fill('阅读讲义');await page.getByRole('button',{name:'添加步骤',exact:true}).click();
+  await page.getByLabel('新步骤',{exact:true}).fill('完成练习');await page.getByLabel('新步骤',{exact:true}).press('Enter');
+  assert.equal(await page.locator('.editor-step').count(),2);
+
   await page.getByRole('button',{name:'创建任务',exact:true}).click();
   await page.getByText('线性表复习',{exact:true}).waitFor();
+  await page.locator('.sf-task-row').filter({hasText:'线性表复习'}).locator('.task-step-details>summary').click();
+  await page.getByLabel('完成 线性表复习 的步骤 阅读讲义',{exact:true}).check();
+  await page.waitForFunction(()=>window.__ui.get().tasks.find(t=>t.title==='线性表复习').checklist[0].done);
+  assert.equal(await page.evaluate(()=>window.__ui.get().tasks.find(t=>t.title==='线性表复习').done),false,'step progress never completes the parent');
   await page.reload();await page.getByText('线性表复习',{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>window.__ui.get().tasks.find(t=>t.title==='线性表复习').description),'指定教材范围：第三章第 2 节');
+  assert.equal(await page.evaluate(()=>window.__ui.get().tasks.find(t=>t.title==='线性表复习').checklist[0].done),true);
   await page.getByRole('button',{name:'线性表复习',exact:true}).click();
   await page.getByRole('heading',{name:'编辑学习任务',exact:true}).waitFor();await page.keyboard.press('Escape');
   const keyboardRow=page.locator('.sf-task-row').filter({hasText:'线性表复习'});
@@ -100,6 +112,29 @@ const server=http.createServer((req,res)=>{
   await page.keyboard.press('Control+k');await page.getByLabel('全局搜索').fill('线性表');
   await page.locator('.command-results button').first().click();
   await page.getByRole('heading',{name:'编辑学习任务',exact:true}).waitFor();await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+k');await page.getByLabel('全局搜索').fill('指定教材范围');
+  assert.equal(await page.locator('.command-results button').count(),1,'task descriptions participate in global search');
+  await page.keyboard.press('Escape');
+  await page.getByLabel('筛选当日任务',{exact:true}).fill('阅读讲义');
+  assert.equal(await page.locator('.sf-task-row').count(),1,'task steps participate in plan filtering');
+  await page.getByLabel('筛选当日任务',{exact:true}).fill('');
+  await page.getByRole('button',{name:'线性表复习',exact:true}).click({button:'right'});
+  await page.getByRole('menuitem',{name:'复制为新任务',exact:true}).click();
+  await page.getByRole('heading',{name:'创建学习任务',exact:true}).waitFor();
+  assert.equal(await page.getByLabel('任务说明',{exact:true}).inputValue(),'指定教材范围：第三章第 2 节');
+  assert.equal(await page.getByLabel('完成步骤 阅读讲义',{exact:true}).isChecked(),false);
+  const beforeCopy=await page.evaluate(()=>window.__ui.get().tasks.length);
+  await page.getByRole('button',{name:'取消',exact:true}).click();
+  assert.equal(await page.evaluate(()=>window.__ui.get().tasks.length),beforeCopy,'copy draft cancel creates nothing');
+  await page.getByRole('button',{name:'线性表复习',exact:true}).click({button:'right'});
+  await page.getByRole('menuitem',{name:'复制为新任务',exact:true}).click();
+  await page.getByLabel('任务名称',{exact:true}).fill('复用线性表练习');
+  await page.getByRole('button',{name:'创建任务',exact:true}).click();
+  await page.waitForFunction(()=>window.__ui.get().tasks.some(t=>t.title==='复用线性表练习'));
+  const copied=await page.evaluate(()=>window.__ui.get().tasks.find(t=>t.title==='复用线性表练习'));
+  assert.equal(copied.actual,0);assert.equal(copied.done,false);assert(copied.checklist.every(s=>!s.done));
+  await page.locator('.content-container').evaluate(el=>el.scrollTo({top:0}));
+  await page.screenshot({path:path.join(screenshots,'workspace-redesign.png')});
   const nav=async name=>{
     if(name==='设置与数据'){await page.locator('.sidebar-settings').click();return;}
     if(name==='账号中心'){
@@ -108,6 +143,28 @@ const server=http.createServer((req,res)=>{
     }
     await page.locator('.desktop-nav').getByRole('button',{name:name==='数据统计'?'学习统计':name,exact:true}).click();
   };
+  await page.getByRole('button',{name:'个人资料',exact:true}).click();
+  await page.getByLabel('上传头像',{exact:true}).setInputFiles({name:'bad.svg',mimeType:'image/svg+xml',buffer:Buffer.from('<svg/>')});
+  await page.getByRole('alert').getByText('请选择 JPG、PNG 或 WebP 图片。',{exact:true}).waitFor();
+  const avatarPNG=await page.evaluate(()=>{const canvas=document.createElement('canvas');canvas.width=90;canvas.height=60;const c=canvas.getContext('2d');c.fillStyle='#355fb3';c.fillRect(0,0,90,60);return canvas.toDataURL('image/png').split(',')[1];});
+  await page.getByLabel('上传头像',{exact:true}).setInputFiles({name:'avatar.png',mimeType:'image/png',buffer:Buffer.from(avatarPNG,'base64')});
+  await page.waitForFunction(()=>!!document.querySelector('.profile-editor .user-avatar img'));
+  assert.equal(await page.evaluate(()=>window.__ui.get().profile.avatar||''),'','avatar preview is not committed');
+  await page.getByRole('button',{name:'保存个人资料',exact:true}).click();
+  await page.waitForFunction(()=>window.__ui.get().profile.avatar?.startsWith('data:image/jpeg;base64,'));
+  const avatarSaved=await page.evaluate(()=>window.__ui.get().profile.avatar);
+  assert(avatarSaved.length<100000);
+  await page.reload();await page.locator('.sidebar-profile .user-avatar img').waitFor();
+  await page.getByRole('button',{name:'个人资料',exact:true}).click();
+  await page.screenshot({path:path.join(screenshots,'profile-avatar.png')});
+  await page.getByRole('button',{name:'移除头像',exact:true}).click();
+  assert.equal(await page.evaluate(()=>window.__ui.get().profile.avatar),avatarSaved,'removal stays a preview until save');
+  await page.getByRole('button',{name:'保存个人资料',exact:true}).click();
+  await page.waitForFunction(()=>window.__ui.get().profile.avatar==='');
+  await page.getByLabel('上传头像',{exact:true}).setInputFiles({name:'avatar.png',mimeType:'image/png',buffer:Buffer.from(avatarPNG,'base64')});
+  await page.waitForFunction(()=>!!document.querySelector('.profile-editor .user-avatar img'));
+  await page.getByRole('button',{name:'保存个人资料',exact:true}).click();
+  await page.waitForFunction(()=>window.__ui.get().profile.avatar?.startsWith('data:image/jpeg;base64,'));
   await nav('学习助手');
   assert.equal(await page.getByLabel('学习问题').isDisabled(),true,'offline actions do not require a model');
   assert.equal(await page.getByLabel('选择服务商').isVisible(),false,'connection settings are collapsed');
@@ -257,6 +314,11 @@ const server=http.createServer((req,res)=>{
   await page.evaluate(()=>window.__ui.emit({workspaceId:'ui-account',status:{state:'conflict',error:'模拟同时编辑',conflicts:[{key:'tasks:1:title',label:'任务名称',local:'本地标题',remote:'云端标题'}]}}));
   await page.locator('.conflict-choice input[value="remote"]').check();await page.getByRole('button',{name:'合并已选版本',exact:true}).click();
   await page.waitForFunction(()=>window.__ui.resolutions?.['tasks:1:title']==='remote');
+  await page.evaluate(()=>window.__ui.emit({workspaceId:'ui-account',status:{state:'conflict',error:'模拟头像冲突',conflicts:[{key:'field:profile.avatar',label:'个人头像',local:window.__ui.get().profile.avatar,remote:''}]}}));
+  await page.getByText('个人头像',{exact:true}).waitFor();
+  assert(!(await page.locator('.account-conflicts').innerText()).includes('data:image'),'avatar conflicts show previews, not encoded image text');
+  await page.locator('.conflict-choice input[value="remote"]').check();await page.getByRole('button',{name:'合并已选版本',exact:true}).click();
+  await page.waitForFunction(()=>window.__ui.resolutions?.['field:profile.avatar']==='remote');
   await nav('设置与数据');await page.getByLabel('每日可用学习时间（分钟）').fill('180');
   await page.getByRole('button',{name:'保存提醒设置',exact:true}).click();
   await page.waitForFunction(()=>window.__ui.get().settings.dailyBudget===180);
@@ -308,6 +370,6 @@ const server=http.createServer((req,res)=>{
   assert.equal(await page.getByRole('button',{name:'收起侧栏',exact:true}).count(),1);
   await page.evaluate(()=>{window.__clockOffset=0;});
   assert.deepEqual(errors,[],'no renderer runtime errors');
-  console.log('PASS UI: default free model setup, existing provider compatibility, blue theme, visible assistant, offline shortcuts, answer-to-note, atomic multiline entry, compact sidebar, title editing, keyboard menu, read-only notes, filtered review, midnight refresh, simple navigation, quick entry, overdue move, batch date changes, continuous review, free focus, nine pages, keyboard and IME, right-click/undo, persisted task, adaptive plan, review feedback, forecast, suspend/quit, calendar, backup, themes and narrow layout');
+  console.log('PASS UI: avatar upload/restart/remove, task description/steps/copy, redesigned workspace, default free model setup, existing provider compatibility, blue theme, visible assistant, offline shortcuts, answer-to-note, atomic multiline entry, compact sidebar, title editing, keyboard menu, read-only notes, filtered review, midnight refresh, simple navigation, quick entry, overdue move, batch date changes, continuous review, free focus, nine pages, keyboard and IME, right-click/undo, persisted task, adaptive plan, review feedback, forecast, suspend/quit, calendar, backup, themes and narrow layout');
  }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
 })().catch(error=>{console.error(error);process.exitCode=1;});
