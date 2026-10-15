@@ -10,7 +10,7 @@
       "enabled": true
     },
     "Keyboard": {
-      "resize": "body",
+      "resize": "native",
       "resizeOnFullScreen": true
     },
     "LocalNotifications": {
