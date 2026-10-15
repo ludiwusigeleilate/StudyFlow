@@ -5,6 +5,9 @@ on:
     branches: ['codex/studyflow-mobile*']
   pull_request:
     paths: ['android/**', 'ios/**', 'src/**', 'tests/mobile*', 'tests/ui-fixture.cjs', 'package*.json', 'capacitor.config.json', '.github/workflows/mobile-validation.yml']
+concurrency:
+  group: studyflow-mobile-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -31,11 +34,16 @@ jobs:
       - uses: actions/setup-node@v4
         with: {node-version: '24', cache: npm}
       - uses: actions/setup-java@v4
-        with: {distribution: temurin, java-version: '21'}
+        with: {distribution: temurin, java-version: '21', cache: gradle}
       - run: npm ci && npm run mobile:sync
       - run: chmod +x android/gradlew
       - run: ./gradlew assembleDebug lintDebug
         working-directory: android
+      - name: Enable hardware acceleration for the Android emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
