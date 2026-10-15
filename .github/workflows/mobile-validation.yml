@@ -76,8 +76,8 @@ jobs:
       - uses: actions/setup-node@v4
         with: {node-version: '24', cache: npm}
       - run: npm ci && npm run mobile:sync
-      - name: Build iOS application and WidgetKit extension without distribution signing
-        run: xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath ios/DerivedData CODE_SIGNING_ALLOWED=NO build
+      - name: Build iOS application and WidgetKit extension with local simulator signing
+        run: xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath ios/DerivedData CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO CODE_SIGN_STYLE=Manual build
       - uses: actions/upload-artifact@v4
         with:
           name: StudyFlow-iOS-Simulator-build
@@ -90,5 +90,7 @@ jobs:
         if: always()
         with:
           name: StudyFlow-iOS-native-preview
-          path: test-results/ios-native.png
+          path: |
+            test-results/ios-native.png
+            test-results/ios-native.log
           retention-days: 14

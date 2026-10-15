@@ -43,4 +43,4 @@ iOS：打开 `ios/App/App.xcodeproj` 的 App scheme。App 和 StudyFlowWidget ta
 
 ## CI 模拟器环境
 
-iOS 启动检查固定在 `macos-15`、Xcode 26.3、iOS 18.6 模拟器，避免 `macos-latest` 更新导致环境漂移。此前 macOS 26 / iOS 26.5 在应用安装前卡在 `CoreLocationMigrator`，主程序及 WidgetKit 编译成功。脚本仍要求实际启动应用并检查 SQLite 初始化，不跳过失败；构建产物先单独保存，启动截图无论成功失败均上传。该环境不代表最新 iOS 的真机兼容性已经验收。
+iOS 启动检查固定在 `macos-15`、Xcode 26.3、iOS 18.6 模拟器，避免 `macos-latest` 更新导致环境漂移。此前 macOS 26 / iOS 26.5 在应用安装前卡在 `CoreLocationMigrator`，主程序及 WidgetKit 编译成功。模拟器使用本地 ad hoc 签名测试 Keychain，不使用发布证书。SceneDelegate 与 storyboard 均使用注册原生插件的 StudyFlowViewController。脚本要求实际启动应用并检查 SQLite 初始化，不跳过失败；构建产物先单独保存，启动截图无论成功失败均上传，失败时记录不含凭据的固定原生诊断消息。该环境不代表最新 iOS 的真机兼容性已经验收。

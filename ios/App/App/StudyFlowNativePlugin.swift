@@ -74,7 +74,10 @@ public class StudyFlowNativePlugin: CAPPlugin, CAPBridgedPlugin {
             query[kSecReturnData as String] = true; query[kSecMatchLimit as String] = kSecMatchLimitOne
             var result: CFTypeRef?; let status = SecItemCopyMatching(query as CFDictionary, &result)
             if status == errSecItemNotFound { call.resolve(["value": NSNull()]); return }
-            guard status == errSecSuccess, let data = result as? Data, let value = String(data: data, encoding: .utf8) else { throw self.failure("Secure storage unavailable") }
+            guard status == errSecSuccess, let data = result as? Data, let value = String(data: data, encoding: .utf8) else {
+                NSLog("StudyFlow secure lookup failed (OSStatus %d)", status)
+                throw self.failure("Secure storage unavailable")
+            }
             call.resolve(["value": value])
         } catch { call.reject("Secure storage is unavailable; existing credentials were not overwritten", nil, error) } }
     }
@@ -101,5 +104,8 @@ public class StudyFlowNativePlugin: CAPPlugin, CAPBridgedPlugin {
 }
 
 class StudyFlowViewController: CAPBridgeViewController {
-    override func capacitorDidLoad() { bridge?.registerPluginInstance(StudyFlowNativePlugin()) }
+    override func capacitorDidLoad() {
+        bridge?.registerPluginInstance(StudyFlowNativePlugin())
+        NSLog("StudyFlow native bridge registered")
+    }
 }

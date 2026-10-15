@@ -6,6 +6,7 @@ import pathlib
 import re
 import sqlite3
 import subprocess
+import sys
 import time
 
 def run(*args, timeout=120, capture=False):
@@ -58,6 +59,17 @@ try:
 finally:
     if device:
         pathlib.Path("test-results").mkdir(exist_ok=True)
+        if sys.exc_info()[0] is not None:
+            # Only our fixed diagnostic messages; no bridge payloads or credentials.
+            try:
+                log = run("xcrun", "simctl", "spawn", device, "log", "show",
+                          "--last", "5m", "--style", "compact", "--predicate",
+                          'process == "App" AND eventMessage BEGINSWITH "StudyFlow"',
+                          timeout=30, capture=True)
+                pathlib.Path("test-results/ios-native.log").write_text(log, encoding="utf-8")
+                print(log, flush=True)
+            except (subprocess.SubprocessError, OSError) as error:
+                print("Simulator diagnostics:", str(error), flush=True)
         for command in [
             ["xcrun", "simctl", "io", device, "screenshot", "test-results/ios-native.png"],
             ["xcrun", "simctl", "shutdown", device],
