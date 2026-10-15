@@ -606,7 +606,7 @@ function onKeydown(event) {
 
 
 onMounted(() => {
- removeWidgetListener=window.studyflowDesktop?.onWidgetAction?.(input=>{if(!state.value||initializing.value)return;if(input.type==='focus')navigate('focus');else if(input.type==='settings')navigate('settings');else if(input.type==='task'){const task=state.value.tasks.find(t=>t.id===input.id);if(task){navigate('plan');chooseDate(task.due);openEdit(task);}}else navigate('home');});
+ removeWidgetListener=window.studyflowDesktop?.onWidgetAction?.(input=>{if(!state.value||initializing.value)return;if(input.type==='back'){if(activePage.value==='home')window.studyflowDesktop?.minimizeApp?.();else navigate('home');}else if(input.type==='focus')navigate('focus');else if(input.type==='settings')navigate('settings');else if(input.type==='task'){const task=state.value.tasks.find(t=>t.id===input.id);if(task){navigate('plan');chooseDate(task.due);openEdit(task);}}else navigate('home');});
  removeSyncListener=window.studyflowDesktop?.onSyncEvent?.(receiveSyncEvent);
  removeQuitListener=window.studyflowDesktop?.onBeforeQuit?.(flushBeforeQuit);
  removeSuspendListener=window.studyflowDesktop?.onSuspend?.(()=>{if(focusDraft.value.status==='running')pauseFocusSession();});

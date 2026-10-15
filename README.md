@@ -54,3 +54,7 @@ npm run build:portable
 - [发布验收清单](docs/RELEASE_CHECKLIST.md)
 - [CloudBase 初次配置](docs/CLOUDBASE_SETUP.md)
 - [隐私说明](docs/PRIVACY.md)
+
+## 手机端
+
+安卓与 iOS 工程、构建和验收范围见 [手机端说明](docs/MOBILE.md)。手机代码通过独立 PR 验证；iOS 真机安装需要运营者配置签名和 App Group。

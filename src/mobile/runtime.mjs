@@ -70,6 +70,7 @@ export async function installMobileRuntime(){
  };
  bridge=await createMobileBridge({storage,fetchImpl,configuration,effects,recoveryAuthFactory:cfg=>({resetPasswordForEmail:async email=>{const {default:cloudbase}=await import('@cloudbase/js-sdk');return cloudbase.init({env:cfg.envId,accessKey:cfg.anonKey}).auth().resetPasswordForEmail(email);}})});
  bridge.requestNotificationPermission=async()=>({ok:await granted(true)});
+ bridge.minimizeApp=()=>native?App.minimizeApp():Promise.resolve();
  window.studyflowDesktop=bridge;document.documentElement.classList.add('mobile-runtime');
  if(native){
   await App.addListener('appStateChange',({isActive})=>bridge.lifecycle(isActive).catch(()=>{}));
@@ -78,7 +79,7 @@ export async function installMobileRuntime(){
   await LocalNotifications.addListener('localNotificationActionPerformed',event=>bridge.widgetAction({type:event.notification.extra?.page==='focus'?'focus':'open'}));
   await Keyboard.addListener('keyboardWillShow',()=>document.documentElement.classList.add('keyboard-visible'));await Keyboard.addListener('keyboardWillHide',()=>document.documentElement.classList.remove('keyboard-visible'));
   await StatusBar.setStyle({style:Style.Light}).catch(()=>{});
-  await App.addListener('backButton',()=>{window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));});
+  await App.addListener('backButton',()=>{if(document.querySelector('.modal-overlay'))window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));else bridge.widgetAction({type:'back'});});
  }
  return bridge;
 }
