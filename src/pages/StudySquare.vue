@@ -101,7 +101,9 @@ async function unblock(record){
  const result=await act('block',{userId:record.userId,blocked:false},()=>{blockedItems.value=blockedItems.value.filter(b=>b.userId!==record.userId);notice.value='已解除屏蔽。';});if(result)await load();
 }
 function keys(event){
+ if(event.isComposing||event.keyCode===229)return;
  if(!composer.value&&!report.value&&!removeTarget.value&&!blockTarget.value&&!blockedOpen.value)return;
+ if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='k'){event.preventDefault();event.stopImmediatePropagation();return;}
  if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();closeDialog();return;}
  if(event.key==='Tab'&&panel.value){const list=[...panel.value.querySelectorAll('button,input,textarea,select,[tabindex="0"]')].filter(el=>!el.disabled&&el.offsetParent!==null);if(!list.length)return;const first=list[0],last=list.at(-1);if(event.shiftKey&&(document.activeElement===first||!panel.value.contains(document.activeElement))){event.preventDefault();last.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}}
 }

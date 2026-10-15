@@ -32,6 +32,8 @@ const root=path.resolve(__dirname,'../dist'),shots=path.resolve(__dirname,'../te
   await page.getByRole('button',{name:'分享进度',exact:true}).click();let dialog=page.getByRole('dialog',{name:'分享学习进度'});await dialog.waitFor();
   for(const option of await dialog.getByRole('checkbox').all())assert.equal(await option.isChecked(),false,'public data sharing starts disabled');
   await dialog.getByLabel('分享内容',{exact:true}).fill('完成了今天的复习，保留这次进步。');await dialog.getByLabel(/今日专注/).check();
+  await dialog.getByLabel('分享内容',{exact:true}).evaluate(el=>el.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',isComposing:true,bubbles:true})));assert(await dialog.isVisible(),'IME cancellation must retain the post draft');
+  await page.keyboard.press('Control+k');assert.equal(await page.getByRole('dialog',{name:'搜索与快捷操作'}).count(),0,'search must not open behind the publishing modal');
   assert(!(await dialog.getByLabel('发布预览').innerText()).includes('fixture@example.org'));
   await page.evaluate(()=>window.__loseSquareResponse=true);await dialog.getByRole('button',{name:'确认发布',exact:true}).click();await dialog.getByRole('alert').waitFor();assert.equal(await dialog.getByLabel('分享内容',{exact:true}).inputValue(),'完成了今天的复习，保留这次进步。');
   await dialog.getByRole('button',{name:'确认发布',exact:true}).click();await dialog.waitFor({state:'hidden'});await page.getByText('完成了今天的复习，保留这次进步。',{exact:true}).waitFor();
