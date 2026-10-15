@@ -29,7 +29,7 @@ npm run test:mobile:ui
 npm run mobile:sync
 ```
 
-安卓测试包：`cd android && ./gradlew assembleDebug`。通过 debug keystore 签名，可以安装，但不是正式发布签名；不同构建机的 debug 签名可能不同。正式升级发行需由运营者保管固定签名证书。原生数据库、KeyStore 和小组件摘要可通过 `./gradlew connectedDebugAndroidTest` 在一次性模拟器测试。
+安卓测试包：`cd android && ./gradlew assembleDebug`。通过 debug keystore 签名，可以安装，但不是正式发布签名；不同构建机的 debug 签名可能不同。正式升级发行需由运营者保管固定签名证书。原生数据库、KeyStore 和小组件摘要可通过 `./gradlew :app:connectedDebugAndroidTest` 在一次性模拟器测试。
 
 iOS：打开 `ios/App/App.xcodeproj` 的 App scheme。App 和 StudyFlowWidget target 必须选择同一 Team，注册 `com.studyflow.mobile`、`com.studyflow.mobile.widget` 和 `group.com.studyflow.mobile` App Group，并为两个 target 启用该 App Group。仓库不含签名证书、个人 Team ID、密钥或生产学习数据。无账号时可构建模拟器应用验证代码；该模拟器产物不能作为 iPhone 安装包。正式设备签名/TestFlight 需要用户自己的 Apple Developer 配置。
 
