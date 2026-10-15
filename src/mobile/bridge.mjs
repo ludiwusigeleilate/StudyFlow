@@ -85,6 +85,7 @@ export async function createMobileBridge({storage,fetchImpl,configuration,recove
  }
  await switchWorkspace();
  const bridge={platform:'mobile',
+  square:input=>cloud.square(input),
   loadData:async()=>({ok:true,data:copy(active.state),workspaceId:active.workspaceId}),saveData,
   cloudStatus:async()=>({...cloud.status(),canRemember:storage.canRemember!==false,workspace:{workspaceId:active.workspaceId,kind:cloud.status().user?'account':'guest'}}),
   configureCloud:async()=>({ok:false,error:'云项目已由 StudyFlow 统一配置'}),

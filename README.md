@@ -58,3 +58,7 @@ npm run build:portable
 ## 手机端
 
 安卓与 iOS 工程、构建和验收范围见 [手机端说明](docs/MOBILE.md)。手机代码通过独立 PR 验证；iOS 真机安装需要运营者配置签名和 App Group。
+
+## 学习广场
+
+电脑和安卓共用进度分享、公开打卡、鼓励、评论、举报与屏蔽。云端开通及验证见 [docs/LEARNING_SQUARE.md](docs/LEARNING_SQUARE.md)，增量 SQL 在 `cloud/studyflow_square.sql`。安装新版后仍需先执行云端升级，才会有真实的共享动态。

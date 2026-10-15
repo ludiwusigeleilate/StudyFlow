@@ -3,6 +3,7 @@ import App from './App.vue';
 import './style.css';
 import './workspace.css';
 import './mobile.css';
+import './square.css';
 
 async function start(){
   if (!window.studyflowDesktop && (import.meta.env.VITE_MOBILE_PREVIEW === 'true' || window.Capacitor?.isNativePlatform?.())) {

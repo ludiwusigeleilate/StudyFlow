@@ -1,3 +1,4 @@
+import {normalizeSquareCommand} from './square-contract.mjs';
 // Mobile adapter derived from the desktop service; contracts are regression tested.
 import {mergeStudySnapshots,contentOf} from './sync-merge.mjs';
 
@@ -57,9 +58,13 @@ function createCloudBaseService({fetchImpl=globalThis.fetch,onSessionChanged=()=
     lastObservedRemoteAt=null;lastFetchedRemoteAt=null;
     return {ok:true,configured:true,managed,changed:true};
   }
-  async function request(path,{method='GET',body,authenticated=false,prefer,retry=true}={}){
+  async function request(path,{method='GET',body,authenticated=false,prefer,retry=true,expectedUserId}={}){
     if(!configuration)throw new Error('请先配置腾讯云 CloudBase PG 环境');
-    if(authenticated)await ensureAccess();
+    if(authenticated){
+      if(expectedUserId&&session?.userId!==expectedUserId)throw Error('账号已切换，请重新打开学习广场');
+      await ensureAccess();
+      if(expectedUserId&&session?.userId!==expectedUserId)throw Error('账号已切换，请重新打开学习广场');
+    }
     let response;
     try{
       response=await fetchImpl(`${configuration.url}${path}`,{method,headers:{
@@ -74,7 +79,7 @@ function createCloudBaseService({fetchImpl=globalThis.fetch,onSessionChanged=()=
     const raw=await response.text();
     let data=null;
     try{data=raw?JSON.parse(raw):null;}catch{data=null;}
-    if(response.status===401&&authenticated&&retry){await refreshOnce();return request(path,{method,body,authenticated,prefer,retry:false});}
+    if(response.status===401&&authenticated&&retry){if(expectedUserId&&session?.userId!==expectedUserId)throw Error('账号已切换，请重新打开学习广场');await refreshOnce();return request(path,{method,body,authenticated,prefer,retry:false,expectedUserId});}
     if(!response.ok){
       const description=String(data?.error_description||data?.message||'').slice(0,160);
       if(response.status===401)throw new Error(authenticated?'账号认证已过期，请重新登录':'账号或密码不正确，请确认已注册且开启账号密码登录');
@@ -307,9 +312,20 @@ function createCloudBaseService({fetchImpl=globalThis.fetch,onSessionChanged=()=
       return {ok:true,snapshot:rows[0].payload,createdAt:rows[0].created_at};
     }catch(error){return {ok:false,error:error.message};}
   }
+  async function square({action,input={},expectedUserId}={}){
+    if(!session||!expectedUserId||session.userId!==expectedUserId)return {ok:false,error:'请登录当前账号后重新打开学习广场'};
+    const identity=session.userId;
+    try{
+      const payload=normalizeSquareCommand(action,input);
+      const result=await request('/v1/rdb/rest/rpc/studyflow_square',{method:'POST',authenticated:true,expectedUserId:identity,body:{p_action:action,p_input:payload}});
+      if(session?.userId!==identity)return {ok:false,stale:true,error:'账号已切换，已丢弃旧广场响应'};
+      if(!result||typeof result!=='object'||result.ok!==true)return {ok:false,error:'广场接口返回无效，请稍后刷新'};
+      return result;
+    }catch(error){const message=String(error.message||'广场暂时无法连接');return {ok:false,error:/找不到 CloudBase|HTTP 404|PGRST202|studyflow_square.*不存在/.test(message)?'学习广场尚未开通，请等待发布者完成云端升级':message};}
+  }
   return {configure,matchesConfiguration,status,signIn,signUp,sendVerification,restoreOffline,resume,signOut,
     requestPasswordChangeCode,changePassword,requestRecoveryCode,resetPassword,requestDeletionCode,deleteAccount,
-    pull,acknowledgePull,push,sync,listHistory,readHistory};
+    pull,acknowledgePull,push,sync,listHistory,readHistory,square};
 }
 
 export {validateCloudBaseConfiguration,createCloudBaseService};

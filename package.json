@@ -14,7 +14,7 @@
     "build:win": "npm run build && electron-builder --win nsis --x64 --publish never",
     "build:portable": "npm run build && electron-builder --win portable --x64 --publish never",
     "test": "node tests/prototype.cjs && node tests/planner.mjs && node tests/focus.mjs && node tests/focus-persistence.mjs && node tests/notes.mjs && node tests/metrics.mjs && node tests/assistant.mjs && node tests/backup.mjs && node tests/save-queue.mjs && node tests/reminder.cjs && node tests/database.cjs && node tests/workspaces.cjs && node tests/desktop.cjs && node tests/portable.cjs && node tests/ai.cjs && node tests/ai-vault.cjs && node tests/cloudbase.cjs && node tests/cloud-recovery.cjs && node tests/sync-merge.cjs && node tests/updater.cjs && node tests/secure-session.cjs && node tests/learning.mjs && node tests/sync-engine.cjs && node tests/migration.cjs && node tests/session-resume.cjs && node tests/customization.mjs && node tests/widget.cjs",
-    "verify": "npm run test && npm run build",
+    "verify": "npm run test && npm run test:square && npm run build",
     "test:ui": "npm run build && node tests/ui.cjs",
     "test:widget:desktop": "electron tests/widget-native.cjs",
     "mobile:sync": "npm run build && cap sync",
@@ -22,7 +22,9 @@
     "mobile:ios": "npm run mobile:sync && cap open ios",
     "mobile:preview": "vite --host 127.0.0.1 --mode mobile",
     "test:mobile": "node tests/mobile.mjs",
-    "test:mobile:ui": "node tests/mobile-ui.cjs"
+    "test:mobile:ui": "node tests/mobile-ui.cjs",
+    "test:square": "node tests/square.mjs",
+    "test:square:ui": "npm run build && node tests/square-ui.cjs"
   },
   "dependencies": {
     "@capacitor/android": "^8.5.3",
@@ -40,6 +42,7 @@
     "vue": "^3.5.40"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.5.10",
     "@vitejs/plugin-vue": "^6.0.2",
     "concurrently": "^9.2.1",
     "electron": "^44.7.0",
