@@ -1,0 +1,125 @@
+// Mobile adapter derived from the desktop service; contracts are regression tested.
+
+// Provider keys never enter SQLite. Optional local persistence requires Windows
+// DPAPI encryption. Custom endpoint opt-in accepts only public HTTPS hosts.
+const PROVIDERS=Object.freeze({
+  zhipu:Object.freeze({label:'智谱（默认免费模型）',endpoint:'https://open.bigmodel.cn/api/paas/v4/chat/completions',defaultModel:'glm-4.7-flash',format:'chat',fixedModel:true}),
+  openai:Object.freeze({label:'OpenAI',endpoint:'https://api.openai.com/v1/responses',defaultModel:'gpt-4.1-mini',format:'responses'}),
+  deepseek:Object.freeze({label:'DeepSeek',endpoint:'https://api.deepseek.com/chat/completions',defaultModel:'deepseek-flash',format:'chat'}),
+  qwen:Object.freeze({label:'通义千问（阿里云百炼）',endpoint:'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions',defaultModel:'qwen-plus',format:'chat'}),
+  custom:Object.freeze({label:'其他 OpenAI 兼容接口',endpoint:'',defaultModel:'custom-model',format:'chat'}),
+});
+const API_URL=PROVIDERS.openai.endpoint;
+const DEFAULT_PROVIDER='zhipu';
+const SYSTEM_MESSAGE='你是 StudyFlow 考研学习助手，擅长数学、英语、政治及计算机408备考规划。用简体中文给出具体、谨慎、可执行的建议。不要假称已修改用户计划，不要猜测官方考试日期或分数线。若涉及事实不确定，应提醒用户核实。';
+
+function validModel(model){return typeof model==='string' && /^[a-zA-Z0-9._-]{2,70}$/.test(model);}
+function validKey(key){return typeof key==='string' && key.length>=12 && key.length<=512 && /^[\x21-\x7e]+$/.test(key);}
+function validCustomEndpoint(value){
+  if(typeof value!=='string'||value.length>360)return false;
+  try{
+    const url=new URL(value);
+    const hostname=url.hostname.toLowerCase();
+    return url.protocol==='https:' && !url.username && !url.password && !url.search && !url.hash
+      && (!url.port||url.port==='443') && hostname.includes('.') && !hostname.startsWith('.')
+      && !hostname.endsWith('.local') && !hostname.endsWith('.internal')
+      && !hostname.endsWith('.localhost') && hostname!=='localhost'
+      && /^[a-z0-9.-]+$/.test(hostname) && !/(^|\.)localhost$/.test(hostname)
+      && !/^[0-9.]+$/.test(hostname) && !url.pathname.includes('..')
+      && url.pathname.startsWith('/') && url.pathname.length>=2;
+  }catch{return false;}
+}
+function outputText(data,format){
+  if(format==='responses') return (data?.output||[]).flatMap(item=>item.content||[]).filter(item=>item.type==='output_text').map(item=>item.text||'').join('\n').trim();
+  const content=data?.choices?.[0]?.message?.content;
+  return typeof content==='string'?content.trim():Array.isArray(content)?content.map(item=>item.text||'').join('\n').trim():'';
+}
+
+function createAIService({fetchImpl=globalThis.fetch,loadStored=()=>({}),saveStored=()=>{},canRemember=false}={}){
+  const credentials=new Map();
+  try{
+    const stored=loadStored();
+    for(const [provider,entry] of Object.entries(stored||{})){
+      if(!Object.hasOwn(PROVIDERS,provider)||!validKey(entry.apiKey)||!validModel(entry.model))continue;
+      if(PROVIDERS[provider].fixedModel&&entry.model!==PROVIDERS[provider].defaultModel)continue;
+      if(provider==='custom'&&!validCustomEndpoint(entry.endpoint))continue;
+      credentials.set(provider,{apiKey:entry.apiKey,model:entry.model,endpoint:entry.endpoint||'',remember:true});
+    }
+  }catch{/* A corrupted vault must not block offline studying. */}
+  function persist(){
+    saveStored(Object.fromEntries([...credentials].filter(([,record])=>record.remember).map(([id,record])=>[id,record])));
+  }
+  function status(){
+    return {
+      configured:credentials.has(DEFAULT_PROVIDER),provider:DEFAULT_PROVIDER,
+      model:credentials.get(DEFAULT_PROVIDER)?.model||PROVIDERS[DEFAULT_PROVIDER].defaultModel,
+      canRemember,
+      providers:Object.fromEntries(Object.entries(PROVIDERS).map(([id,info])=>[id,{label:info.label,configured:credentials.has(id),model:credentials.get(id)?.model||info.defaultModel,endpoint:credentials.get(id)?.endpoint||'',remember:!!credentials.get(id)?.remember}])),
+    };
+  }
+  function configure(input){
+    if(!input||typeof input!=='object')return {ok:false,error:'无效的 AI 配置'};
+    const provider=input.provider||DEFAULT_PROVIDER;
+    if(!Object.hasOwn(PROVIDERS,provider))return {ok:false,error:'不支持的 AI 服务商'};
+    if(input.clear===true){
+      const old=credentials.get(provider);credentials.delete(provider);
+      if(old?.remember)try{persist();}catch(error){credentials.set(provider,old);return {ok:false,error:error.message};}
+      return {ok:true,configured:false,provider,model:PROVIDERS[provider].defaultModel};
+    }
+    const apiKey=String(input.apiKey||'').trim();
+    const model=String(input.model||PROVIDERS[provider].defaultModel).trim();
+    const remember=input.remember===true;
+    const endpoint=provider==='custom'?String(input.endpoint||'').trim():'';
+    if(!validKey(apiKey)||(provider==='openai'&&!/^sk-[A-Za-z0-9_-]+$/.test(apiKey))){
+      return {ok:false,error:'请输入该服务商提供的有效 API Key（不能含空格或换行）'};
+    }
+    if(!validModel(model))return {ok:false,error:'模型名称不符合要求'};
+    if(PROVIDERS[provider].fixedModel&&model!==PROVIDERS[provider].defaultModel)return {ok:false,error:'默认服务仅使用 glm-4.7-flash，不会切换到收费模型'};
+    if(provider==='custom'&&!validCustomEndpoint(endpoint))return {ok:false,error:'请输入公开 HTTPS 域名的完整 /chat/completions 地址（不允许 IP、内网域名、参数或非标准端口）'};
+    if(remember&&!canRemember)return {ok:false,error:'当前系统不支持安全记住 AI 密钥，请取消勾选'};
+    const previous=credentials.get(provider);
+    credentials.set(provider,{apiKey,model,endpoint,remember});
+    if(remember||previous?.remember)try{persist();}catch(error){
+      if(previous)credentials.set(provider,previous);else credentials.delete(provider);
+      return {ok:false,error:`加密保存 API Key 失败：${error.message}`};
+    }
+    return {ok:true,configured:true,provider,model,remember};
+  }
+  async function ask(input){
+    const provider=input?.provider||DEFAULT_PROVIDER;
+    if(!Object.hasOwn(PROVIDERS,provider))return {ok:false,error:'不支持的 AI 服务商'};
+    const settings=credentials.get(provider);
+    if(!settings)return {ok:false,error:`请先连接 ${PROVIDERS[provider].label} API Key`};
+    const question=typeof input?.question==='string'?input.question.trim():'';
+    if(!question||question.length>2400)return {ok:false,error:'问题长度需在 1–2400 字之间'};
+    const context=input.includeContext&&typeof input.context==='string'?input.context.slice(0,3200):'';
+    const message=context?`我主动选择附上以下学习摘要：\n${context}\n\n我的问题：\n${question}`:question;
+    const info=PROVIDERS[provider];
+    const messages=[{role:'system',content:SYSTEM_MESSAGE},{role:'user',content:message}];
+    const payload=info.format==='responses'
+      ?{model:settings.model,input:messages,max_output_tokens:800,store:false}
+      :{model:settings.model,messages,max_tokens:800,stream:false};
+    // Keep the default short-answer service from exhausting the output budget
+    // on reasoning tokens before returning its visible answer.
+    if(provider==='zhipu')payload.thinking={type:'disabled'};
+    try{
+      const response=await fetchImpl(provider==='custom'?settings.endpoint:info.endpoint,{
+        method:'POST',headers:{Authorization:`Bearer ${settings.apiKey}`,'Content-Type':'application/json'},
+        body:JSON.stringify(payload),signal:AbortSignal.timeout(30000),redirect:'error',
+      });
+      if(!response.ok){
+        const status=response.status;
+        return {ok:false,error:status===401?'API Key 无效或无权访问该模型':status===429?'请求过于频繁或额度不足，请稍后重试':`${info.label} 请求失败（HTTP ${status}）`};
+      }
+      const data=await response.json();
+      const answer=outputText(data,info.format);
+      if(!answer)return {ok:false,error:`${info.label} 未返回有效文字，请检查模型名称或重试`};
+      return {ok:true,answer:answer.slice(0,8000),provider,model:settings.model};
+    }catch(error){
+      return {ok:false,error:error?.name==='TimeoutError'?`${info.label} 响应超时`:`${info.label} 网络连接失败，请检查网络后重试`};
+    }
+  }
+  return {configure,ask,status};
+}
+
+export {createAIService,PROVIDERS,API_URL,validCustomEndpoint};

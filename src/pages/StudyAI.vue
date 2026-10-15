@@ -53,7 +53,7 @@ async function refreshStatus(initial=false){
 onMounted(()=>{refreshStatus(true).catch(()=>{});});
 async function configure(){
   error.value='';
-  if(!props.desktop){error.value='在线 AI 仅在 Windows 桌面版中可用';return;}
+  if(!props.desktop){error.value='请在 StudyFlow 应用中连接模型';return;}
   try{
     const result=await window.studyflowDesktop.configureAI({provider:provider.value,apiKey:keyInput.value,model:modelInput.value,endpoint:endpointInput.value,remember:remember.value});
     if(!result?.ok)throw new Error(result?.error||'配置失败');
@@ -97,9 +97,9 @@ const question=ref('');
         <details ref="connectionElement" class="sf-panel assistant-connection"><summary>模型连接 · {{configured?current.label:'未连接'}}</summary>
           <label class="native-field">选择服务商<select v-model="provider" :disabled="loading"><option v-for="item in providerOptions" :key="item.id" :value="item.id">{{item.label}}</option></select></label>
           <p v-if="provider==='zhipu'" class="setting-hint">预设 GLM-4.7-Flash，目前官方免费，受平台限流与政策约束。在智谱开放平台创建 API Key 后填入即可；不会自动切换到收费模型。</p>
-          <template v-if="!configured"><label v-if="provider==='custom'" class="native-field">兼容接口地址（HTTPS）<input v-model="endpointInput" type="url" spellcheck="false" maxlength="360" placeholder="https://api.example.com/v1/chat/completions"></label><label class="native-field">{{current.label}} API Key<input v-model="keyInput" type="password" autocomplete="off" spellcheck="false" placeholder="输入所选服务商的 API Key"></label><label class="native-field">模型名称<input v-model="modelInput" :readonly="provider==='zhipu'" autocomplete="off" maxlength="70" :placeholder="current.defaultModel"></label><label v-if="canRemember" class="native-check"><input v-model="remember" type="checkbox">在本机加密记住密钥（Windows）</label><button class="sf-button primary" :disabled="!desktop||loading" @click="configure">连接 {{current.label}}</button></template>
+          <template v-if="!configured"><label v-if="provider==='custom'" class="native-field">兼容接口地址（HTTPS）<input v-model="endpointInput" type="url" spellcheck="false" maxlength="360" placeholder="https://api.example.com/v1/chat/completions"></label><label class="native-field">{{current.label}} API Key<input v-model="keyInput" type="password" autocomplete="off" spellcheck="false" placeholder="输入所选服务商的 API Key"></label><label class="native-field">模型名称<input v-model="modelInput" :readonly="provider==='zhipu'" autocomplete="off" maxlength="70" :placeholder="current.defaultModel"></label><label v-if="canRemember" class="native-check"><input v-model="remember" type="checkbox">在本机安全记住密钥</label><button class="sf-button primary" :disabled="!desktop||loading" @click="configure">连接 {{current.label}}</button></template>
           <template v-else><p class="good-status">✓ 已连接 {{current.label}} · {{providerStates[provider]?.model}}</p><button class="sf-button secondary" :disabled="loading" @click="removeKey">清除当前服务商密钥</button></template>
-          <p class="setting-hint">默认只保存在运行内存里；勾选后用 Windows 系统加密机制保存到本机，不写入 SQLite、云同步或导出备份。自定义接口的 API Key 将发送至你填写的域名，请仅使用可信服务。模型调用可能单独计费；默认不附带学习摘要。</p>
+          <p class="setting-hint">默认只保存在运行内存里；勾选后用系统安全存储保存到本机，不写入 SQLite、云同步或导出备份。自定义接口的 API Key 将发送至你填写的域名，请仅使用可信服务。模型调用可能单独计费；默认不附带学习摘要。</p>
         </details>
       </div>
     </div>

@@ -1,0 +1,72 @@
+name: StudyFlow mobile validation
+on:
+  workflow_dispatch:
+  push:
+    branches: ['codex/studyflow-mobile*']
+  pull_request:
+    paths: ['android/**', 'ios/**', 'src/**', 'tests/mobile*', 'tests/ui-fixture.cjs', 'package*.json', 'capacitor.config.json', '.github/workflows/mobile-validation.yml']
+permissions:
+  contents: read
+jobs:
+  mobile-ui:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '24', cache: npm}
+      - run: npm ci
+      - run: npm run verify && npm run test:mobile
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:mobile:ui && npm run test:ui
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: StudyFlow-Mobile-UI, path: test-results/mobile/, retention-days: 14}
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '24', cache: npm}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '21'}
+      - run: npm ci && npm run mobile:sync
+      - run: chmod +x android/gradlew
+      - run: ./gradlew assembleDebug lintDebug
+        working-directory: android
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: cd android && ./gradlew connectedDebugAndroidTest
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StudyFlow-Android-test-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: StudyFlow-Android-test-results
+          path: |
+            android/app/build/reports/androidTests/
+            android/app/build/reports/lint-results-debug.html
+          retention-days: 14
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '24', cache: npm}
+      - run: npm ci && npm run mobile:sync
+      - name: Build iOS application and WidgetKit extension without distribution signing
+        run: xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath ios/DerivedData CODE_SIGNING_ALLOWED=NO build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StudyFlow-iOS-Simulator-build
+          path: ios/DerivedData/Build/Products/Debug-iphonesimulator/
+          retention-days: 14
