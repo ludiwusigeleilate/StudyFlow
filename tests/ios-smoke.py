@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Launch a disposable iPhone simulator; never use production credentials."""
 import json
+import os
 import pathlib
 import re
 import sqlite3
@@ -19,13 +20,18 @@ try:
     runtimes = [(tuple(map(int, re.findall(r"\d+", key))), key, phones)
                 for key, devices in listing["devices"].items() if ".iOS-" in key
                 if (phones := [phone for phone in devices if phone["name"].startswith("iPhone")])]
+    requested_runtime = os.environ.get("IOS_SMOKE_RUNTIME")
+    if requested_runtime:
+        runtimes = [item for item in runtimes if item[1] == requested_runtime]
+    if not runtimes:
+        raise RuntimeError(f"No available iPhone for requested runtime: {requested_runtime}")
     _, runtime, phones = max(runtimes, key=lambda item: item[0])
     phone_type = phones[0].get("deviceTypeIdentifier") or phones[0]["name"]
     # A fresh device avoids migration of the runner image's pre-existing devices.
     device = run("xcrun", "simctl", "create", "StudyFlow Smoke", phone_type, runtime, capture=True)
     print("Selected runtime:", runtime, "device:", device, flush=True)
     run("xcrun", "simctl", "boot", device)
-    run("xcrun", "simctl", "bootstatus", device, "-b", timeout=300)
+    run("xcrun", "simctl", "bootstatus", device, "-b", timeout=600)
     run("xcrun", "simctl", "install", device,
         "ios/DerivedData/Build/Products/Debug-iphonesimulator/App.app")
     run("xcrun", "simctl", "launch", device, "com.studyflow.mobile")

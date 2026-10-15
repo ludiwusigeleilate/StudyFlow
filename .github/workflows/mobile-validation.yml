@@ -4,7 +4,7 @@ on:
   push:
     branches: ['codex/studyflow-mobile*']
   pull_request:
-    paths: ['android/**', 'ios/**', 'src/**', 'tests/mobile*', 'tests/ui-fixture.cjs', 'package*.json', 'capacitor.config.json', '.github/workflows/mobile-validation.yml']
+    paths: ['android/**', 'ios/**', 'src/**', 'tests/mobile*', 'tests/ios-smoke.py', 'tests/ui-fixture.cjs', 'package*.json', 'capacitor.config.json', '.github/workflows/mobile-validation.yml']
 concurrency:
   group: studyflow-mobile-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
@@ -65,7 +65,11 @@ jobs:
             android/app/build/reports/lint-results-debug.html
           retention-days: 14
   ios:
-    runs-on: macos-latest
+    # Pin the host, Xcode and runtime: macos-latest/iOS 26.5 stalled in CoreLocationMigrator.
+    runs-on: macos-15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      IOS_SMOKE_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-18-6
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -74,14 +78,14 @@ jobs:
       - run: npm ci && npm run mobile:sync
       - name: Build iOS application and WidgetKit extension without distribution signing
         run: xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath ios/DerivedData CODE_SIGNING_ALLOWED=NO build
-      - name: Launch the iOS app and verify native SQLite initialization
-        timeout-minutes: 12
-        run: python3 tests/ios-smoke.py
       - uses: actions/upload-artifact@v4
         with:
           name: StudyFlow-iOS-Simulator-build
           path: ios/DerivedData/Build/Products/Debug-iphonesimulator/
           retention-days: 14
+      - name: Launch the iOS app and verify native SQLite initialization
+        timeout-minutes: 15
+        run: python3 tests/ios-smoke.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
