@@ -75,7 +75,8 @@ jobs:
       - name: Build iOS application and WidgetKit extension without distribution signing
         run: xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath ios/DerivedData CODE_SIGNING_ALLOWED=NO build
       - name: Launch the iOS app and verify native SQLite initialization
-        run: bash tests/ios-smoke.sh
+        timeout-minutes: 12
+        run: python3 tests/ios-smoke.py
       - uses: actions/upload-artifact@v4
         with:
           name: StudyFlow-iOS-Simulator-build
