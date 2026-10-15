@@ -51,7 +51,9 @@ const root=path.resolve(__dirname,'../dist'),shots=path.resolve(__dirname,'../te
     await page.screenshot({path:path.join(shots,`${dark?'dark':'light'}-${width}-feed.png`)});
     await page.getByRole('button',{name:'分享进度',exact:true}).click();dialog=page.getByRole('dialog');await dialog.getByLabel('分享内容',{exact:true}).fill('页面预览，尚未发布。');
     assert.equal(await page.locator('.square-modal').evaluate(el=>el.classList.contains('square-dark')),dark,'dialog follows the real saved theme');
-    assert(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1),`dialog no clipping ${dark}-${width}`);await page.screenshot({path:path.join(shots,`${dark?'dark':'light'}-${width}-composer.png`)});await page.keyboard.press('Escape');
+    assert(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1),`dialog no clipping ${dark}-${width}`);await page.screenshot({path:path.join(shots,`${dark?'dark':'light'}-${width}-composer.png`)});
+    if(mobile)await page.evaluate(()=>window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'})));else await page.keyboard.press('Escape');
+    await dialog.waitFor({state:'hidden'});
     if(mobile){assert(await page.getByRole('navigation',{name:'手机学习导航'}).getByRole('button',{name:'广场',exact:true}).isVisible());assert(await page.getByRole('navigation',{name:'手机学习导航'}).getByRole('button',{name:'助手',exact:true}).isVisible());}
    }
   }

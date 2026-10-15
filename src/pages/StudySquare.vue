@@ -108,8 +108,8 @@ function keys(event){
 watch([composer,report,removeTarget,blockTarget,blockedOpen],()=>nextTick(()=>{if(!composer.value)panel.value?.querySelector('button,input,select')?.focus();}));
 watch([userId,filter],()=>{generation++;items.value=[];next.value=null;hasMore.value=false;error.value='';notice.value='';loading.value=false;busy.value=false;commentsLoading.value=false;composer.value=null;report.value=null;removeTarget.value=null;blockTarget.value=null;blockedOpen.value=false;openPost.value=null;comments.value=[];checked.value=false;totalDays.value=0;streak.value=0;load();},{immediate:true});
 function visibleRefresh(){if(foreground&&!document.hidden&&!composer.value&&!report.value&&!removeTarget.value&&!blockTarget.value&&!openPost.value&&!blockedOpen.value&&!busy.value&&!loading.value&&(document.querySelector('.content-container')?.scrollTop||0)<80)load();}
-onMounted(()=>{document.addEventListener('keydown',keys,true);document.addEventListener('visibilitychange',visibleRefresh);refreshTimer=setInterval(visibleRefresh,60000);removeLifecycle=window.studyflowDesktop?.onLifecycle?.(active=>{foreground=active;if(active)visibleRefresh();});});
-onBeforeUnmount(()=>{disposed=true;generation++;clearInterval(refreshTimer);removeLifecycle?.();document.removeEventListener('keydown',keys,true);document.removeEventListener('visibilitychange',visibleRefresh);});
+onMounted(()=>{window.addEventListener('keydown',keys,true);document.addEventListener('visibilitychange',visibleRefresh);refreshTimer=setInterval(visibleRefresh,60000);removeLifecycle=window.studyflowDesktop?.onLifecycle?.(active=>{foreground=active;if(active)visibleRefresh();});});
+onBeforeUnmount(()=>{disposed=true;generation++;clearInterval(refreshTimer);removeLifecycle?.();window.removeEventListener('keydown',keys,true);document.removeEventListener('visibilitychange',visibleRefresh);});
 </script>
 
 <template>
