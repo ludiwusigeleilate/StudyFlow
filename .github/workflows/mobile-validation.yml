@@ -31,6 +31,7 @@ jobs:
             test-results/mobile/
             test-results/square/
             test-results/ai-planner/
+            test-results/notes/
           retention-days: 14
   android:
     runs-on: ubuntu-latest
