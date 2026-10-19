@@ -106,7 +106,9 @@ export function scheduleAIPlan(answer,input,state,now=new Date()){
   return {...result,summary:plan.summary};
 }
 export function undoAIPlan(state,records){
+  // SQLite/remote snapshots may reorder object keys without changing a task.
+  const signature=value=>JSON.stringify(value,(_key,item)=>item&&typeof item==='object'&&!Array.isArray(item)?Object.fromEntries(Object.keys(item).sort().map(key=>[key,item[key]])):item);
   const originals=new Map(records.map(t=>[t.id,t]));
-  const removable=new Set(state.tasks.filter(t=>originals.has(t.id)&&JSON.stringify(t)===JSON.stringify(originals.get(t.id))&&!t.done&&!t.actual&&state.focusDraft?.taskId!==t.id&&!state.sessions.some(s=>s.taskId===t.id)).map(t=>t.id));
+  const removable=new Set(state.tasks.filter(t=>originals.has(t.id)&&signature(t)===signature(originals.get(t.id))&&!t.done&&!t.actual&&state.focusDraft?.taskId!==t.id&&!state.sessions.some(s=>s.taskId===t.id)).map(t=>t.id));
   return {tasks:state.tasks.filter(t=>!removable.has(t.id)),removed:removable.size,kept:state.tasks.filter(t=>originals.has(t.id)&&!removable.has(t.id)).length};
 }

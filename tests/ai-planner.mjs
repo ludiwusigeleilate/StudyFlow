@@ -43,6 +43,14 @@ const cleaned=scheduleAIPlan(JSON.stringify({summary:'说明',tasks:[extra]}),in
 assert.notEqual(cleaned.id,999);assert.equal(cleaned.done,false);assert.equal(cleaned.actual,0);assert.equal(cleaned.priority,'中');assert.equal(cleaned.due,date);
 const full={...state,tasks:[old,...result.created]};
 assert.deepEqual(undoAIPlan(full,result.created).tasks,[old]);
+const {openStudyDatabase}=createRequire(import.meta.url)('../electron/database.cjs');
+const database=openStudyDatabase(':memory:');
+try{
+ database.saveState({...full,notes:[],checkins:[]});
+ const loaded=database.loadState();
+ assert.equal(loaded.tasks.filter(t=>t.title.startsWith('树的')).length,2,'real SQLite retains generated dates/times/details');
+ assert.equal(undoAIPlan(loaded,result.created).removed,2,'SQLite key ordering must not prevent batch undo');
+}finally{database.close();}
 for(const changed of [{done:true},{actual:1},{title:'用户修改'}]){
  const s={...full,tasks:full.tasks.map(t=>t.id===result.created[0].id?{...t,...changed}:t)};
  assert.equal(undoAIPlan(s,result.created).kept,1);
