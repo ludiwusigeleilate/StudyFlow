@@ -257,6 +257,7 @@ else {
     secureHandle('studyflow:update:check',()=>updateService.check());
     secureHandle('studyflow:update:download',()=>updateService.download());
     secureHandle('studyflow:update:install',()=>updateService.install());
+    secureHandle('studyflow:square',async input=>{await cloudInitPromise;return cloudService.square(input);});
     secureHandle('studyflow:cloud:status',async()=>{
       await cloudInitPromise;
       return {...cloudService.status(),canRemember:!!secureSessionStore?.enabled,

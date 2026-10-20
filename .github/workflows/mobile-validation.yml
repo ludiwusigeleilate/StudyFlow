@@ -1,0 +1,105 @@
+name: StudyFlow mobile validation
+on:
+  workflow_dispatch:
+  push:
+    branches: ['codex/studyflow-mobile*']
+  pull_request:
+    paths: ['android/**', 'ios/**', 'src/**', 'cloud/studyflow_square.sql', 'tests/square*', 'tests/mobile*', 'tests/ios-smoke.py', 'tests/ui-fixture.cjs', 'tests/growth*', 'tests/photo-fixture.json', 'package*.json', 'capacitor.config.json', '.github/workflows/mobile-validation.yml']
+concurrency:
+  group: studyflow-mobile-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  mobile-ui:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '24', cache: npm}
+      - run: npm ci
+      - run: npm run verify && npm run test:mobile
+      - run: sudo apt-get update -qq && sudo apt-get install -y fonts-noto-cjk
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:mobile:ui && npm run test:ui && npm run test:square:ui && npm run test:ai:ui && npm run test:growth:ui
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: StudyFlow-Mobile-UI
+          path: |
+            test-results/mobile/
+            test-results/square/
+            test-results/ai-planner/
+            test-results/notes/
+            test-results/growth/
+          retention-days: 14
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '24', cache: npm}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '21', cache: gradle}
+      - run: npm ci && npm run mobile:sync
+      - run: chmod +x android/gradlew
+      - run: ./gradlew assembleDebug lintDebug
+        working-directory: android
+      - name: Enable hardware acceleration for the Android emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: cd android && ./gradlew :app:connectedDebugAndroidTest
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StudyFlow-Android-test-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: StudyFlow-Android-test-results
+          path: |
+            android/app/build/reports/androidTests/
+            android/app/build/reports/lint-results-debug.html
+          retention-days: 14
+  ios:
+    # Pin the host, Xcode and runtime: macos-latest/iOS 26.5 stalled in CoreLocationMigrator.
+    runs-on: macos-15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      IOS_SMOKE_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-18-6
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '24', cache: npm}
+      - run: npm ci && npm run mobile:sync
+      - name: Build iOS application and WidgetKit extension with local simulator signing
+        run: xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath ios/DerivedData CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO CODE_SIGN_STYLE=Manual build
+      - name: Launch the iOS app and verify native SQLite initialization
+        timeout-minutes: 15
+        run: python3 tests/ios-smoke.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: StudyFlow-iOS-Simulator-build
+          path: ios/DerivedData/Build/Products/Debug-iphonesimulator/
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: StudyFlow-iOS-native-preview
+          path: |
+            test-results/ios-native.png
+            test-results/ios-native.log
+          retention-days: 14

@@ -2,8 +2,17 @@ import { createApp } from 'vue';
 import App from './App.vue';
 import './style.css';
 import './workspace.css';
+import './mobile.css';
+import './square.css';
 
-createApp(App).mount('#app');
+async function start(){
+  if (!window.studyflowDesktop && (import.meta.env.VITE_MOBILE_PREVIEW === 'true' || window.Capacitor?.isNativePlatform?.())) {
+    try { const {installMobileRuntime}=await import('./mobile/runtime.mjs'); await installMobileRuntime(); }
+    catch { document.getElementById('app').textContent='手机本地数据暂时无法加载。为保护学习记录，已停止初始化；请关闭后重试。'; return; }
+  }
+  createApp(App).mount('#app');
+}
+start();
 
 // Browser-only lightweight edition; desktop Electron uses its own offline assets.
 if (!window.studyflowDesktop && 'serviceWorker' in navigator &&

@@ -1,3 +1,4 @@
+import {validateGrowthSnapshot,cleanAttachments,cleanGoals,cleanExams,cleanTimetable} from './growth-contract.mjs';
 import {taskDetails} from './task-details.mjs';
 import {getSubjects} from './subjects.mjs';
 import {validAvatar} from './avatar.mjs';
@@ -27,12 +28,14 @@ export function parseBackup(source) {
   if(s.tasks.length!==new Set(s.tasks.map(t=>String(t.id))).size ||
     s.notes.length!==new Set(s.notes.map(n=>String(n.id))).size ||
     s.sessions.length!==new Set(s.sessions.map(r=>String(r.id))).size)throw new Error('备份包含重复记录标识符');
+  validateGrowthSnapshot(s);
   const profile=s.profile&&typeof s.profile==='object'?s.profile:{};
   const settings=s.settings&&typeof s.settings==='object'?s.settings:{};
   return {
+    ...(s.goals!==undefined?{goals:cleanGoals(s.goals)}:{}),...(s.exams!==undefined?{exams:cleanExams(s.exams)}:{}),
     tasks:s.tasks.map(t=>({id:Number(t.id),title:t.title,subject:short(t.subject,32)||'408',minutes:positive(t.minutes,600),done:!!t.done,
       actual:positive(t.actual),priority:['高','中','低'].includes(t.priority)?t.priority:'中',start:CLOCK.test(t.start)?t.start:'',end:CLOCK.test(t.end)?t.end:'',due:t.due,...taskDetails(t),...(Number.isSafeInteger(t.reviewNoteId)&&t.reviewNoteId>0?{reviewNoteId:t.reviewNoteId}:{})})),
-    notes:s.notes.map(n=>({id:Number(n.id),type:n.type==='mistake'?'mistake':'note',subject:short(n.subject,32)||'408',title:n.title,content:short(n.content,50000),reason:short(n.reason,10000),tags:short(n.tags,500),reviewed:!!n.reviewed,
+    notes:s.notes.map(n=>({...(n.attachments!==undefined?{attachments:cleanAttachments(n.attachments)}:{}),id:Number(n.id),type:n.type==='mistake'?'mistake':'note',subject:short(n.subject,32)||'408',title:n.title,content:short(n.content,50000),reason:short(n.reason,10000),tags:short(n.tags,500),reviewed:!!n.reviewed,
       updated:DATE.test(n.updated)?n.updated:'',nextReview:DATE.test(n.nextReview)?n.nextReview:'',reviewCount:positive(n.reviewCount,10000),
       ...(typeof n.knowledgePoint==='string'?{knowledgePoint:short(n.knowledgePoint,120)}:{}),
       ...(['again','hard','ok','easy'].includes(n.reviewLevel)?{reviewLevel:n.reviewLevel}:{}),
@@ -45,7 +48,7 @@ export function parseBackup(source) {
     profile:{avatar:validAvatar(profile.avatar)?profile.avatar:'',nickname:short(profile.nickname,24).trim()||'考研同学',examYear:Number.isInteger(Number(profile.examYear))&&Number(profile.examYear)>=2000&&Number(profile.examYear)<=2100?Number(profile.examYear):new Date().getFullYear()+1},
     subjects:getSubjects(s),
     examDate:DATE.test(s.examDate)?s.examDate:'',
-    settings:{reminderTime:CLOCK.test(settings.reminderTime)?settings.reminderTime:'10:00',reminderEnabled:settings.reminderEnabled!==false,autoStart:settings.autoStart===true,threshold:[0,15,30,60].includes(settings.threshold)?settings.threshold:15,...(Number.isFinite(settings.dailyBudget)?{dailyBudget:Math.max(30,Math.min(960,Math.round(settings.dailyBudget)))}:{})},
+    settings:{...(settings.studyTimetable!==undefined?{studyTimetable:cleanTimetable(settings.studyTimetable)}:{}),reminderTime:CLOCK.test(settings.reminderTime)?settings.reminderTime:'10:00',reminderEnabled:settings.reminderEnabled!==false,autoStart:settings.autoStart===true,threshold:[0,15,30,60].includes(settings.threshold)?settings.threshold:15,...(Number.isFinite(settings.dailyBudget)?{dailyBudget:Math.max(30,Math.min(960,Math.round(settings.dailyBudget)))}:{})},
     filter:short(s.filter,32)||'全部',selectedDate:DATE.test(s.selectedDate)?s.selectedDate:new Date().toISOString().slice(0,10),
     calendarDate:DATE.test(s.calendarDate)?s.calendarDate:new Date().toISOString().slice(0,10),
     calendarMonth:/^\d{4}-(0[1-9]|1[0-2])$/.test(s.calendarMonth)?s.calendarMonth:new Date().toISOString().slice(0,7),

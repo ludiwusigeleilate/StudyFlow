@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('studyflowDesktop', Object.freeze({
   aiStatus: () => ipcRenderer.invoke('studyflow:ai:status'),
   configureAI: input => ipcRenderer.invoke('studyflow:ai:configure', input),
   askAI: input => ipcRenderer.invoke('studyflow:ai:ask', input),
+  square: input => ipcRenderer.invoke('studyflow:square',input),
   cloudStatus: () => ipcRenderer.invoke('studyflow:cloud:status'),
   configureCloud: input => ipcRenderer.invoke('studyflow:cloud:configure', input),
   cloudSignUp: input => ipcRenderer.invoke('studyflow:cloud:signup', input),

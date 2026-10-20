@@ -1,0 +1,22 @@
+{
+  "appId": "com.studyflow.mobile",
+  "appName": "StudyFlow",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  },
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    },
+    "Keyboard": {
+      "resize": "native",
+      "resizeOnFullScreen": true
+    },
+    "LocalNotifications": {
+      "smallIcon": "ic_stat_studyflow",
+      "iconColor": "#3769D4"
+    }
+  },
+  "loggingBehavior": "none"
+}

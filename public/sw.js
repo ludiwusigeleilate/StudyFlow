@@ -1,4 +1,4 @@
-const CACHE = 'studyflow-lite-v1.5-custom-widget';
+const CACHE = 'studyflow-lite-square-20261015';
 const CORE = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', event => {

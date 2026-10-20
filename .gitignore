@@ -26,3 +26,14 @@ release/
 
 # Local browser QA output
 test-results/
+
+# Mobile builds and signing remain local.
+android/.gradle/
+android/local.properties
+android/**/build/
+android/app/src/main/assets/public/
+ios/App/App/public/
+ios/DerivedData/
+*.jks
+*.keystore
+*.mobileprovision

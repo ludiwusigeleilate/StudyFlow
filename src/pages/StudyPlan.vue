@@ -6,11 +6,13 @@ import {useToday} from '../lib/day-clock.mjs';
 import { computed, ref, watch } from 'vue';
 import {suggestAdaptivePlan} from '../lib/learning.mjs';
 import QuickTask from '../components/QuickTask.vue';
+import AIPlanner from '../components/AIPlanner.vue';
+import AIDynamicPlan from '../components/AIDynamicPlan.vue';
 import TaskRows from '../components/TaskRows.vue';
 import { localDay, shiftDay, suggestSchedule, suggestRecovery } from '../lib/planner.mjs';
 
-const props = defineProps({ state: { type: Object, required: true } });
-const emit = defineEmits(['quick-add','quick-add-many','move','create','mode','date','filter','batch','toggle','step','duplicate','edit','delete','focus','apply-schedule','apply-recovery']);
+const props = defineProps({ state: { type: Object, required: true },workspaceKey:Number,aiHistory:Array,canUndoAdjustment:Boolean });
+const emit = defineEmits(['quick-add','quick-add-many','move','create','mode','date','filter','batch','toggle','step','duplicate','edit','delete','focus','apply-schedule','apply-recovery','ai-plan','ai-undo','ai-adjust','undo-adjust','navigate']);
 const today=useToday();
 const previewOpen = ref(false);
 const recoveryOpen = ref(false);
@@ -36,6 +38,8 @@ function applyRecovery(){emit('apply-recovery',recovery.value.assignments);recov
 <template>
   <div class="native-page plan-page">
     <header class="native-heading"><div><div class="eyebrow">计划管理 / 任务安排</div><h1>学习计划</h1></div><button class="sf-button primary" @click="emit('create')">新建任务</button></header>
+    <AIPlanner :state="state" :workspace-key="workspaceKey" :history="aiHistory" @apply="input=>emit('ai-plan',input)" @undo="emit('ai-undo')" />
+    <AIDynamicPlan :state="state" :workspace-key="workspaceKey" :can-undo="canUndoAdjustment" @apply="item=>emit('ai-adjust',item)" @undo="emit('undo-adjust')" @navigate="page=>emit('navigate',page)" />
     <div class="plan-control-panel"><div class="plan-mode-tabs"><button :class="{ active: state.mode === 'flex' }" @click="emit('mode','flex')">任务清单</button><button :class="{ active: state.mode === 'fixed' }" @click="emit('mode','fixed')">时间安排</button></div><div class="plan-week-controls"><button class="tiny-action" @click="chooseDate(shiftDay(day,-7))" aria-label="上一周">‹</button><input :value="day" type="date" aria-label="选择日期" @change="chooseDate($event.target.value)" /><button class="tiny-action" @click="chooseDate(shiftDay(day,7))" aria-label="下一周">›</button><button class="tiny-action" @click="chooseDate(today)">今天</button></div></div>
     <div class="date-strip"><button v-for="(date,index) in week" :key="date" class="date-cell" :class="{ selected: date === day, today: date === today }" @click="chooseDate(date)"><span>周{{ ['一','二','三','四','五','六','日'][index] }}</span><strong>{{ Number(date.slice(-2)) }}</strong><i v-if="state.tasks.some(t=>t.due===date)"></i></button></div>
     <div class="plan-columns"><div class="panel-stack">

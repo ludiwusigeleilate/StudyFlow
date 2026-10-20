@@ -4,7 +4,8 @@ export function rebaseStudyState(base, local, remote) {
   const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
   const pick=(b,l,r)=>same(b,l)?r:l;
   const result={...remote,...local};
-  for(const collection of ['tasks','notes','sessions','checkins']){
+  for(const collection of ['tasks','notes','sessions','checkins','goals','exams']){
+    if(['goals','exams'].includes(collection)&&![base,local,remote].some(s=>s?.[collection]!==undefined))continue;
     const key=x=>String(collection==='checkins'?x:x.id);
     const map=s=>new Map((s?.[collection]||[]).map(x=>[key(x),x]));
     const b=map(base),l=map(local),r=map(remote);result[collection]=[];
