@@ -29,3 +29,7 @@ AI 输出 summary 和 tasks JSON，每项只接受 title、description、subject
 - Windows / mobile CI 已加入 AI 界面回归。
 
 自动测试使用模型响应夹具与请求契约，不消耗用户密钥，也不宣称已验证真实服务商的学习内容质量。真实调用需用户在应用中连接自己的服务；这是 StudyFlow 内部日程，不是系统或第三方日历写入。
+
+## 目标、常用时段与动态调整
+
+规划页可关联长期目标，按目标科目/截止日期并复用按星期保存的常用时间表。动态调整已有任务采用独立 purpose=replan JSON 协议，发送范围、受保护任务、预览/应用/撤销、周复盘与模考反馈见 [STUDY_GROWTH.md](STUDY_GROWTH.md)。

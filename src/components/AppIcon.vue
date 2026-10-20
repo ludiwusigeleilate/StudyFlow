@@ -1,6 +1,7 @@
 <script setup>
 defineProps({ name: { type: String, required: true } });
 const paths = {
+ growth:'M21 12a9 9 0 1 1-9-9 M17 12a5 5 0 1 1-5-5 M12 12l9-9 M17 3h4v4',
  square:'M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6 M16 10a3 3 0 1 0 0-6 M2 21v-3a6 6 0 0 1 12 0v3 M16 13a6 6 0 0 1 6 5v3',
  heart:'M12 21l-8-8C-2 6 6-1 12 6c6-7 14 0 8 7Z',
  home:'M4 4h6v6H4Z M14 4h6v6h-6Z M4 14h6v6H4Z M14 14h6v6h-6Z',

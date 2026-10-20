@@ -1,5 +1,6 @@
 'use strict';
 const fs=require('node:fs');
+const {validateGrowthSnapshot,cleanAttachments,taskGrowthDetails}=require('./growth-contract.cjs');
 const { DatabaseSync } = require('node:sqlite');
 const {contentOf}=require('./sync-merge.cjs');
 
@@ -16,6 +17,7 @@ function normalizeSnapshot(snapshot) {
   if (!snapshot || typeof snapshot !== 'object' || !Array.isArray(snapshot.tasks) ||
       !Array.isArray(snapshot.notes) || !Array.isArray(snapshot.sessions) ||
       !Array.isArray(snapshot.checkins)) throw new Error('不完整的学习数据');
+  validateGrowthSnapshot(snapshot);
   if (JSON.stringify(snapshot).length > 8_000_000) throw new Error('学习数据文件过大');
   if (snapshot.tasks.length > 20000 || snapshot.notes.length > 20000 ||
       snapshot.sessions.length > 100000 || snapshot.checkins.length > 10000) throw new Error('学习数据条数超限');
@@ -26,6 +28,7 @@ function normalizeSnapshot(snapshot) {
     actual: Math.max(0, Math.round(number(t.actual))), priority: string(t.priority, 16),
     start: string(t.start, 5), end: string(t.end, 5), due: string(t.due, 10),
     learning:JSON.stringify({
+      ...taskGrowthDetails(t),
       ...(Number.isSafeInteger(t.reviewNoteId)&&t.reviewNoteId>0?{reviewNoteId:t.reviewNoteId}:{}),
       ...(typeof t.description==='string'&&t.description.trim()?{description:string(t.description,4000)}:{}),
       ...(Array.isArray(t.checklist)&&t.checklist.length?{checklist:t.checklist.slice(0,20).filter(s=>s&&typeof s.title==='string'&&s.title.trim()).map((s,i)=>({id:typeof s.id==='string'&&/^[a-zA-Z0-9_-]{1,64}$/.test(s.id)?s.id:`step-${i}`,title:string(s.title,120),done:s.done===true}))}:{}),
@@ -37,7 +40,7 @@ function normalizeSnapshot(snapshot) {
     tags: string(n.tags, 500), reviewed: n.reviewed ? 1 : 0, updated: string(n.updated, 10),
     nextReview: DATE.test(n.nextReview) ? n.nextReview : '',
     reviewCount: Math.max(0,Math.min(10000,Math.floor(number(n.reviewCount)))),
-    learning:JSON.stringify({...(typeof n.knowledgePoint==='string'?{knowledgePoint:string(n.knowledgePoint,120)}:{}),
+    learning:JSON.stringify({...(n.attachments!==undefined?{attachments:cleanAttachments(n.attachments)}:{}),...(typeof n.knowledgePoint==='string'?{knowledgePoint:string(n.knowledgePoint,120)}:{}),
       ...(['again','hard','ok','easy'].includes(n.reviewLevel)?{reviewLevel:n.reviewLevel}:{}),
       ...(Array.isArray(n.reviewHistory)?{reviewHistory:n.reviewHistory.slice(-120).filter(r=>DATE.test(r?.date)&&['again','hard','ok','easy'].includes(r?.level)).map(r=>({date:r.date,level:r.level}))}:{}),
     }),

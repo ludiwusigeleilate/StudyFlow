@@ -1,10 +1,11 @@
-// Mobile adapter derived from the desktop service; contracts are regression tested.
+// Shared snapshot merge contract mirrored from Electron.
 
 // Three-way merge of study *content*. Device-local UI state, in-progress timers
 // and cloud credentials must never be moved between devices.
 const COLLECTIONS=['tasks','notes','sessions','checkins'];
+const EXTRA_COLLECTIONS=['goals','exams'];
 const SETTINGS=['profile.nickname','profile.examYear','profile.avatar','examDate','subjects','mode',
-  'settings.reminderEnabled','settings.reminderTime','settings.dailyBudget'];
+  'settings.reminderEnabled','settings.reminderTime','settings.dailyBudget','settings.studyTimetable'];
 const clone=value=>value===undefined?undefined:JSON.parse(JSON.stringify(value));
 const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const has=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
@@ -35,7 +36,7 @@ function pickThreeWay(base,local,remote,key,conflicts,resolutions,label=key){
 }
 function mergeRecord(base,local,remote,collection,id,conflicts,resolutions,derivedActual=new Set()){
   const key=`${collection}:${id}`;
-  const prefix={tasks:'学习任务',notes:'学习笔记',sessions:'专注记录',checkins:'打卡日期'}[collection];
+  const prefix={tasks:'学习任务',notes:'学习笔记',sessions:'专注记录',checkins:'打卡日期',goals:'学习目标',exams:'模考记录'}[collection];
   const label=`${prefix} · ${local?.title||remote?.title||id}`;
   if(equal(local,remote)||equal(local,base)||equal(remote,base)||
      local===undefined||remote===undefined)return pickThreeWay(base,local,remote,key,conflicts,resolutions,label);
@@ -53,14 +54,33 @@ function contentOf(snapshot){
   const content={};
   for(const collection of COLLECTIONS)content[collection]=clone(snapshot?.[collection]||[]);
   for(const property of SETTINGS)set(content,property,get(snapshot,property));
+  for(const collection of EXTRA_COLLECTIONS)if(snapshot?.[collection]!==undefined)content[collection]=clone(snapshot[collection]);
+  if(EXTRA_COLLECTIONS.some(c=>snapshot?.[c]!==undefined)||snapshot?.settings?.studyTimetable!==undefined||(snapshot?.notes||[]).some(n=>n.attachments!==undefined)||(snapshot?.tasks||[]).some(t=>t.goalId||t.examId||t.planningOrigin))content.contentVersion=2;
   return content;
+}
+// Legacy clients omit fields they cannot store. Absence in a v1 snapshot is not
+// an instruction to delete v2 data; v2 deletions use empty arrays/version marker.
+function preserveLegacy(base,remote){
+  if(!remote||remote.contentVersion>=2)return remote;
+  const result=clone(remote);
+  for(const c of EXTRA_COLLECTIONS)if(result[c]===undefined&&base?.[c]!==undefined)result[c]=clone(base[c]);
+  if(result.settings?.studyTimetable===undefined&&base?.settings?.studyTimetable!==undefined){result.settings??={};result.settings.studyTimetable=clone(base.settings.studyTimetable);}
+  for(const [c,fields] of [['notes',['attachments']],['tasks',['goalId','chapterId','examId','lossId','reviewWeek','reviewAction','planningOrigin']]]){
+    const previous=new Map((base?.[c]||[]).map(t=>[String(t.id),t]));
+    for(const item of result[c]||[])for(const field of fields)if(item[field]===undefined&&previous.get(String(item.id))?.[field]!==undefined)item[field]=clone(previous.get(String(item.id))[field]);
+  }
+  return result;
 }
 function mergeStudySnapshots(base,local,remote,{resolutions={}}={}){
   if(!local||typeof local!=='object')throw new Error('缺少本地学习记录');
+  if(remote?.contentVersion>2)throw new Error('云端学习数据来自较新版本，请先更新 StudyFlow');
   const conflicts=[];
   const merged=clone(local);
+  const originalRemote=remote;
+  remote=preserveLegacy(base,remote);
   const derivedActual=new Set([...(base?.sessions||[]),...(local?.sessions||[]),...(remote?.sessions||[])].filter(s=>s.taskId!=null).map(s=>String(s.taskId)));
-  for(const collection of COLLECTIONS){
+  for(const collection of [...COLLECTIONS,...EXTRA_COLLECTIONS]){
+    if(EXTRA_COLLECTIONS.includes(collection)&&![base,local,remote].some(s=>s?.[collection]!==undefined))continue;
     const b=records(base,collection),l=records(local,collection),r=records(remote,collection);
     const all=new Set([...b.keys(),...l.keys(),...r.keys()]);
     merged[collection]=[];
@@ -86,7 +106,7 @@ function mergeStudySnapshots(base,local,remote,{resolutions={}}={}){
     if(!base&&remote){set(merged,path,clone(r===undefined?l:r));continue;}
     set(merged,path,pickThreeWay(b,l,r,key,conflicts,resolutions));
   }
-  return {snapshot:merged,conflicts,needsUpload:!equal(contentOf(merged),contentOf(remote)),
+  return {snapshot:merged,conflicts,needsUpload:!equal(contentOf(merged),contentOf(originalRemote)),
     needsDownload:!equal(contentOf(merged),contentOf(local))};
 }
 

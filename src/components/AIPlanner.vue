@@ -8,6 +8,8 @@ const today=localDay(),startDate=ref(props.state.selectedDate>=today?props.state
 const endDate=ref(shiftDay(startDate.value,6)),goal=ref(''),progress=ref('');
 const budget=ref(Math.max(30,Math.min(600,props.state.settings?.dailyBudget||120)));
 const weekdays=ref([1,2,3,4,5,6,0]),windows=ref([{start:'19:00',end:'22:00'}]);
+const linkedGoal=ref(''),useTimetable=ref(!!props.state.settings?.studyTimetable?.windows?.length);
+watch(linkedGoal,id=>{const selected=props.state.goals?.find(g=>g.id===Number(id));if(selected){goal.value=selected.title+(selected.description?'：'+selected.description:'');progress.value=selected.chapters.map(c=>`${c.title}：${c.done?'已掌握':'待学习'}`).join('；').slice(0,1200);endDate.value=[shiftDay(startDate.value,6),selected.deadline].sort()[0];}});
 const includeTitles=ref(false),busy=ref(false),committed=ref(false),error=ref(''),result=ref('');
 const provider=ref('zhipu'),statuses=ref({}),apiKey=ref(''),remember=ref(false),canRemember=ref(false);
 const providers=[['zhipu','智谱'],['openai','OpenAI'],['deepseek','DeepSeek'],['qwen','通义千问'],['custom','自定义接口']];
@@ -42,7 +44,7 @@ async function generate(){
   error.value='';result.value='';
   let input,prompt;
   try{
-    input={goal:goal.value,progress:progress.value,startDate:startDate.value,endDate:endDate.value,budget:Number(budget.value),weekdays:[...weekdays.value],windows:windows.value.map(w=>({...w})),includeTitles:includeTitles.value};
+    input={goalId:linkedGoal.value?Number(linkedGoal.value):null,useTimetable:useTimetable.value,goal:goal.value,progress:progress.value,startDate:startDate.value,endDate:endDate.value,budget:Number(budget.value),weekdays:[...weekdays.value],windows:windows.value.map(w=>({...w})),includeTitles:includeTitles.value};
     prompt=planningPrompt(input,props.state);
   }catch(e){error.value=e.message;return;}
   busy.value=true;committed.value=false;const token=++request,scope=props.workspaceKey;
@@ -60,12 +62,12 @@ async function generate(){
     <summary><span><strong>AI 规划</strong><small>描述目标，自动拆分并加入日程</small></span><span class="soft-pill">智能安排</span></summary>
     <form @submit.prevent="generate">
       <fieldset :disabled="busy||connectionBusy">
-        <label class="native-field">学习目标<textarea v-model="goal" rows="3" maxlength="1200" required placeholder="例如：两周内复习完数据结构的树和图，每天做题并安排复习。长期目标会先规划本阶段。"></textarea></label>
+        <label v-if="state.goals?.length" class="native-field">关联长期目标<select v-model="linkedGoal" aria-label="关联长期目标"><option value="">不关联目标</option><option v-for="item in state.goals" :key="item.id" :value="item.id">{{item.title}}</option></select></label><label v-if="state.settings?.studyTimetable?.windows?.length" class="native-check"><input v-model="useTimetable" type="checkbox">使用常用时间表，按星期安排并避开固定占用</label><label class="native-field">学习目标<textarea v-model="goal" rows="3" maxlength="1200" required placeholder="例如：两周内复习完数据结构的树和图，每天做题并安排复习。长期目标会先规划本阶段。"></textarea></label>
         <label class="native-field">当前进度与学习资料<textarea v-model="progress" rows="2" maxlength="1200" placeholder="例如：已学完二叉树，图论还没开始；使用自己的讲义。可填写薄弱点和偏好。"></textarea></label>
         <div class="planner-grid"><label class="native-field">规划开始<input v-model="startDate" type="date" :min="today" required></label><label class="native-field">本阶段截止<input v-model="endDate" type="date" :min="startDate" :max="maxEnd" required></label><label class="native-field">每日总学习上限（分钟）<input v-model="budget" type="number" min="30" max="600" step="5" required></label></div>
         <p class="setting-hint">每次安排 1–14 天、最多 30 项任务。已有任务计入每日上限；每段任务之间留出 10 分钟休息。目标较大时先安排一个阶段，不代表完成整个目标。</p>
         <div class="planner-weekdays" role="group" aria-label="学习日"><label v-for="[day,label] in [[1,'一'],[2,'二'],[3,'三'],[4,'四'],[5,'五'],[6,'六'],[0,'日']]" :key="day"><input v-model="weekdays" type="checkbox" :value="day">周{{label}}</label></div>
-        <div v-for="(window,index) in windows" :key="index" class="planner-window"><label class="native-field">可用开始 {{index+1}}<input v-model="window.start" type="time" required></label><span>至</span><label class="native-field">可用结束 {{index+1}}<input v-model="window.end" type="time" required></label><button v-if="windows.length>1" type="button" class="link-button" :aria-label="`移除时段 ${index+1}`" @click="windows.splice(index,1)">移除</button></div>
+        <p v-if="useTimetable" class="setting-hint">实际可排时段以「学习成长 → 常用时间表」为准，下方临时时段仅在关闭常用时间表后使用。</p><div v-for="(window,index) in windows" :key="index" class="planner-window"><label class="native-field">可用开始 {{index+1}}<input v-model="window.start" type="time" required></label><span>至</span><label class="native-field">可用结束 {{index+1}}<input v-model="window.end" type="time" required></label><button v-if="windows.length>1" type="button" class="link-button" :aria-label="`移除时段 ${index+1}`" @click="windows.splice(index,1)">移除</button></div>
         <button v-if="windows.length<3" type="button" class="link-button" @click="windows.push({start:'08:00',end:'12:00'})">＋ 添加可用时段</button>
         <label class="native-field">规划模型<select v-model="provider"><option v-for="[id,label] in providers" :key="id" :value="id">{{label}}{{statuses[id]?.configured?' · 已连接':''}}</option></select></label>
         <div v-if="!configured" class="planner-connection">

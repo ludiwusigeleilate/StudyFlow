@@ -1,3 +1,4 @@
+import {validateGrowthSnapshot} from '../lib/growth-contract.mjs';
 import {initialState} from '../lib/initial-state.mjs';
 import {rebaseStudyState} from '../lib/rebase.mjs';
 import {createBackup,parseBackup} from '../lib/backup.mjs';
@@ -24,8 +25,8 @@ export async function createMobileBridge({storage,fetchImpl,configuration,recove
  const aiVault=await storage.secureGet('ai')||{};let savedAI=aiVault;
  let ai=createAIService({fetchImpl,canRemember:storage.canRemember!==false,loadStored:()=>savedAI,saveStored:value=>{savedAI=value;}});
  const workspaceFor=()=>cloud.status().user?`account:${cloud.status().envId}:${cloud.status().user.id}`:'guest';
- async function readWorkspace(id){const raw=await storage.get(`workspace:${id}`);if(raw){if(!raw.state||!Array.isArray(raw.state.tasks))throw Error('本机学习数据库内容无效，已停止读取');return {...raw,workspaceId:id};}return {workspaceId:id,state:initialState(),base:null,sync:{dirty:false,attempts:0,nextRetry:0,conflicts:[]},backups:[]};}
- async function persist(record){await storage.set(`workspace:${record.workspaceId}`,record);active=record;}
+ async function readWorkspace(id){const raw=await storage.get(`workspace:${id}`);if(raw){validateGrowthSnapshot(raw.state||{});if(!raw.state||!Array.isArray(raw.state.tasks))throw Error('本机学习数据库内容无效，已停止读取');return {...raw,workspaceId:id};}return {workspaceId:id,state:initialState(),base:null,sync:{dirty:false,attempts:0,nextRetry:0,conflicts:[]},backups:[]};}
+ async function persist(record){validateGrowthSnapshot(record.state);await storage.set(`workspace:${record.workspaceId}`,record);active=record;}
  async function switchWorkspace(){epoch++;clearTimer(timer);await mutation;active=await readWorkspace(workspaceFor());view={state:'idle',error:'',conflicts:[],lastSuccess:active.sync.lastSuccess||null};await effects.widget?.(active.state,active.workspaceId);schedule(100);}
  function schedule(delay=120000){clearTimer(timer);if(foreground&&cloud.status().user){timer=setTimer(()=>{timer=null;sync().catch(()=>{});},delay);timer?.unref?.();}}
  async function checkpoint(reason){return serialize(async()=>{const item={name:`${now()}-${Math.random().toString(36).slice(2,8)}`,label:`${new Date(now()).toLocaleString()} · ${reason}`,content:createBackup(active.state)};await persist({...active,backups:trimBackups([item,...active.backups])});return {ok:true,name:item.name};});}

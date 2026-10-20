@@ -1,0 +1,9 @@
+<script setup>
+import {computed,ref} from 'vue';
+import {cleanAttachments} from '../lib/growth-contract.mjs';
+const props=defineProps({attachments:{type:Array,default:()=>[]},editable:Boolean});
+const emit=defineEmits(['remove']);const expanded=ref(null);
+const items=computed(()=>{try{return cleanAttachments(props.attachments);}catch{return [];}});
+</script>
+<template><section v-if="items.length" class="note-images" aria-label="笔记图片"><article v-for="item in items" :key="item.id" :class="{'image-expanded':expanded===item.id}"><button type="button" class="note-image-button" :aria-label="`${expanded===item.id?'缩小':'查看'}图片 ${item.name}`" @click="expanded=expanded===item.id?null:item.id"><img :src="item.data" :alt="item.name" loading="lazy" :width="item.width" :height="item.height"></button><div><span>{{item.name}}</span><button v-if="editable" type="button" class="link-button" :aria-label="`移除图片 ${item.name}`" @click="emit('remove',item.id)">移除</button></div></article></section></template>
+<style>.note-images{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:18px 0}.note-images article{border:1px solid var(--line);border-radius:9px;overflow:hidden;min-width:0}.note-image-button{display:block;border:0;padding:0;background:var(--surface-soft);width:100%;min-height:100px}.note-image-button img{display:block;width:100%;height:180px;object-fit:contain}.note-images article>div{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;font-size:12px;color:var(--muted)}.note-images article>div>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.note-images .image-expanded{grid-column:1/-1}.image-expanded .note-image-button img{height:auto;max-height:none}@media(max-width:640px){.note-images{grid-template-columns:1fr}.note-image-button img{height:200px}}</style>

@@ -1,3 +1,4 @@
+import {cleanTimetable} from './growth-contract.mjs';
 import {createTaskBatch, localDay, shiftDay, toClock, toMinute} from './planner.mjs';
 import {getSubjects} from './subjects.mjs';
 
@@ -6,7 +7,7 @@ const text=(value,max,label)=>{
   if(typeof value!=='string'||!value.trim()||value.length>max)fail(`${label}需填写且不超过 ${max} 字`);
   return value.trim();
 };
-export function planningRules(input,now=new Date()){
+export function planningRules(input,now=new Date(),state={}){
   const goal=text(input.goal,1200,'学习目标');
   const progress=typeof input.progress==='string'?input.progress.trim():'';
   if(progress.length>1200)fail('当前进度最多 1200 字');
@@ -25,21 +26,33 @@ export function planningRules(input,now=new Date()){
   const windows=input.windows.map(w=>[toMinute(w.start),toMinute(w.end)]).sort((a,b)=>a[0]-b[0]);
   if(windows.some(([a,b],i)=>a===null||b===null||b-a<15||(i>0&&a<windows[i-1][1])))fail('可用时段至少 15 分钟且不能重叠');
   if(!days.some(day=>weekdays.includes(new Date(day+'T12:00:00Z').getUTCDay())))fail('所选日期内没有学习日');
-  return {goal,progress,startDate:input.startDate,endDate:input.endDate,budget,weekdays,windows,days,includeTitles:input.includeTitles===true};
+  const linkedGoal=input.goalId?state.goals?.find(g=>g.id===Number(input.goalId)):null;
+  if(input.goalId&&!linkedGoal)fail('关联目标已变更，请重新选择');
+  if(linkedGoal&&input.endDate>linkedGoal.deadline)fail('规划日期不能超过关联目标截止日期');
+  const timetable=input.useTimetable&&state.settings?.studyTimetable?cleanTimetable(state.settings.studyTimetable):null;
+  return {timetable,linkedGoal,goal,progress,startDate:input.startDate,endDate:input.endDate,budget,weekdays,windows,days,includeTitles:input.includeTitles===true};
 }
-function dayCapacity(tasks,date,rules,now){
+function dayCapacity(state,date,rules,now){
+  const tasks=state.tasks;
   const records=tasks.filter(t=>t.due===date);
-  const load=records.reduce((sum,t)=>sum+Math.max(0,Number(t.minutes)||0,Number(t.actual)||0),0);
+  let load=records.reduce((sum,t)=>sum+Math.max(0,Number(t.minutes)||0,Number(t.actual)||0),0);
   const min=date===localDay(now)?Math.ceil((now.getHours()*60+now.getMinutes()+1)/5)*5:0;
   const busy=records.filter(t=>toMinute(t.start)!==null&&toMinute(t.end)!==null).map(t=>[toMinute(t.start),toMinute(t.end)]);
-  return {date,load,min,busy,remaining:Math.max(0,rules.budget-load),enabled:rules.weekdays.includes(new Date(date+'T12:00:00Z').getUTCDay())};
+  load+=(state.sessions||[]).filter(s=>s.date===date&&!records.some(t=>t.id===s.taskId)).reduce((sum,s)=>sum+Math.max(0,Number(s.minutes)||0),0);
+  const weekday=new Date(date+'T12:00:00Z').getUTCDay();
+  const definitions=rules.timetable?.windows||[];
+  const study=definitions.filter(w=>w.kind==='study');
+  const raw=study.length?study.filter(w=>w.weekdays.includes(weekday)).map(w=>[toMinute(w.start),toMinute(w.end)]):rules.windows;
+  const windows=[];for(const [a,b] of [...raw].sort((a,b)=>a[0]-b[0])){const last=windows.at(-1);if(last&&a<=last[1])last[1]=Math.max(b,last[1]);else windows.push([a,b]);}
+  for(const w of definitions.filter(w=>w.kind==='busy'&&w.weekdays.includes(weekday)))busy.push([toMinute(w.start),toMinute(w.end)]);
+  return {windows,date,load,min,busy,remaining:Math.max(0,rules.budget-load),enabled:rules.weekdays.includes(weekday)&&windows.length>0};
 }
 export function planningPrompt(input,state,now=new Date()){
-  const rules=planningRules(input,now);
+  const rules=planningRules(input,now,state);
   const capacity=rules.days.map(date=>{
-    const day=dayCapacity(state.tasks,date,rules,now);
+    const day=dayCapacity(state,date,rules,now);
     let free=[];
-    for(const [a,b] of rules.windows){
+    for(const [a,b] of day.windows){
       let start=Math.max(a,day.min);
       for(const [x,y] of [...day.busy].sort((c,d)=>c[0]-d[0])){
         if(y+10<=start||x-10>=b)continue;
@@ -51,7 +64,7 @@ export function planningPrompt(input,state,now=new Date()){
     free=day.enabled?free.filter(([a,b])=>b-a>=15):[];
     return {date,dayOffset:rules.days.indexOf(date),remainingMinutes:day.enabled?Math.min(day.remaining,free.reduce((s,[a,b])=>s+b-a,0)):0,freeWindows:free.map(([a,b])=>`${toClock(a)}–${toClock(b)}`)};
   });
-  return {rules,question:JSON.stringify({goal:rules.goal,currentProgress:rules.progress,subjects:getSubjects(state),planningPeriod:{start:rules.startDate,end:rules.endDate},dailyTotalLimit:rules.budget,breakMinutes:10,capacity,...(rules.includeTitles?{existingTasks:state.tasks.filter(t=>t.due>=rules.startDate&&t.due<=rules.endDate).slice(0,60).map(t=>({title:t.title,subject:t.subject,date:t.due,done:t.done}))}:{})})};
+  return {rules,question:JSON.stringify({goal:rules.goal,currentProgress:rules.progress,subjects:rules.linkedGoal?[rules.linkedGoal.subject]:getSubjects(state),planningPeriod:{start:rules.startDate,end:rules.endDate},dailyTotalLimit:rules.budget,breakMinutes:10,capacity,...(rules.includeTitles?{existingTasks:state.tasks.filter(t=>t.due>=rules.startDate&&t.due<=rules.endDate).slice(0,60).map(t=>({title:t.title,subject:t.subject,date:t.due,done:t.done}))}:{})})};
 }
 export function parseAIPlan(answer,subjects,days){
   if(typeof answer!=='string'||answer.length>24000)fail('AI 规划过长或格式无效，未添加任务');
@@ -76,16 +89,16 @@ export function parseAIPlan(answer,subjects,days){
 }
 // The model proposes content and study days. Only local code chooses times and IDs.
 // All tasks are validated and inserted together; capacity failure inserts nothing.
-export function scheduleAIPlan(answer,input,state,now=new Date()){
-  const rules=planningRules(input,now),plan=parseAIPlan(answer,getSubjects(state),rules.days.length);
-  const days=rules.days.map(date=>dayCapacity(state.tasks,date,rules,now));
+export function placePlanItems(items,input,state,now=new Date()){
+  const rules=planningRules(input,now,state);
+  const days=rules.days.map(date=>dayCapacity(state,date,rules,now));
   const fields=[];let previousDay=0,previousEnd=0;
-  for(const task of plan.tasks){
+  for(const task of items){
     let placed=false;
     for(let i=Math.max(previousDay,task.dayOffset);i<days.length&&!placed;i++){
       const day=days[i];
       if(!day.enabled||day.remaining<task.minutes)continue;
-      for(const [a,b] of rules.windows){
+      for(const [a,b] of day.windows){
         for(let start=Math.ceil(Math.max(a,day.min,i===previousDay?previousEnd:0)/5)*5;start+task.minutes<=b;start+=5){
           const end=start+task.minutes;
           if(day.busy.some(([x,y])=>start<y+10&&end+10>x))continue;
@@ -99,6 +112,11 @@ export function scheduleAIPlan(answer,input,state,now=new Date()){
     }
     if(!placed)fail(`空闲时段或每日额度不足，无法安放「${task.title}」。本次未添加任何任务；请扩大时段、日期范围或缩小目标后重试。`);
   }
+  return fields;
+}
+export function scheduleAIPlan(answer,input,state,now=new Date()){
+  const rules=planningRules(input,now,state),plan=parseAIPlan(answer,rules.linkedGoal?[rules.linkedGoal.subject]:getSubjects(state),rules.days.length);
+  const fields=placePlanItems(plan.tasks.map(t=>({...t,planningOrigin:'ai',...(rules.linkedGoal?{goalId:rules.linkedGoal.id}:{})})),input,state,now);
   // Disallow a second identical run even when the prior batch was moved forward.
   if(fields.some(f=>state.tasks.some(t=>t.due>=rules.startDate&&t.due<=rules.endDate&&t.title===f.title&&t.subject===f.subject&&t.description===f.description)))fail('本阶段已有相同 AI 任务，未重复添加');
   const result=createTaskBatch(state.tasks,fields);

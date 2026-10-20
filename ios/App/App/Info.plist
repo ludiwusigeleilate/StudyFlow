@@ -38,9 +38,9 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>拍摄图片作为学习账号头像</string>
+	<string>拍摄学习题目、笔记图片或账号头像</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>选择一张图片作为学习账号头像</string>
+	<string>选择学习笔记图片或账号头像</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

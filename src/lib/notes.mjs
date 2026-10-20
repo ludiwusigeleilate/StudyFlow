@@ -1,3 +1,4 @@
+import {cleanAttachments} from './growth-contract.mjs';
 import {validSubject} from './subjects.mjs';
 import { localDay, shiftDay } from './planner.mjs';
 
@@ -8,10 +9,11 @@ export function noteIsDue(note, day=localDay()) {
 }
 
 export function validateNote(note) {
+  try{if(note.attachments!==undefined)cleanAttachments(note.attachments);}catch(e){return e.message;}
   if(!['mistake','note'].includes(note.type))return '请选择记录类型。';
   if(!validSubject(note.subject))return '请选择有效科目。';
   if(!String(note.title||'').trim() || String(note.title).trim().length>80)return '标题不能为空且最多 80 字。';
-  if(!String(note.content||'').trim() || String(note.content).length>50000)return '内容不能为空且最多 50000 字。';
+  if((!String(note.content||'').trim()&&!note.attachments?.length)||String(note.content||'').length>50000)return '请填写正文或添加图片，正文最多 50000 字。';
   if(String(note.tags||'').length>500)return '标签最多 500 字。';
   return '';
 }
@@ -19,7 +21,7 @@ export function validateNote(note) {
 export function normalizeNoteInput(note,day=localDay()) {
   const error=validateNote(note);
   if(error)return {error};
-  return {error:'',fields:{type:note.type,subject:note.subject,title:String(note.title).trim(),content:String(note.content).trim(),
+  return {error:'',fields:{...(note.attachments!==undefined?{attachments:cleanAttachments(note.attachments)}:{}),type:note.type,subject:note.subject,title:String(note.title).trim(),content:String(note.content||'').trim(),
     reason:String(note.reason||'').slice(0,10000),tags:[...new Set(String(note.tags||'').split(/[,，]/).map(s=>s.trim()).filter(Boolean))].join(','),
     knowledgePoint:String(note.knowledgePoint||'').trim().slice(0,120),updated:day,
   }};

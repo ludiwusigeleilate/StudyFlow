@@ -33,7 +33,7 @@ jobs:
         run: npx playwright install chromium
 
       - name: Validate desktop interface
-        run: npm run test:ui && npm run test:square:ui && npm run test:ai:ui
+        run: npm run test:ui && npm run test:square:ui && npm run test:ai:ui && npm run test:growth:ui
 
       - name: Validate native desktop widget
         run: npm run test:widget:desktop
