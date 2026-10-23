@@ -66,7 +66,7 @@ const report=weeklyReview(weeklyState,'2026-10-20','2026-10-20');assert.equal(re
 const weekly=weeklyTaskBatch(weeklyState,report,now);assert.equal(weekly.created.length,3);assert(weekly.created.every(t=>t.reviewWeek==='2026-10-19'&&t.start>='20:10'));
 assert.throws(()=>weeklyTaskBatch({...weeklyState,tasks:[...weeklyState.tasks,...weekly.created]},report,now),/已添加/);
 assert.equal(weeklyReview({...state,tasks:[],notes:[],sessions:[],exams:[]},'2026-10-20','2026-10-20').recommendations.length,0);
-const dynamicState={...state,tasks:[task(1),task(2,{start:'20:00',end:'20:30'}),task(3,{done:true}),task(4,{actual:5}),task(5,{planningOrigin:'ai',start:'21:00',end:'21:30'})]};
+const dynamicState={...state,settings:{...state.settings,dailyBudget:240},tasks:[task(1),task(2,{start:'20:00',end:'20:30'}),task(3,{done:true}),task(4,{actual:5}),task(5,{planningOrigin:'ai',start:'21:00',end:'21:30'})]};
 assert.deepEqual(adjustableTasks(dynamicState,'2026-10-26').map(t=>t.id),[1,5]);
 const request=replanRequest(input,dynamicState,[1,5],now);assert(!request.question.includes(photo.data));assert(!request.question.includes('闭卷检查边界'));
 const raw=JSON.stringify({summary:'依据执行情况调整任务',changes:[{id:1,minutes:35,dayOffset:0,reason:'增加一次针对练习'},{id:5,minutes:30,dayOffset:1,reason:'分散每日负荷'}]});

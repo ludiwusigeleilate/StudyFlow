@@ -35,6 +35,7 @@ import { BACKUP_FORMAT, createBackup, parseBackup } from './lib/backup.mjs';
 import { checkpointFocus, emptyFocus, finishFocus, FOCUS_CHECKPOINT_MS, FOCUS_INTERRUPTION_MS, focusElapsedSeconds, normalizeFocus, pauseFocus, POMODORO_SECONDS, restoreFocus, startFocus } from './lib/focus-core.mjs';
 import { copyStudySnapshot, createSaveQueue } from './lib/save-queue.mjs';
 import {scheduleAIPlan,undoAIPlan} from './lib/ai-planner.mjs';
+import {applyOverdueRecovery,undoOverdueRecovery} from './lib/overdue-recovery.mjs';
 
 import {SUBJECTS_KEY,getSubjects,changeSubjects} from './lib/subjects.mjs';
 import {initialState,BROWSER_STATE_KEY} from './lib/initial-state.mjs';
@@ -63,6 +64,7 @@ const commandOpen=ref(false),commandQuery=ref('');
 const undoEntries=ref([]);
 const plannerEpoch=ref(0),aiPlanHistory=ref([]);
 const adjustmentHistory=ref([]);
+const overdueHistory=ref([]);
 let applyingAdjustment=false;
 let applyingAIPlan=false;
 const commandResults=computed(()=>{
@@ -137,7 +139,7 @@ function queueDesktopSave(snapshot,base=null){
  else {try{localStorage.setItem(BROWSER_STATE_KEY,JSON.stringify(snapshot));}catch{dataError.value='本地存储已满，请导出备份后清理空间。';}}
 }
 async function loadDesktopData(){
- plannerEpoch.value++;aiPlanHistory.value=[];adjustmentHistory.value=[];
+ plannerEpoch.value++;aiPlanHistory.value=[];adjustmentHistory.value=[];overdueHistory.value=[];
  try{
   const bridge=window.studyflowDesktop;
   const result=bridge?.loadData?await bridge.loadData():{ok:true,data:JSON.parse(localStorage.getItem(BROWSER_STATE_KEY)||localStorage.getItem('studyflow-demo-v1')||'null')};
@@ -245,7 +247,7 @@ function undoDynamicPlan(){
  if(applyingAdjustment||applyingAIPlan||dataError.value||externalBusy.value)return;const changes=adjustmentHistory.value.at(-1);if(!changes)return;
  const result=undoReplan(state.value,changes);commit({tasks:result.tasks});adjustmentHistory.value=adjustmentHistory.value.slice(0,-1);notify(`已恢复 ${result.restored} 项原安排，保留 ${result.kept} 项已有修改或学习记录的任务`);
 }
-async function applyAIPlan({answer,input,scope,isCurrent,onCommit,done}){
+async function applyAIPlan({answer,input,scope,expected,isCurrent,onCommit,done}){
  if(applyingAIPlan||applyingAdjustment){done({error:'另一批规划正在保存，请稍后重试'});return;}
  applyingAIPlan=true;
  const workspace=activeWorkspaceId;
@@ -253,8 +255,9 @@ async function applyAIPlan({answer,input,scope,isCurrent,onCommit,done}){
    if(!isCurrent()||scope!==plannerEpoch.value||workspace!==activeWorkspaceId||externalBusy.value)throw new Error('日程或账号操作已变化，本次规划未添加，请重试');
    if(!state.value||dataError.value)throw new Error('数据暂时无法保存，请先处理保存错误');
  };
+ const verifyPreview=result=>{if(!expected||!sameRecord(result.created.map(({id,...task})=>task),expected))throw new Error('可用时间或任务已经变化，请检查更新后的预览再确认');return result;};
  try{
-   check();scheduleAIPlan(answer,input,state.value);
+   check();verifyPreview(scheduleAIPlan(answer,input,state.value));
    await saveQueue.flush();check();
    if(window.studyflowDesktop?.workspaceCheckpoint){
      const checkpoint=await window.studyflowDesktop.workspaceCheckpoint('manual');
@@ -262,7 +265,7 @@ async function applyAIPlan({answer,input,scope,isCurrent,onCommit,done}){
    }
    check();
    // Check again after async persistence: edits/sync may have changed capacity.
-   const result=scheduleAIPlan(answer,input,state.value);
+   const result=verifyPreview(scheduleAIPlan(answer,input,state.value));
    const entry={records:copyStudySnapshot(result.created),count:result.created.length,range:`${input.startDate} — ${input.endDate}`,summary:result.summary};
    onCommit();
    aiPlanHistory.value=[...aiPlanHistory.value.slice(-19),entry];
@@ -487,8 +490,9 @@ function toggleCheckin() {
 }
 function applySchedule(assignments) {
   if (!state.value || !assignments.length) return;
-  const latest = suggestSchedule(state.value.tasks, state.value.selectedDate);
+  const latest = suggestSchedule(state.value, state.value.selectedDate);
   const chosen = latest.assignments.filter(x => assignments.some(a => a.id === x.id && a.start === x.start && a.end === x.end));
+  if(chosen.length!==assignments.length){notify('可用时间或任务已经变化，请重新查看排期预览');return;}
   const byId = new Map(chosen.map(x => [x.id, x]));
   commit({ tasks: state.value.tasks.map(t => byId.has(t.id) ? { ...t, start: byId.get(t.id).start, end: byId.get(t.id).end } : t), mode: 'fixed' });
   notify(`已应用 ${chosen.length} 项智能排期`);
@@ -497,12 +501,37 @@ function applyRecovery(assignments){
   if(!state.value||!assignments?.length)return;
   const latest=suggestAdaptivePlan(state.value,localDay());
   const agreed=latest.assignments.filter(item=>assignments.some(a=>a.id===item.id&&a.from===item.from&&a.due===item.due));
-  if(!agreed.length){notify('任务已变更，请重新预览重排方案');return;}
+  if(!sameRecord(latest.assignments,assignments)){notify('任务或可用时间已变更，请重新预览重排方案');return;}
   const destinations=new Map(agreed.map(item=>[item.id,item.due]));
   commit({tasks:state.value.tasks.map(task=>destinations.has(task.id)?{...task,due:destinations.get(task.id)}:task)});
   notify(`已调整 ${agreed.length} 项学习任务`);
 }
 function switchTheme() { commit({ theme: isDark.value ? 'light' : 'dark' }); }
+function updatePlanningBuffer(percent){
+  if(!Number.isInteger(percent)||percent<0||percent>40||applyingAIPlan||applyingAdjustment)return;
+  commit({settings:{...state.value.settings,planningBufferPercent:percent}});
+}
+async function applyOverduePlan(payload){
+  if(applyingAIPlan||applyingAdjustment){payload.done({error:'另一批计划正在保存，请稍后重试'});return;}
+  applyingAdjustment=true;const workspace=activeWorkspaceId;
+  const check=()=>{if(!payload.isCurrent()||payload.scope!==plannerEpoch.value||workspace!==activeWorkspaceId||dataError.value||externalBusy.value)throw new Error('账号、页面或保存状态已经变化，请重新预览');};
+  try{
+    check();applyOverdueRecovery(state.value,payload.proposal);
+    await saveQueue.flush();check();
+    if(window.studyflowDesktop?.workspaceCheckpoint){const saved=await window.studyflowDesktop.workspaceCheckpoint('manual');if(!saved?.ok)throw new Error('未能备份当前计划，已取消调整');}
+    check();const result=applyOverdueRecovery(state.value,payload.proposal);
+    overdueHistory.value=[...overdueHistory.value.slice(-19),copyStudySnapshot(payload.proposal)];
+    commit(result);await saveQueue.flush();
+    if(dataError.value)throw new Error('调整已保留在页面，但本机保存失败，请先重试保存');
+    payload.done({message:`已调整 ${payload.proposal.changes.length} 项任务，剩余工作量已保留。`});
+  }catch(e){payload.done({error:e.message});}finally{applyingAdjustment=false;}
+}
+function undoOverduePlan(){
+  if(applyingAIPlan||applyingAdjustment||dataError.value||externalBusy.value||!overdueHistory.value.length)return;
+  const result=undoOverdueRecovery(state.value,overdueHistory.value.at(-1));
+  commit({tasks:result.tasks});overdueHistory.value=overdueHistory.value.slice(0,-1);
+  notify(`已恢复 ${result.restored} 项原任务，保留 ${result.kept} 项已有修改或学习记录的任务`);
+}
 async function updateSettings(fields){
   if(mobileRuntime&&fields.reminderEnabled){const permission=await window.studyflowDesktop.requestNotificationPermission?.();if(!permission?.ok){notify('请在手机系统设置中允许通知，学习记录会照常保存');fields={...fields,reminderEnabled:false};}}
   if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(fields.reminderTime)){notify('提醒时间无效');return;}
@@ -732,7 +761,7 @@ onBeforeUnmount(() => {removeLifecycleListener?.();removeWidgetListener?.();remo
       <div class="sidebar-footer"><button class="sidebar-profile" aria-label="个人资料" :title="profile.nickname" :disabled="initializing||!!dataError" @click="navigate('settings')"><UserAvatar :src="profile.avatar" :name="profile.nickname"/><span class="nav-label">{{profile.nickname}}</span></button><button class="sidebar-toggle" :disabled="initializing||!!dataError" :aria-label="state?.compactSidebar?'展开侧栏':'收起侧栏'" :title="state?.compactSidebar?'展开侧栏':'收起侧栏'" @click="commit({compactSidebar:!state.compactSidebar})"><AppIcon name="panel" /></button><button class="sidebar-settings" aria-label="设置" :title="state?.compactSidebar?'设置':undefined" :class="{active:['settings','account'].includes(activePage)}" :disabled="initializing || !!dataError" @click="navigate('settings')"><AppIcon name="settings" /><span class="nav-label">设置</span></button></div>
     </aside>
     <section class="desktop-main"><header class="desktop-topbar"><div class="topbar-left"><button v-if="activePage==='account'" class="link-button" @click="navigate('settings')">← 设置</button><span v-else>{{activeName}}</span></div><div class="topbar-right"><button class="mobile-more-button" aria-label="更多页面与设置" @click="mobileMoreOpen=true"><UserAvatar :src="profile.avatar" :name="profile.nickname" :size="32" /></button><button v-if="windowStudyflowIsDesktop && !mobileRuntime" class="link-button" @click="openWidget">桌面浮窗</button><button class="command-button" title="搜索任务与笔记（Ctrl+K）" @click="openCommands"><AppIcon name="search" /><span>搜索</span><kbd>Ctrl K</kbd></button><button v-if="['offline','error','conflict'].includes(syncStatus.state)" class="status-badge" :class="syncStatus.state" @click="navigate('account')" :title="syncStatus.error"><i></i>{{syncStatus.state==='conflict'?'处理同步冲突':syncStatus.state==='offline'?'离线使用':'同步稍后重试'}}</button></div></header>
-      <div id="study-content" tabindex="-1" class="content-container" v-if="state && !initializing && !dataError" v-show="isNativePage"><TodayOverview v-if="activePage==='home'" :state="state" @create="openCreate" @quick-add="quickAdd" @quick-add-many="quickAddMany" @move="moveTasks" @review-due="reviewDue" @navigate="navigate" @batch="batchTasks" @toggle="toggleTask" @edit="openEdit" @duplicate="duplicateTask" @step="toggleTaskStep" @delete="confirmDelete" @focus="focusTask" @checkin="toggleCheckin" /><StudyPlan v-else-if="activePage==='plan'" :state="state" :workspace-key="plannerEpoch" :ai-history="aiPlanHistory" :can-undo-adjustment="!!adjustmentHistory.length" @ai-adjust="applyDynamicPlan" @undo-adjust="undoDynamicPlan" @navigate="navigate" @ai-plan="applyAIPlan" @ai-undo="undoLastAIPlan" @create="openCreate" @quick-add="quickAdd" @quick-add-many="quickAddMany" @move="moveTasks" @mode="changeMode" @date="chooseDate" @filter="changeFilter" @batch="batchTasks" @toggle="toggleTask" @edit="openEdit" @duplicate="duplicateTask" @step="toggleTaskStep" @delete="confirmDelete" @focus="focusTask" @apply-schedule="applySchedule" @apply-recovery="applyRecovery" /><FocusTimer v-else-if="activePage==='focus'" :state="state" :draft="focusDraft" :now="timerNow" @start="startFocusSession" @pause="pauseFocusSession" @finish="()=>finishFocusSession()" @discard="discardFocusSession" @task="selectFocusTask" @subject="selectFocusSubject" @mode="changeFocusMode" /><StudyNotes v-else-if="activePage==='notes'" :state="state" @create="createNote" @open="readNote" @edit="editNote" @delete="confirmDeleteNote" @review="note=>openReview(note)" @review-due="reviewDue" @review-plan="createReviewTasks" /><StudyCalendar v-else-if="activePage==='calendar'" :state="state" @month="changeCalendarMonth" @date="changeCalendarDate" @checkin="calendarCheckin" @navigate="calendarNavigate" @view="changeCalendarView" @year="changeCalendarYear" /><StudyGrowth v-else-if="activePage==='growth'" :state="state" @goal="saveGrowthGoal" @chapter="changeGoalChapter" @chapter-task="addChapterTask" @delete-goal="record=>deleteGrowthRecord('goals',record)" @timetable="saveTimetable" @exam="saveGrowthExam" @delete-exam="record=>deleteGrowthRecord('exams',record)" @exam-review="addExamReview" @weekly-tasks="addWeeklyTasks" @note="noteFromAnswer" @navigate="navigate" /><StudyStats v-else-if="activePage==='stats'" :state="state" /><StudyAI v-else-if="activePage==='ai'" :state="state" :desktop="windowStudyflowIsDesktop" @focus="focusTask" @review-due="reviewDue" @create-note="createNote" @save-answer="noteFromAnswer" /><StudySquare v-else-if="activePage==='square'" :state="state" :cloud-status="cloudInfo" @navigate="navigate" /><StudyAccount v-else-if="activePage==='account'" :state="state" :desktop="windowStudyflowIsDesktop" :busy="externalBusy" :cloud-status="cloudInfo" :sync-status="syncStatus" :cloud-history="cloudHistory" @configure="configureCloud" @signin="input=>cloudAction('cloudSignIn',input)" @restore="restoreCloudSession" @signup="input=>cloudAction('cloudSignUp',input)" @send-code="input=>cloudAction('cloudSendCode',input)" @signout="()=>cloudAction('cloudSignOut')" @navigate="navigate" @guest-import="importGuestData" @password-code="()=>cloudAction('cloudPasswordCode')" @password-change="input=>cloudAction('cloudPasswordChange',input)" @recovery-code="input=>cloudAction('cloudRecoveryCode',input)" @password-reset="input=>cloudAction('cloudPasswordReset',input)" @delete-code="()=>cloudAction('cloudDeleteCode')" @delete-account="deleteCloudAccount" @sync-now="()=>syncStudyData({})" @sync-resolve="choices=>syncStudyData(choices)" @history-refresh="refreshCloudHistory" @history-restore="restoreCloudHistory" /><StudySettings v-else-if="activePage==='settings'" :state="state" :desktop="windowStudyflowIsDesktop" :busy="externalBusy" :backups="localBackups" :cloud-status="cloudInfo" :update-status="updateStatus" :sync-status="syncStatus" @theme="switchTheme" @update-check="()=>updateAction('updateCheck')" @update-download="()=>updateAction('updateDownload')" @update-install="()=>updateAction('updateInstall')" @settings="updateSettings" @subjects="updateSubjects" @widget="openWidget" @profile="updateProfile" @exam="updateExam" @preview="previewReminder" @export="()=>exportBackup()" @import="importBackup" @restore-backup="restoreLocalBackup" @refresh-backups="refreshLocalBackups" @cloud-configure="configureCloud" @cloud-signin="input=>cloudAction('cloudSignIn',input)" @cloud-signup="input=>cloudAction('cloudSignUp',input)" @cloud-signout="()=>cloudAction('cloudSignOut')" @navigate="navigate" /></div>
+      <div id="study-content" tabindex="-1" class="content-container" v-if="state && !initializing && !dataError" v-show="isNativePage"><TodayOverview v-if="activePage==='home'" :state="state" @create="openCreate" @quick-add="quickAdd" @quick-add-many="quickAddMany" @move="moveTasks" @review-due="reviewDue" @navigate="navigate" @batch="batchTasks" @toggle="toggleTask" @edit="openEdit" @duplicate="duplicateTask" @step="toggleTaskStep" @delete="confirmDelete" @focus="focusTask" @checkin="toggleCheckin" /><StudyPlan v-else-if="activePage==='plan'" :state="state" :workspace-key="plannerEpoch" :ai-history="aiPlanHistory" :can-undo-adjustment="!!adjustmentHistory.length" :can-undo-recovery="!!overdueHistory.length" @apply-overdue="applyOverduePlan" @undo-overdue="undoOverduePlan" @buffer="updatePlanningBuffer" @ai-adjust="applyDynamicPlan" @undo-adjust="undoDynamicPlan" @navigate="navigate" @ai-plan="applyAIPlan" @ai-undo="undoLastAIPlan" @create="openCreate" @quick-add="quickAdd" @quick-add-many="quickAddMany" @move="moveTasks" @mode="changeMode" @date="chooseDate" @filter="changeFilter" @batch="batchTasks" @toggle="toggleTask" @edit="openEdit" @duplicate="duplicateTask" @step="toggleTaskStep" @delete="confirmDelete" @focus="focusTask" @apply-schedule="applySchedule" @apply-recovery="applyRecovery" /><FocusTimer v-else-if="activePage==='focus'" :state="state" :draft="focusDraft" :now="timerNow" @start="startFocusSession" @pause="pauseFocusSession" @finish="()=>finishFocusSession()" @discard="discardFocusSession" @task="selectFocusTask" @subject="selectFocusSubject" @mode="changeFocusMode" /><StudyNotes v-else-if="activePage==='notes'" :state="state" @create="createNote" @open="readNote" @edit="editNote" @delete="confirmDeleteNote" @review="note=>openReview(note)" @review-due="reviewDue" @review-plan="createReviewTasks" /><StudyCalendar v-else-if="activePage==='calendar'" :state="state" @month="changeCalendarMonth" @date="changeCalendarDate" @checkin="calendarCheckin" @navigate="calendarNavigate" @view="changeCalendarView" @year="changeCalendarYear" /><StudyGrowth v-else-if="activePage==='growth'" :state="state" @goal="saveGrowthGoal" @chapter="changeGoalChapter" @chapter-task="addChapterTask" @delete-goal="record=>deleteGrowthRecord('goals',record)" @timetable="saveTimetable" @exam="saveGrowthExam" @delete-exam="record=>deleteGrowthRecord('exams',record)" @exam-review="addExamReview" @weekly-tasks="addWeeklyTasks" @note="noteFromAnswer" @navigate="navigate" /><StudyStats v-else-if="activePage==='stats'" :state="state" /><StudyAI v-else-if="activePage==='ai'" :state="state" :desktop="windowStudyflowIsDesktop" @focus="focusTask" @review-due="reviewDue" @create-note="createNote" @save-answer="noteFromAnswer" /><StudySquare v-else-if="activePage==='square'" :state="state" :cloud-status="cloudInfo" @navigate="navigate" /><StudyAccount v-else-if="activePage==='account'" :state="state" :desktop="windowStudyflowIsDesktop" :busy="externalBusy" :cloud-status="cloudInfo" :sync-status="syncStatus" :cloud-history="cloudHistory" @configure="configureCloud" @signin="input=>cloudAction('cloudSignIn',input)" @restore="restoreCloudSession" @signup="input=>cloudAction('cloudSignUp',input)" @send-code="input=>cloudAction('cloudSendCode',input)" @signout="()=>cloudAction('cloudSignOut')" @navigate="navigate" @guest-import="importGuestData" @password-code="()=>cloudAction('cloudPasswordCode')" @password-change="input=>cloudAction('cloudPasswordChange',input)" @recovery-code="input=>cloudAction('cloudRecoveryCode',input)" @password-reset="input=>cloudAction('cloudPasswordReset',input)" @delete-code="()=>cloudAction('cloudDeleteCode')" @delete-account="deleteCloudAccount" @sync-now="()=>syncStudyData({})" @sync-resolve="choices=>syncStudyData(choices)" @history-refresh="refreshCloudHistory" @history-restore="restoreCloudHistory" /><StudySettings v-else-if="activePage==='settings'" :state="state" :desktop="windowStudyflowIsDesktop" :busy="externalBusy" :backups="localBackups" :cloud-status="cloudInfo" :update-status="updateStatus" :sync-status="syncStatus" @theme="switchTheme" @update-check="()=>updateAction('updateCheck')" @update-download="()=>updateAction('updateDownload')" @update-install="()=>updateAction('updateInstall')" @settings="updateSettings" @subjects="updateSubjects" @widget="openWidget" @profile="updateProfile" @exam="updateExam" @preview="previewReminder" @export="()=>exportBackup()" @import="importBackup" @restore-backup="restoreLocalBackup" @refresh-backups="refreshLocalBackups" @cloud-configure="configureCloud" @cloud-signin="input=>cloudAction('cloudSignIn',input)" @cloud-signup="input=>cloudAction('cloudSignUp',input)" @cloud-signout="()=>cloudAction('cloudSignOut')" @navigate="navigate" /></div>
       <div v-if="initializing && !dataError" class="loading-state">正在加载 StudyFlow 学习记录…</div>
       <div v-if="dataError" class="database-warning" role="alert"><h3>学习数据暂时未写入磁盘</h3><p>{{ dataError }}</p><p v-if="state">当前会话里的学习记录仍在内存中。请先导出 JSON 备份，再尝试重新保存。</p><div class="settings-actions" v-if="state"><button class="sf-button primary" @click="exportBackup(true)">先导出当前记录</button><button class="sf-button secondary" @click="retryDatabaseSave">重新尝试保存</button></div></div>
     </section></div>

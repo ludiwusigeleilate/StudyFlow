@@ -1,4 +1,5 @@
 // Pure, deterministic scheduling rules. No database or UI dependencies.
+import {dayCapacity,findFreeSlot,isTaskProtected} from './schedule-capacity.mjs';
 import {taskDetails} from './task-details.mjs';
 import {DEFAULT_SUBJECTS,validSubject} from './subjects.mjs';
 export const SUBJECTS = DEFAULT_SUBJECTS;
@@ -111,6 +112,22 @@ export function createTaskBatch(tasks, fieldsList) {
 const WINDOWS = [[8 * 60, 12 * 60], [14 * 60, 18 * 60], [19 * 60, 22 * 60]];
 
 export function suggestSchedule(tasks, day, breakMinutes = 10) {
+  if(!Array.isArray(tasks)){
+    const state=tasks,options=typeof breakMinutes==='object'?breakMinutes:{};
+    const candidates=state.tasks.filter(t=>t.due===day&&!isTaskProtected(state,t))
+      .sort((a,b)=>PRIORITIES.indexOf(a.priority)-PRIORITIES.indexOf(b.priority)||b.minutes-a.minutes||a.id-b.id);
+    const capacity=dayCapacity(state,day,{},options.now||new Date());
+    if(capacity.load>capacity.budget)return {assignments:[],unscheduled:candidates};
+    capacity.remaining+=candidates.reduce((sum,t)=>sum+Number(t.minutes),0);
+    const assignments=[],unscheduled=[];
+    for(const task of candidates){
+      const slot=findFreeSlot(capacity,Number(task.minutes),options);
+      if(!slot){unscheduled.push(task);continue;}
+      capacity.busy.push([slot.start,slot.end]);capacity.remaining-=task.minutes;
+      assignments.push({id:task.id,title:task.title,start:toClock(slot.start),end:toClock(slot.end),due:day});
+    }
+    return {assignments,unscheduled};
+  }
   const candidates = tasks.filter(t => t.due === day && !t.done && !(t.start && t.end))
     .sort((a, b) => PRIORITIES.indexOf(a.priority) - PRIORITIES.indexOf(b.priority) || b.minutes - a.minutes || a.id - b.id);
   const occupied = tasks.filter(t => t.due === day && t.start && t.end).map(t => ({ start: toMinute(t.start), end: toMinute(t.end) }))

@@ -1,4 +1,5 @@
 import {cleanTimetable} from './growth-contract.mjs';
+import {dayCapacity,freeSlots} from './schedule-capacity.mjs';
 import {createTaskBatch, localDay, shiftDay, toClock, toMinute} from './planner.mjs';
 import {getSubjects} from './subjects.mjs';
 
@@ -19,7 +20,7 @@ export function planningRules(input,now=new Date(),state={}){
   for(let i=0;i<14&&shiftDay(input.startDate,i)<=input.endDate;i++)days.push(shiftDay(input.startDate,i));
   if(!days.length||days.at(-1)!==input.endDate)fail('每次规划 1–14 天；长期目标按阶段推进');
   const budget=Number(input.budget);
-  if(!Number.isInteger(budget)||budget<30||budget>600)fail('每日总学习上限需为 30–600 分钟');
+  if(!Number.isInteger(budget)||budget<30||budget>960)fail('每日总学习上限需为 30–960 分钟');
   const weekdays=[...new Set(input.weekdays||[])];
   if(!weekdays.length||weekdays.some(d=>!Number.isInteger(d)||d<0||d>6))fail('请至少选择一个学习日');
   if(!Array.isArray(input.windows)||!input.windows.length||input.windows.length>3)fail('请设置 1–3 个可用时段');
@@ -30,38 +31,13 @@ export function planningRules(input,now=new Date(),state={}){
   if(input.goalId&&!linkedGoal)fail('关联目标已变更，请重新选择');
   if(linkedGoal&&input.endDate>linkedGoal.deadline)fail('规划日期不能超过关联目标截止日期');
   const timetable=input.useTimetable&&state.settings?.studyTimetable?cleanTimetable(state.settings.studyTimetable):null;
-  return {timetable,linkedGoal,goal,progress,startDate:input.startDate,endDate:input.endDate,budget,weekdays,windows,days,includeTitles:input.includeTitles===true};
-}
-function dayCapacity(state,date,rules,now){
-  const tasks=state.tasks;
-  const records=tasks.filter(t=>t.due===date);
-  let load=records.reduce((sum,t)=>sum+Math.max(0,Number(t.minutes)||0,Number(t.actual)||0),0);
-  const min=date===localDay(now)?Math.ceil((now.getHours()*60+now.getMinutes()+1)/5)*5:0;
-  const busy=records.filter(t=>toMinute(t.start)!==null&&toMinute(t.end)!==null).map(t=>[toMinute(t.start),toMinute(t.end)]);
-  load+=(state.sessions||[]).filter(s=>s.date===date&&!records.some(t=>t.id===s.taskId)).reduce((sum,s)=>sum+Math.max(0,Number(s.minutes)||0),0);
-  const weekday=new Date(date+'T12:00:00Z').getUTCDay();
-  const definitions=rules.timetable?.windows||[];
-  const study=definitions.filter(w=>w.kind==='study');
-  const raw=study.length?study.filter(w=>w.weekdays.includes(weekday)).map(w=>[toMinute(w.start),toMinute(w.end)]):rules.windows;
-  const windows=[];for(const [a,b] of [...raw].sort((a,b)=>a[0]-b[0])){const last=windows.at(-1);if(last&&a<=last[1])last[1]=Math.max(b,last[1]);else windows.push([a,b]);}
-  for(const w of definitions.filter(w=>w.kind==='busy'&&w.weekdays.includes(weekday)))busy.push([toMinute(w.start),toMinute(w.end)]);
-  return {windows,date,load,min,busy,remaining:Math.max(0,rules.budget-load),enabled:rules.weekdays.includes(weekday)&&windows.length>0};
+  return {useTimetable:input.useTimetable!==false,timetable,linkedGoal,goal,progress,startDate:input.startDate,endDate:input.endDate,budget,weekdays,windows,days,includeTitles:input.includeTitles===true};
 }
 export function planningPrompt(input,state,now=new Date()){
   const rules=planningRules(input,now,state);
   const capacity=rules.days.map(date=>{
     const day=dayCapacity(state,date,rules,now);
-    let free=[];
-    for(const [a,b] of day.windows){
-      let start=Math.max(a,day.min);
-      for(const [x,y] of [...day.busy].sort((c,d)=>c[0]-d[0])){
-        if(y+10<=start||x-10>=b)continue;
-        if(x-10>start)free.push([start,Math.min(b,x-10)]);
-        start=Math.max(start,y+10);
-      }
-      if(start<b)free.push([start,b]);
-    }
-    free=day.enabled?free.filter(([a,b])=>b-a>=15):[];
+    const free=freeSlots(day,{minMinutes:15});
     return {date,dayOffset:rules.days.indexOf(date),remainingMinutes:day.enabled?Math.min(day.remaining,free.reduce((s,[a,b])=>s+b-a,0)):0,freeWindows:free.map(([a,b])=>`${toClock(a)}–${toClock(b)}`)};
   });
   return {rules,question:JSON.stringify({goal:rules.goal,currentProgress:rules.progress,subjects:rules.linkedGoal?[rules.linkedGoal.subject]:getSubjects(state),planningPeriod:{start:rules.startDate,end:rules.endDate},dailyTotalLimit:rules.budget,breakMinutes:10,capacity,...(rules.includeTitles?{existingTasks:state.tasks.filter(t=>t.due>=rules.startDate&&t.due<=rules.endDate).slice(0,60).map(t=>({title:t.title,subject:t.subject,date:t.due,done:t.done}))}:{})})};

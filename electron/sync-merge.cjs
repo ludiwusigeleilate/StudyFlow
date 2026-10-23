@@ -5,7 +5,7 @@
 const COLLECTIONS=['tasks','notes','sessions','checkins'];
 const EXTRA_COLLECTIONS=['goals','exams'];
 const SETTINGS=['profile.nickname','profile.examYear','profile.avatar','examDate','subjects','mode',
-  'settings.reminderEnabled','settings.reminderTime','settings.dailyBudget','settings.studyTimetable'];
+  'settings.reminderEnabled','settings.reminderTime','settings.dailyBudget','settings.planningBufferPercent','settings.studyTimetable'];
 const clone=value=>value===undefined?undefined:JSON.parse(JSON.stringify(value));
 const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const has=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
@@ -61,8 +61,10 @@ function contentOf(snapshot){
 // Legacy clients omit fields they cannot store. Absence in a v1 snapshot is not
 // an instruction to delete v2 data; v2 deletions use empty arrays/version marker.
 function preserveLegacy(base,remote){
-  if(!remote||remote.contentVersion>=2)return remote;
+  if(!remote)return remote;
   const result=clone(remote);
+  if(result.settings?.planningBufferPercent===undefined&&base?.settings?.planningBufferPercent!==undefined){result.settings??={};result.settings.planningBufferPercent=base.settings.planningBufferPercent;}
+  if(remote.contentVersion>=2)return result;
   for(const c of EXTRA_COLLECTIONS)if(result[c]===undefined&&base?.[c]!==undefined)result[c]=clone(base[c]);
   if(result.settings?.studyTimetable===undefined&&base?.settings?.studyTimetable!==undefined){result.settings??={};result.settings.studyTimetable=clone(base.settings.studyTimetable);}
   for(const [c,fields] of [['notes',['attachments']],['tasks',['goalId','chapterId','examId','lossId','reviewWeek','reviewAction','planningOrigin']]]){
