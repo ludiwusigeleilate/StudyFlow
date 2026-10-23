@@ -13,7 +13,7 @@
     "start": "electron .",
     "build:win": "npm run build && electron-builder --win nsis --x64 --publish never",
     "build:portable": "npm run build && electron-builder --win portable --x64 --publish never",
-    "test": "node tests/prototype.cjs && node tests/planner.mjs && node tests/schedule-capacity.mjs && node tests/overdue-recovery.mjs && node tests/focus.mjs && node tests/focus-persistence.mjs && node tests/notes.mjs && node tests/metrics.mjs && node tests/assistant.mjs && node tests/backup.mjs && node tests/save-queue.mjs && node tests/reminder.cjs && node tests/database.cjs && node tests/workspaces.cjs && node tests/desktop.cjs && node tests/portable.cjs && node tests/ai.cjs && node tests/ai-vault.cjs && node tests/cloudbase.cjs && node tests/cloud-recovery.cjs && node tests/sync-merge.cjs && node tests/updater.cjs && node tests/secure-session.cjs && node tests/learning.mjs && node tests/sync-engine.cjs && node tests/migration.cjs && node tests/session-resume.cjs && node tests/customization.mjs && node tests/widget.cjs && node tests/ai-planner.mjs && node tests/study-document.mjs && node tests/growth.mjs",
+    "test": "node tests/prototype.cjs && node tests/planner.mjs && node tests/schedule-capacity.mjs && node tests/overdue-recovery.mjs && node tests/focus.mjs && node tests/focus-persistence.mjs && node tests/notes.mjs && node tests/metrics.mjs && node tests/assistant.mjs && node tests/backup.mjs && node tests/save-queue.mjs && node tests/reminder.cjs && node tests/database.cjs && node tests/workspaces.cjs && node tests/desktop.cjs && node tests/portable.cjs && node tests/ai.cjs && node tests/ai-vault.cjs && node tests/cloudbase.cjs && node tests/cloud-recovery.cjs && node tests/sync-merge.cjs && node tests/updater.cjs && node tests/secure-session.cjs && node tests/learning.mjs && node tests/sync-engine.cjs && node tests/migration.cjs && node tests/session-resume.cjs && node tests/customization.mjs && node tests/widget.cjs && node tests/ai-planner.mjs && node tests/study-document.mjs && node tests/growth.mjs && node tests/local-build.cjs",
     "verify": "npm run test && npm run test:square && npm run build",
     "test:ui": "npm run build && node tests/ui.cjs && node tests/study-document-ui.cjs && node tests/overdue-ui.cjs",
     "test:widget:desktop": "electron tests/widget-native.cjs",
@@ -26,7 +26,9 @@
     "test:square": "node tests/square.mjs",
     "test:square:ui": "npm run build && node tests/square-ui.cjs",
     "test:ai:ui": "npm run build && node tests/ai-planner-ui.cjs",
-    "test:growth:ui": "npm run build && node tests/growth-ui.cjs"
+    "test:growth:ui": "npm run build && node tests/growth-ui.cjs",
+    "build:local": "node scripts/build-local.cjs",
+    "test:local:ui": "node tests/ui.cjs && node tests/study-document-ui.cjs && node tests/overdue-ui.cjs && node tests/square-ui.cjs && node tests/ai-planner-ui.cjs && node tests/growth-ui.cjs && node tests/mobile-ui.cjs"
   },
   "dependencies": {
     "@capacitor/android": "^8.5.3",

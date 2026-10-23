@@ -1,6 +1,7 @@
 node_modules/
 dist/
 release/
+.cache/electron-builder/
 *.log
 .DS_Store
 

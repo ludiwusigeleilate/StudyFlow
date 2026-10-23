@@ -1,0 +1,15 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {runLocalBuild}=require('../scripts/build-local.cjs');
+const calls=[];
+assert.equal(runLocalBuild(args=>{calls.push(args);return args.includes('verify')?17:0;},{log:()=>{}}),17);
+assert(!calls.some(args=>args.includes('build:win')),'a failed verification must never produce an installer');
+const uiFailure=[];
+assert.equal(runLocalBuild(args=>{uiFailure.push(args);return args.includes('test:local:ui')?23:0;},{log:()=>{}}),23);
+assert(!uiFailure.some(args=>args.includes('build:win')),'a failed interface check must stop packaging');
+const success=[];
+assert.equal(runLocalBuild(args=>{success.push(args);return 0;},{installBrowser:true,log:()=>{}}),0);
+assert(success.some(args=>args.join(' ')==='exec -- playwright install chromium'),'install a browser when none is available locally');
+assert(success.findIndex(args=>args.includes('test:local:ui'))<success.findIndex(args=>args.includes('build:win')));
+assert(success.every(args=>!args.some(arg=>/github|git |push|publish/.test(arg))),'local automation must not call remote CI or publish code');
+console.log('PASS local build: verification and UI failure stop packaging, browser bootstrap and local-only installer workflow');

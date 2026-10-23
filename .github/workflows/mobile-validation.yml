@@ -2,7 +2,7 @@ name: StudyFlow mobile validation
 on:
   workflow_dispatch:
   push:
-    branches: ['codex/studyflow-mobile*', 'codex/planning-improvements*']
+    branches: ['codex/studyflow-mobile*']
   pull_request:
     paths: ['android/**', 'ios/**', 'src/**', 'cloud/studyflow_square.sql', 'tests/square*', 'tests/mobile*', 'tests/ios-smoke.py', 'tests/ui-fixture.cjs', 'tests/growth*', 'tests/photo-fixture.json', 'package*.json', 'capacitor.config.json', '.github/workflows/mobile-validation.yml']
 concurrency:

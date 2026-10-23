@@ -38,6 +38,8 @@ npm run test:ui
 
 ## Windows 构建
 
+本机双击 `build-local.cmd`，或执行 `npm run build:local`，可依次完成测试和安装包构建，无需 GitHub Actions。[本机构建说明](docs/LOCAL_BUILD.md)包含环境要求、验证内容与输出位置。
+
 ```sh
 npm run build:win
 npm run build:portable
