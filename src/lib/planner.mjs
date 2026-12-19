@@ -1,5 +1,5 @@
 import {taskBlocks,isTaskActive,scheduleError,normalizeTaskSchedule,shiftTaskSchedule} from './task-schedule.mjs';
-import {dependencyError,taskConstraintError} from './task-constraints.mjs';
+import {dependencyError,taskConstraintError,orderByDependencies} from './task-constraints.mjs';
 // Pure, deterministic scheduling rules. No database or UI dependencies.
 import {dayCapacity,findFreeSlot,isTaskProtected} from './schedule-capacity.mjs';
 import {canonicalDate} from './growth-contract.mjs';
@@ -70,9 +70,14 @@ export function detectConflict(candidate, tasks, ignoreId = null) {
 export function repeatDates(day, rule, count) {
   if (!['none', 'daily', 'weekdays', 'weekly'].includes(rule)) throw new Error('不支持的重复方式');
   if (!Number.isInteger(count) || count < 1 || count > 365) throw new Error('重复次数必须为 1–365');
+  if (!canonicalDate(day)) throw new Error('请选择有效日期。');
   if (rule === 'none') return [day];
-  const result = [day];
   let cursor = day;
+  if (rule === 'weekdays') {
+    const weekday = new Date(day+'T12:00:00Z').getUTCDay();
+    if (weekday === 0 || weekday === 6) cursor = shiftDay(day, weekday === 6 ? 2 : 1);
+  }
+  const result = [cursor];
   while (result.length < count) {
     cursor = shiftDay(cursor, rule === 'weekly' ? 7 : 1);
     if (rule === 'weekdays') {
@@ -122,24 +127,61 @@ export function createTaskBatch(tasks, fieldsList) {
 
 const WINDOWS = [[8 * 60, 12 * 60], [14 * 60, 18 * 60], [19 * 60, 22 * 60]];
 
-export function suggestSchedule(tasks, day, breakMinutes = 10) {
-  if(!Array.isArray(tasks)){
-    const state=tasks,options=typeof breakMinutes==='object'?breakMinutes:{};
-    const candidates=state.tasks.filter(t=>t.due===day&&!isTaskProtected(state,t))
-      .sort((a,b)=>PRIORITIES.indexOf(a.priority)-PRIORITIES.indexOf(b.priority)||b.minutes-a.minutes||a.id-b.id);
-    const capacity=dayCapacity(state,day,{},options.now||new Date());
-    if(capacity.load>capacity.budget)return {assignments:[],unscheduled:candidates};
-    capacity.remaining+=candidates.reduce((sum,t)=>sum+Number(t.minutes),0);
-    const assignments=[],unscheduled=[];
-    for(const task of candidates){
-      if(task.dependsOn?.some(id=>!state.tasks.find(t=>t.id===id)?.done)||task.deadline&&day>task.deadline){unscheduled.push(task);continue;}
-      const slot=findFreeSlot(capacity,Number(task.minutes),options);
-      if(!slot){unscheduled.push(task);continue;}
-      capacity.busy.push([slot.start,slot.end]);capacity.remaining-=task.minutes;
-      assignments.push({id:task.id,title:task.title,start:toClock(slot.start),end:toClock(slot.end),due:day});
+function scheduleDay(state, day, options) {
+  const now = options.now || new Date();
+  const candidates = state.tasks.filter(task => task.due === day && !isTaskProtected(state, task));
+  const compare = (a,b) => PRIORITIES.indexOf(a.priority) - PRIORITIES.indexOf(b.priority)
+    || b.minutes - a.minutes || a.id - b.id;
+  const {ordered, pending} = orderByDependencies(candidates, compare);
+  const records = new Map(state.tasks.map(task => [task.id,task]));
+  const capacity = dayCapacity(state,day,{},now);
+  const assignments = [], unscheduled = [];
+  const exam = state.settings?.examToolsEnabled && state.examDate;
+  const latestEnd = new Map();
+  for (const task of state.tasks) {
+    if (!isTaskActive(task) || !task.dependsOn?.length) continue;
+    for (const block of taskBlocks(task)) {
+      if (block.date > day) continue;
+      const end = block.date < day ? 0 : toMinute(block.start);
+      for (const id of task.dependsOn) latestEnd.set(id, Math.min(latestEnd.get(id) ?? 1440, end));
     }
-    return {assignments,unscheduled};
   }
+  // These tasks are already included in load. Do not charge them twice.
+  capacity.remaining += candidates.reduce((sum,t)=>sum+(Number(t.minutes)||0),0);
+  for (const task of ordered) {
+    const goal = state.goals?.find(g=>g.id===task.goalId);
+    const skip = reason => unscheduled.push({...task,reason});
+    if (day < localDay(now)) { skip('日期已过，请先改期'); continue; }
+    if ([task.deadline,goal?.deadline,exam].some(limit=>limit && day>limit)) {
+      skip('超过任务、目标或考试截止日期'); continue;
+    }
+    const previous = (task.dependsOn || []).map(id => records.get(id));
+    if (previous.some(t => !t || (!t.done && (!isTaskActive(t) || !taskBlocks(t).length)))) {
+      skip('请先完成或安排前置任务'); continue;
+    }
+    const blocks = previous.filter(t => !t.done).flatMap(taskBlocks);
+    if (blocks.some(b=>b.date>day)) { skip('前置任务在之后的日期才结束'); continue; }
+    if (!capacity.enabled) { skip('常用时间表中当天没有学习时段'); continue; }
+    if (capacity.load > capacity.budget) {
+      skip(`当天超出可用容量 ${capacity.load-capacity.budget} 分钟，请改期或拆分任务`); continue;
+    }
+    const minStart = Math.max(options.minStart||0,...blocks.filter(b=>b.date===day).map(b=>toMinute(b.end)));
+    const slot = findFreeSlot(capacity,Number(task.minutes),{...options,minStart});
+    if (!slot) { skip(`没有连续 ${task.minutes} 分钟的空档，可拆分时段或改期`); continue; }
+    if (slot.end > latestEnd.get(task.id)) { skip('无法赶在后续任务开始前完成'); continue; }
+    capacity.busy.push([slot.start,slot.end]);
+    capacity.remaining -= task.minutes;
+    const assignment = {id:task.id,title:task.title,start:toClock(slot.start),end:toClock(slot.end),due:day};
+    records.set(task.id,assignment);
+    assignments.push(assignment);
+  }
+  for (const task of pending) unscheduled.push({...task,reason:'任务依赖存在循环，请检查前置任务'});
+  return {assignments,unscheduled};
+}
+
+export function suggestSchedule(tasks, day, breakMinutes = 10) {
+  if (!Array.isArray(tasks)) return scheduleDay(tasks,day,
+    breakMinutes && typeof breakMinutes==='object' ? breakMinutes : {breakMinutes});
   const candidates = tasks.filter(t => t.due === day && isTaskActive(t) && !t.locked && !(t.start && t.end))
     .sort((a, b) => PRIORITIES.indexOf(a.priority) - PRIORITIES.indexOf(b.priority) || b.minutes - a.minutes || a.id - b.id);
   const occupied = tasks.filter(t => isTaskActive(t)||t.done).flatMap(t=>taskBlocks(t).filter(b=>b.date===day)).map(t => ({ start: toMinute(t.start), end: toMinute(t.end) }))

@@ -1,7 +1,8 @@
+import {localDay} from './planner.mjs';
 import {scheduleError,normalizeTaskSchedule} from './task-schedule.mjs';
 import {cleanPlanHistory} from './plan-history.mjs';
 import {editableLearningProfile,serializeLearningProfile} from './learning-profile.mjs';
-import {validateGrowthSnapshot,cleanAttachments,cleanGoals,cleanExams,cleanTimetable} from './growth-contract.mjs';
+import {canonicalDate,validateGrowthSnapshot,cleanAttachments,cleanGoals,cleanExams,cleanTimetable} from './growth-contract.mjs';
 import {taskDetails} from './task-details.mjs';
 import {getSubjects} from './subjects.mjs';
 import {validAvatar} from './avatar.mjs';
@@ -27,14 +28,21 @@ export function parseBackup(source) {
   if(!s||!Array.isArray(s.tasks)||!Array.isArray(s.notes)||!Array.isArray(s.sessions)||!Array.isArray(s.checkins))throw new Error('备份缺少必要学习数据');
   if(s.tasks.length>20000||s.notes.length>20000||s.sessions.length>100000||s.checkins.length>10000||(s.events?.length||0)>5000)throw new Error('记录数量超过限制');
   if((s.habits?.length||0)>500||(s.habitLogs?.length||0)>100000)throw new Error('每日习惯记录数量超过限制');
-  if(!s.tasks.every(t=>t&&Number.isSafeInteger(Number(t.id))&&Number(t.id)>0&&typeof t.title==='string'&&t.title.length<=120&&DATE.test(t.due)))throw new Error('备份任务格式有误');
+  if(!s.tasks.every(t=>t&&Number.isSafeInteger(Number(t.id))&&Number(t.id)>0&&typeof t.title==='string'&&t.title.length<=120&&canonicalDate(t.due)&&(!t.deadline||canonicalDate(t.deadline))))throw new Error('备份任务格式有误');
   if(!s.notes.every(n=>n&&Number.isSafeInteger(Number(n.id))&&Number(n.id)>0&&typeof n.title==='string'&&n.title.length<=120))throw new Error('备份笔记格式有误');
-  if(!s.sessions.every(r=>r&&Number.isSafeInteger(Number(r.id))&&Number(r.id)>0&&typeof r.date==='string'&&DATE.test(r.date)))throw new Error('备份专注记录格式有误');
-  if(!s.checkins.every(d=>typeof d==='string'&&DATE.test(d)))throw new Error('备份打卡日期有误');
+  if(!s.sessions.every(r=>r&&Number.isSafeInteger(Number(r.id))&&Number(r.id)>0&&typeof r.date==='string'&&canonicalDate(r.date)))throw new Error('备份专注记录格式有误');
+  if(!s.checkins.every(d=>typeof d==='string'&&canonicalDate(d)))throw new Error('备份打卡日期有误');
   if(s.tasks.length!==new Set(s.tasks.map(t=>String(t.id))).size ||
     s.notes.length!==new Set(s.notes.map(n=>String(n.id))).size ||
     s.sessions.length!==new Set(s.sessions.map(r=>String(r.id))).size)throw new Error('备份包含重复记录标识符');
-  for(const task of s.tasks){const error=scheduleError(task);if(error)throw new Error(error);}
+  for(const task of s.tasks){
+    const error=scheduleError(task);
+    if(error)throw new Error(error);
+    if(!task.scheduleBlocks?.length&&(task.start||task.end)&&
+       (!CLOCK.test(task.start)||!CLOCK.test(task.end)||task.start>=task.end)){
+      throw new Error('备份中的任务时段无效');
+    }
+  }
   validateGrowthSnapshot(s);
   const profile=s.profile&&typeof s.profile==='object'?s.profile:{};
   const settings=s.settings&&typeof s.settings==='object'?s.settings:{};
@@ -60,11 +68,11 @@ export function parseBackup(source) {
     page:'home',focusDraft:null,
     profile:{avatar:validAvatar(profile.avatar)?profile.avatar:'',nickname:short(profile.nickname,24).trim()||'学习同学',examYear:Number.isInteger(Number(profile.examYear))&&Number(profile.examYear)>=2000&&Number(profile.examYear)<=2100?Number(profile.examYear):new Date().getFullYear()+1},
     subjects:getSubjects(s),
-    examDate:DATE.test(s.examDate)?s.examDate:'',
+    examDate:canonicalDate(s.examDate)?s.examDate:'',
     settings:{examToolsEnabled:settings.examToolsEnabled===true,...(Number.isInteger(settings.onboardingVersion)&&settings.onboardingVersion>=0&&settings.onboardingVersion<=100?{onboardingVersion:settings.onboardingVersion}:{}),...(Number.isInteger(settings.onboardingStep)&&settings.onboardingStep>=0&&settings.onboardingStep<=5?{onboardingStep:settings.onboardingStep}:{}),...(typeof settings.onboardingDismissed==='boolean'?{onboardingDismissed:settings.onboardingDismissed}:{}),...(typeof settings.agentIncludeContext==='boolean'?{agentIncludeContext:settings.agentIncludeContext}:{}),...(typeof settings.agentWebSearch==='boolean'?{agentWebSearch:settings.agentWebSearch}:{}),...(typeof settings.agentAnswerTemplate==='string'&&['auto','explain','solve','review'].includes(settings.agentAnswerTemplate)?{agentAnswerTemplate:settings.agentAnswerTemplate}:{}),...(settings.taskReminders!==undefined?{taskReminders:cleanTaskReminders(settings.taskReminders)}:{}),...(settings.agentToolRuns!==undefined?{agentToolRuns:cleanAgentToolRuns(settings.agentToolRuns)}:{}),...(settings.planHistory?{planHistory:cleanPlanHistory(settings.planHistory)}:{}),...(settings.learningProfile?{learningProfile:serializeLearningProfile(editableLearningProfile(settings.learningProfile))}:{}),appearance:normalizeAppearance(settings.appearance),...(Number.isFinite(settings.planningBufferPercent)?{planningBufferPercent:Math.max(0,Math.min(40,Math.round(settings.planningBufferPercent)))}:{}),...(settings.studyTimetable!==undefined?{studyTimetable:cleanTimetable(settings.studyTimetable)}:{}),reminderTime:CLOCK.test(settings.reminderTime)?settings.reminderTime:'10:00',reminderEnabled:settings.reminderEnabled!==false,autoStart:settings.autoStart===true,threshold:[0,15,30,60].includes(settings.threshold)?settings.threshold:15},
-    filter:short(s.filter,32)||'全部',selectedDate:DATE.test(s.selectedDate)?s.selectedDate:new Date().toISOString().slice(0,10),
-    calendarDate:DATE.test(s.calendarDate)?s.calendarDate:new Date().toISOString().slice(0,10),
-    calendarMonth:/^\d{4}-(0[1-9]|1[0-2])$/.test(s.calendarMonth)?s.calendarMonth:new Date().toISOString().slice(0,7),
+    filter:short(s.filter,32)||'全部',selectedDate:canonicalDate(s.selectedDate)?s.selectedDate:localDay(),
+    calendarDate:canonicalDate(s.calendarDate)?s.calendarDate:localDay(),
+    calendarMonth:/^\d{4}-(0[1-9]|1[0-2])$/.test(s.calendarMonth)?s.calendarMonth:localDay().slice(0,7),
     calendarView:s.calendarView==='year'?'year':'month',
     calendarYear:Number.isInteger(Number(s.calendarYear))&&Number(s.calendarYear)>=2000&&Number(s.calendarYear)<=2100?Number(s.calendarYear):new Date().getFullYear(),
     noteType:['all','mistake','note'].includes(s.noteType)?s.noteType:'all',noteQuery:short(s.noteQuery,100),

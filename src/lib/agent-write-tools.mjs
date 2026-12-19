@@ -84,7 +84,8 @@ export function previewWriteTool(state,request,options={}){
   if(args.values.completionCriteria!==undefined&&(typeof args.values.completionCriteria!=='string'||args.values.completionCriteria.length>500))throw Error('完成标准最多500字');
   const before=editing?taskFor(state,args.taskId):null;if(before&&protectedTask(state,before))throw Error('锁定或已有学习记录的任务不可由助手编辑');
   const values={...args.values};if(Array.isArray(values.scheduleBlocks))values.scheduleBlocks=values.scheduleBlocks.map((block,index)=>{whitelist(block,['id','date','start','end']);return {...block,id:block.id||blockId(request,index)};});
-  let candidate;if(before){if(before.scheduleBlocks?.length&&values.scheduleBlocks===undefined&&['due','start','end','minutes'].some(key=>values[key]!==undefined))throw Error('分段任务请明确修改全部学习时段');candidate=normalizeTaskSchedule({...before,...values});}
+  let candidate;if(before){if(before.scheduleBlocks?.length&&values.scheduleBlocks===undefined&&['due','start','end','minutes'].some(key=>values[key]!==undefined))throw Error('分段任务请明确修改全部学习时段');const cleared=Array.isArray(values.scheduleBlocks)&&!values.scheduleBlocks.length;
+    candidate=normalizeTaskSchedule({...before,...(cleared?{start:'',end:''}:{}),...values});}
   else{const id=state.tasks.reduce((max,task)=>Math.max(max,Number(task.id)||0),0)+1;if(!Number.isSafeInteger(id)||id<=0)throw Error('任务标识已达上限');const result=createTaskInstances(state.tasks,normalizeTaskSchedule(values));if(result.error)throw Error(result.error);candidate=normalizeTaskSchedule({...result.created[0],id,...(values.scheduleBlocks!==undefined?{scheduleBlocks:values.scheduleBlocks}:{})});}
   const tasks=before?state.tasks.map(task=>task.id===before.id?candidate:task):[...state.tasks,candidate];validateTasks(state,tasks,candidate,now);updates={tasks};
  }else if(request.name==='update_task_status'){

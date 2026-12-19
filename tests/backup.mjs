@@ -30,3 +30,11 @@ const progressBackup=parseBackup(createBackup({...source,
 assert.equal(progressBackup.tasks[0].category,'work');
 assert.equal(progressBackup.tasks[0].autoCompletedByFocus,true);
 assert.equal(progressBackup.sessions[0].taskProgressMinutes,40);
+
+for(const change of [
+  {due:'2026-02-29'}, {deadline:'2026-04-31'}, {start:'12:15',end:'12:00'}, {start:'23:55'}
+]){
+  assert.throws(()=>parseBackup(createBackup({...source,tasks:[{...source.tasks[0],...change}]})),/格式|时段/);
+}
+assert.throws(()=>parseBackup(createBackup({...source,checkins:['2026-13-01']})),/打卡/);
+assert.throws(()=>parseBackup(createBackup({...source,sessions:[{id:1,date:'2026-02-30'}]})),/专注/);

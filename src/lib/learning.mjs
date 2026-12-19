@@ -57,7 +57,8 @@ export function suggestAdaptivePlan(state,today=localDay(),{horizon=7,now}={}){
     for(const task of candidates.filter(t=>!blocked.has(t.id))){
       const duration=Math.max(task.minutes,task.remaining);
       const examDate=state.settings?.examToolsEnabled?state.examDate:'';
-      const date=days.find(date=>(!examDate||date<=examDate)&&(!task.deadline||date<=task.deadline)&&findFreeSlot(capacities.get(date),duration));
+      const goalDate=state.goals?.find(goal=>goal.id===task.goalId)?.deadline;
+      const date=days.find(date=>(!examDate||date<=examDate)&&(!goalDate||date<=goalDate)&&(!task.deadline||date<=task.deadline)&&findFreeSlot(capacities.get(date),duration));
       if(!date){blocked.add(task.id);restart=true;continue;}
       const capacity=capacities.get(date),slot=findFreeSlot(capacity,duration);
       capacity.busy.push([slot.start,slot.end]);capacity.remaining-=duration;

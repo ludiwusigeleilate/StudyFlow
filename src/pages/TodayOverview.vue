@@ -1,6 +1,6 @@
 <script setup>
 import {taskRemainingMinutes} from '../lib/task-progress.mjs';
-import {isTaskActive,taskOccursOn,taskTimingState,taskBlocks,taskScheduledDate} from '../lib/task-schedule.mjs';
+import {isTaskActive,taskOccursOn,taskTimingState,taskBlocks,taskScheduledDate,taskDayView} from '../lib/task-schedule.mjs';
 import {toMinute} from '../lib/planner.mjs';
 import {daysUntilExam,examText} from '../lib/exam.mjs';
 import {useToday} from '../lib/day-clock.mjs';
@@ -30,7 +30,11 @@ const remainingToday=computed(()=>pending.value.reduce((sum,task)=>{
 },0));
 const done=computed(()=>tasks.value.filter(t=>t.done));
 const journal=computed(()=>props.state.settings?.appearance!=='ghibli');
-const visible=computed(()=>[...(tab.value==='overdue'?overdue.value:pending.value)].sort((a,b)=>(a.start||'99:99').localeCompare(b.start||'99:99')||a.id-b.id));
+const visible=computed(()=>{
+ const late=tab.value==='overdue';
+ const start=t=>taskDayView(t,late?undefined:today.value).start||'99:99';
+ return [...(late?overdue.value:pending.value)].sort((a,b)=>start(a).localeCompare(start(b))||a.id-b.id);
+});
 const minutes=computed(()=>props.state.sessions.filter(s=>s.date===today.value).reduce((sum,s)=>sum+s.minutes,0));
 const dueReviews=computed(()=>props.state.notes.filter(n=>noteIsDue(n,today.value)).length);
 const dayNumber=computed(()=>Number(today.value.slice(-2)));
@@ -64,8 +68,8 @@ function showQuote(){quoteArea.value?.scrollIntoView({behavior:matchMedia('(pref
   <section class="task-workspace">
    <div class="workspace-toolbar home-secondary-tools"><div class="plain-tabs"><button :class="{active:tab==='today'}" @click="tab='today'">今天 <small>{{pending.length}}</small></button><button v-if="overdue.length" :class="{active:tab==='overdue'}" @click="tab='overdue'">逾期 <small>{{overdue.length}}</small></button></div><button class="link-button home-plan-link" @click="emit('navigate','plan')">查看计划</button><button class="sf-button secondary home-mobile-create" @click="emit('create')"><AppIcon name="plus"/>新建任务</button></div>
    <p v-if="!visible.length" class="empty-state">{{tab==='today'?'今天没有待完成任务。添加一项，或开始复习。':'逾期任务已处理完。'}}</p>
-   <TaskRows @navigate="page=>emit('navigate',page)" :tasks="visible" :presentation="journal?'journal':'story'" :show-date="tab==='overdue'" @batch="p=>emit('batch',p)" @toggle="id=>emit('toggle',id)" @edit="t=>emit('edit',t)" @duplicate="t=>emit('duplicate',t)" @step="p=>emit('step',p)" @delete="t=>emit('delete',t)" @focus="id=>emit('focus',id)" @move="p=>emit('move',p)"/>
-   <details v-if="done.length" class="completed-tasks"><summary>已完成 {{done.length}} 项</summary><TaskRows @navigate="page=>emit('navigate',page)" :tasks="done" :presentation="journal?'journal':'story'" @batch="p=>emit('batch',p)" @toggle="id=>emit('toggle',id)" @edit="t=>emit('edit',t)" @duplicate="t=>emit('duplicate',t)" @step="p=>emit('step',p)" @delete="t=>emit('delete',t)"/></details>
+   <TaskRows @navigate="page=>emit('navigate',page)" :tasks="visible" :date="tab==='overdue'?undefined:today"  :presentation="journal?'journal':'story'" :show-date="tab==='overdue'" @batch="p=>emit('batch',p)" @toggle="id=>emit('toggle',id)" @edit="t=>emit('edit',t)" @duplicate="t=>emit('duplicate',t)" @step="p=>emit('step',p)" @delete="t=>emit('delete',t)" @focus="id=>emit('focus',id)" @move="p=>emit('move',p)"/>
+   <details v-if="done.length" class="completed-tasks"><summary>已完成 {{done.length}} 项</summary><TaskRows @navigate="page=>emit('navigate',page)" :tasks="done" :date="today" :presentation="journal?'journal':'story'" @batch="p=>emit('batch',p)" @toggle="id=>emit('toggle',id)" @edit="t=>emit('edit',t)" @duplicate="t=>emit('duplicate',t)" @step="p=>emit('step',p)" @delete="t=>emit('delete',t)"/></details>
   </section>
   <HabitTracker :habits="state.habits||[]" :logs="state.habitLogs||[]" :today="today" @change="emit('habits-change',$event)"/>
   <div v-if="journal" ref="quoteArea" class="home-quote-area"><DailyQuote :date="today" :appearance="state.settings?.appearance" class="home-daily-quote"/></div>

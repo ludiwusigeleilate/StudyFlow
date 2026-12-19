@@ -3,7 +3,7 @@ import {remainingWork,learningForecast} from './learning.mjs';
 import {weeklyReview} from './growth.mjs';
 import {localDay,shiftDay,toMinute,toClock,PRIORITIES,detectConflict} from './planner.mjs';
 import {dayCapacity,findFreeSlot} from './schedule-capacity.mjs';
-import {dependencyError,taskConstraintError} from './task-constraints.mjs';
+import {dependencyError,taskConstraintError,orderByDependencies} from './task-constraints.mjs';
 
 export const COMPUTE_TOOLS=Object.freeze(['estimate_task_duration','calculate_free_slots','generate_schedule','detect_schedule_conflicts','preview_reschedule','analyze_plan_risk','generate_review']);
 export function matchesDate(date,args){
@@ -46,14 +46,9 @@ export function computeTool(name,args,learning,now=new Date()){
  // Never reconstruct capacity from a subset of the user's tasks.
  const capacities=new Map(days.map(d=>[d.date,{...d,windows:(d.freeWindows||[]).map(([a,b])=>[toMinute(a),toMinute(b)]),busy:[],min:d.date<localDay(now)?1440:d.date===localDay(now)?Math.ceil((now.getHours()*60+now.getMinutes()+1)/5)*5:0}]));
  const movable=tasks.filter(t=>isTaskActive(t)&&!taskBlocks(t).length&&!t.locked&&!t.start&&!t.end&&!t.actual&&t.canMove!==false);
- const candidateIds=new Set(movable.map(t=>t.id)),ordered=[],pending=[...movable];
+ const candidateIds=new Set(movable.map(t=>t.id));
  const compare=(a,b)=>PRIORITIES.indexOf(a.priority)-PRIORITIES.indexOf(b.priority)||a.due.localeCompare(b.due)||a.id-b.id;
- // Pick ready tasks in the same stable priority order; never reverse a chain
- // merely because its dependent has a higher priority or appears first.
- while(pending.length){
-  const ready=pending.filter(t=>(t.dependsOn||[]).every(id=>!candidateIds.has(id)||ordered.some(item=>item.id===id))).sort(compare)[0];
-  if(!ready)break;ordered.push(ready);pending.splice(pending.indexOf(ready),1);
- }
+ const {ordered,pending}=orderByDependencies(movable,compare);
  const assignments=[],unscheduled=[];
  // Release only candidates that are genuinely moved. A failed candidate keeps
  // its original budget, so restart with it protected rather than overbooking.

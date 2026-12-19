@@ -12,13 +12,17 @@ export function createSaveQueue(write, onError) {
   let failed = false;
   let failedBase=null;
 
+  // A synchronous bridge failure must also suspend drain before its finally.
+  // Otherwise enqueue would overwrite running=null with a settled promise.
+  const persist = async next => write(next.snapshot, next.base);
+
   async function drain() {
     try {
       while (pending) {
         const next = pending;
         pending = null;
         failedBase=next.base;
-        const result = await write(next.snapshot,next.base);
+        const result = await persist(next);
         if (!result?.ok) throw new Error(result?.error || '保存未成功');
         failedBase=null;
       }

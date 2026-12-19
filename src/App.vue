@@ -209,6 +209,14 @@ async function loadDesktopData(){
   const result=bridge?.loadData?await bridge.loadData():{ok:true,data:JSON.parse(localStorage.getItem(BROWSER_STATE_KEY)||localStorage.getItem('studyflow-demo-v1')||'null')};
   if(!result?.ok)throw new Error(result?.error||'无法读取学习数据');
   activeWorkspaceId=result.workspaceId||null;hydrationBase=result.data||null;
+  // Never overwrite a damaged collection with the empty installation defaults.
+  if(result.data!=null){
+    const raw=result.data;
+    const collections=['tasks','notes','sessions','checkins','goals','exams','events','habits','habitLogs'];
+    if(typeof raw!=='object'||Array.isArray(raw)||collections.some(key=>key in raw&&!Array.isArray(raw[key]))){
+      throw new Error('本地记录格式异常，已保留原始数据。');
+    }
+  }
   const snapshot=initialState(result.data);
   state.value=applyExamDate(startsOnToday?{...snapshot,page:'today'}:snapshot);queueDesktopSave(state.value,hydrationBase);syncReminder(state.value);hydrationBase=null;initializing.value=false;bridge?.flushWidgetActions?.();
   void refreshExamCalendar();
@@ -259,11 +267,16 @@ function updateAgentSettings(fields){
 }
 watch(editorOpen,(open,wasOpen)=>{if(!tourOpen.value)return;if(tourStep.value===1&&open){tourTaskCount=state.value.tasks.length;setTourStep(2);}else if(tourStep.value===3&&wasOpen&&!open&&state.value.tasks.length>tourTaskCount){setTourStep(4);navigate('home');}});
 
-function retryDatabaseSave() {
-  if (!state.value) return;
+async function retryDatabaseSave() {
+  if (!state.value || !dataError.value) return;
   dataError.value = '';
-  saveQueue.retry(state.value);
-  notify('正在重新尝试保存…');
+  if (window.studyflowDesktop?.saveData) {
+    saveQueue.retry(state.value);
+    await saveQueue.flush();
+  } else {
+    queueDesktopSave(state.value);
+  }
+  if (!dataError.value) notify('当前学习记录已重新保存');
 }
 
 function notify(message) {
@@ -278,7 +291,9 @@ function openReviewStats(report){
  navigate('stats');
  statsReviewRange.value={start:report.start,end:report.end,subjects:report.scopeSubjects};
 }
-function navigate(page) { if(page==='settings')settingsSectionRequest.value=null;if(page==='ai')page='home';const planningEntry=page==='plan'||page==='calendar';if(page==='calendar'){planView.value='calendar';page='plan';}else if(page==='plan'){planView.value='tasks';}if(page==='stats'||page==='growth'){statsReviewRange.value=null;overviewSection.value=page;page='today';}else if(page==='today')overviewSection.value='daily';if(page==='account'&&window.studyflowDesktop?.cloudStatus)window.studyflowDesktop.cloudStatus().then(status=>{cloudInfo.value=status;}).catch(()=>{});if (state.value && !dataError.value){const today=localDay();commit({page,...(planningEntry?{selectedDate:today,calendarDate:today,calendarMonth:today.slice(0,7)}:{})});document.querySelector('.content-container')?.scrollTo({top:0});} }
+function navigate(page) { if(page==='settings')settingsSectionRequest.value=null;if(page==='ai')page='home';const planningEntry=page==='plan'||page==='calendar';
+ const date=activePage.value==='plan'?(planView.value==='calendar'?state.value.calendarDate:state.value.selectedDate):localDay();
+ if(page==='calendar'){planView.value='calendar';page='plan';}else if(page==='plan'){planView.value='tasks';}if(page==='stats'||page==='growth'){statsReviewRange.value=null;overviewSection.value=page;page='today';}else if(page==='today')overviewSection.value='daily';if(page==='account'&&window.studyflowDesktop?.cloudStatus)window.studyflowDesktop.cloudStatus().then(status=>{cloudInfo.value=status;}).catch(()=>{});if (state.value && !dataError.value){commit({page,...(planningEntry?{selectedDate:date,calendarDate:date,calendarMonth:date.slice(0,7)}:{})});document.querySelector('.content-container')?.scrollTo({top:0});} }
 function saveHabits({habits,logs}){commit({habits,habitLogs:logs});}
 function quickAddMany(fieldsList,done){
  if(!state.value||dataError.value){done?.('数据暂时无法保存，请先处理保存错误。');return;}
@@ -391,7 +406,7 @@ function undoLastAIPlan(){
  notify(`已撤销 ${result.removed} 项 AI 任务${result.kept?`；保留 ${result.kept} 项已有修改或专注记录的任务`:''}`);
 }
 function moveTasks({ids,date}){
- const result=rescheduleTasks(state.value.tasks,ids,date);
+ const result=rescheduleTasks(state.value.tasks,ids,date,state.value);
  if(result.error){notify(result.error);return;}
  commit({tasks:result.tasks},'批量修改任务日期');notify(`已将 ${result.count} 项任务移至 ${date}`);
 }
@@ -497,6 +512,10 @@ function saveTask({ fields, repeat, count, editId, editScope='one' }) {
   if(fields.goalId){const goal=state.value.goals.find(g=>g.id===fields.goalId);if(!goal||goal.subject!==fields.subject||fields.chapterId&&!goal.chapters.some(c=>c.id===fields.chapterId)){editorError.value='关联目标或章节已变更，请重新选择';return;}if(fields.due>goal.deadline){editorError.value='计划日期超过关联目标截止日期';return;}}
   if (editId !== null) {
     const original=state.value.tasks.find(task=>task.id===editId);
+    if(!original||!sameRecord(original,editingTask.value)){
+      editorError.value='这项任务已在其他位置修改或删除，请关闭编辑框后重新查看。';
+      return;
+    }
     const series=original?.seriesId&&editScope==='future'?state.value.tasks.filter(task=>task.seriesId===original.seriesId&&Number(task.seriesIndex)>=Number(original.seriesIndex)):[];
     if(series.length){
       const ids=new Set(series.map(task=>task.id)),outside=state.value.tasks.filter(task=>!ids.has(task.id));
@@ -523,14 +542,14 @@ function saveTask({ fields, repeat, count, editId, editScope='one' }) {
     if (result.error) { editorError.value = result.error;return; }
     if(result.created.some(deadlineError)){editorError.value='重复任务的学习时段超过截止日期';return;}
     for(const candidate of result.created){if(taskBlocks(candidate).length){const capacity=validateScheduleCapacity({...state.value,tasks:[...state.value.tasks,...result.created]},candidate);if(capacity){editorError.value=capacity;return;}}}
-    commit({ tasks: [...state.value.tasks, ...result.created], selectedDate: fields.due });
+    commit({ tasks: [...state.value.tasks, ...result.created], selectedDate: result.created[0].due });
     notify(`已创建 ${result.created.length} 项学习任务`);
   }
   editorOpen.value = false;editingTask.value = null;editorError.value = '';
 }
 function duplicateTask(task){
- const fields={title:task.title,subject:task.subject,minutes:task.minutes,priority:task.priority,due:localDay(),start:'',end:'',description:task.description||'',checklist:(task.checklist||[]).map((s,i)=>({...s,id:`step-${Date.now()}-${i}`,done:false}))};
- editorError.value='';editingTask.value={...fields,id:null};editorOpen.value=true;
+ const fields={title:task.title,category:task.category||'learning',subject:task.subject,minutes:task.minutes,priority:task.priority,due:activePage.value==='plan'?state.value.selectedDate:localDay(),start:'',end:'',description:task.description||'',checklist:(task.checklist||[]).map((s,i)=>({...s,id:`step-${Date.now()}-${i}`,done:false}))};
+ taskEditorPreset.value=null;editorError.value='';editingTask.value={...fields,id:null};editorOpen.value=true;
 }
 function toggleTaskStep({taskId,stepId}){
  if(!state.value||dataError.value)return;
@@ -633,7 +652,7 @@ function deleteNote(){
 }
 function changeCalendarMonth(month){if(/^\d{4}-\d{2}$/.test(month))commit({calendarMonth:month,calendarDate:`${month}-01`});}
 function changeCalendarDate(date){if(/^\d{4}-\d{2}-\d{2}$/.test(date))commit({calendarDate:date,calendarMonth:date.slice(0,7)});}
-function calendarNavigate(page){if(page==='plan')planView.value='tasks';navigate(page);}
+function calendarNavigate(page){navigate(page);}
 function focusTask(id) {
   if (!state.value) return;
   const task = state.value.tasks.find(t => t.id === id);
@@ -759,8 +778,8 @@ function changeFilter(filter) { commit({ filter }); }
 function applySchedule(assignments) {
   if (!state.value || !assignments.length) return;
   const latest = suggestSchedule(state.value, state.value.selectedDate);
-  const chosen = latest.assignments.filter(x => assignments.some(a => a.id === x.id && a.start === x.start && a.end === x.end));
-  if(chosen.length!==assignments.length){notify('可用时间或任务已经变化，请重新查看排期预览');return;}
+  const chosen = latest.assignments;
+  if(!sameRecord(chosen,assignments)){notify('可用时间或任务已经变化，请重新查看排期预览');return;}
   const byId = new Map(chosen.map(x => [x.id, x]));
   commit({ tasks: state.value.tasks.map(t => byId.has(t.id) ? { ...t, start: byId.get(t.id).start, end: byId.get(t.id).end } : t), mode: 'fixed' });
   notify(`已应用 ${chosen.length} 项智能排期`);

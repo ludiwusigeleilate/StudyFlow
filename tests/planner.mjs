@@ -87,3 +87,7 @@ assert(validateTaskFields({...fields,checklist:[{id:'x',title:'甲'},{id:'x',tit
 assert(validateTaskFields({...fields,description:'字'.repeat(4001)}));
 assert.equal(validateTaskFields({...fields,category:'hobby'}),'请选择有效任务类别。');
 assert.equal(validateTaskFields({...fields,category:'life'}),'');
+
+assert.deepEqual(repeatDates('2026-12-19','weekdays',2),['2026-12-21','2026-12-22']);
+assert.deepEqual(repeatDates('2026-12-20','weekdays',1),['2026-12-21']);
+assert.throws(()=>repeatDates('2026-02-29','weekdays',3),/日期/);

@@ -66,10 +66,16 @@ const report=weeklyReview(weeklyState,'2026-10-20','2026-10-20');assert.equal(re
 const weekly=weeklyTaskBatch(weeklyState,report,now);assert.equal(weekly.created.length,3);assert(weekly.created.every(t=>t.reviewWeek==='2026-10-19'&&t.start>='20:10'));
 assert.throws(()=>weeklyTaskBatch({...weeklyState,tasks:[...weeklyState.tasks,...weekly.created]},report,now),/已添加/);
 assert.equal(weeklyReview({...state,tasks:[],notes:[],sessions:[],exams:[]},'2026-10-20','2026-10-20').recommendations.length,0);
-const dynamicState={...state,settings:{...state.settings,dailyBudget:240},tasks:[task(1),task(2,{start:'20:00',end:'20:30'}),task(3,{done:true}),task(4,{actual:5}),task(5,{planningOrigin:'ai',start:'21:00',end:'21:30'})]};
+// Leave room for 90 existing minutes and the 35-minute proposal after class.
+const dynamicState={...state,settings:{...state.settings,dailyBudget:240,studyTimetable:{
+ windows:[{...timetable.windows[0],end:'22:30'},timetable.windows[1]]
+}},tasks:[task(1),task(2,{start:'20:00',end:'20:30'}),task(3,{done:true}),task(4,{actual:5}),task(5,{planningOrigin:'ai',start:'21:00',end:'21:30'})]};
 assert.deepEqual(adjustableTasks(dynamicState,'2026-10-26').map(t=>t.id),[1,5]);
 const request=replanRequest(input,dynamicState,[1,5],now);assert(!request.question.includes(photo.data));assert(!request.question.includes('闭卷检查边界'));
 const raw=JSON.stringify({summary:'依据执行情况调整任务',changes:[{id:1,minutes:35,dayOffset:0,reason:'增加一次针对练习'},{id:5,minutes:30,dayOffset:1,reason:'分散每日负荷'}]});
+const tightState={...dynamicState,settings:{...dynamicState.settings,studyTimetable:timetable}};
+const deferred=materializeReplan(raw,input,tightState,request.baseline,now);
+assert.equal(deferred.changes[0].after.due,'2026-10-21','30 minutes left after class cannot hold another 35 minutes');
 const adjusted=materializeReplan(raw,input,dynamicState,request.baseline,now);assert.equal(adjusted.changes.length,2);assert.equal(adjusted.changes[0].after.id,1);assert.equal(adjusted.changes[0].after.start,'20:40');assert.equal(adjusted.changes[0].after.actual,0);assert.equal(adjusted.changes[0].after.planningOrigin,'ai');
 const applied={...dynamicState,tasks:dynamicState.tasks.map(t=>adjusted.changes.find(c=>c.id===t.id)?.after||t)};
 assert.equal(undoReplan(applied,adjusted.changes).restored,2);assert.deepEqual(undoReplan(applied,adjusted.changes).tasks,dynamicState.tasks);

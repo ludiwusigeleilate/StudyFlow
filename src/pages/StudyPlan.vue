@@ -1,10 +1,10 @@
 <script setup>
-import {taskOccursOn,taskBlocks,taskStatus,isTaskActive} from '../lib/task-schedule.mjs';
+import {taskOccursOn,taskBlocks,taskStatus,isTaskActive,taskDayView} from '../lib/task-schedule.mjs';
 import {inject} from 'vue';
 import {SUBJECTS_KEY,DEFAULT_SUBJECTS} from '../lib/subjects.mjs';
 const subjects=inject(SUBJECTS_KEY,{value:DEFAULT_SUBJECTS});
 import {useToday} from '../lib/day-clock.mjs';
-import { computed, ref, watch } from 'vue';
+import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue';
 import {suggestAdaptivePlan} from '../lib/learning.mjs';
 import OverdueRecovery from '../components/OverdueRecovery.vue';
 import TaskRows from '../components/TaskRows.vue';
@@ -18,20 +18,43 @@ const statusFilter=ref('pending'),query=ref('');
 const day = computed(() => props.state.selectedDate || today.value);
 const dayTasks = computed(() => props.state.tasks.filter(t => taskOccursOn(t,day.value)));
 const visibleTasks = computed(() => dayTasks.value.filter(t => (props.state.filter === '全部' || t.subject === props.state.filter)&&(statusFilter.value==='all'||taskStatus(t)===statusFilter.value)&&[t.title,t.description,...(t.checklist||[]).map(s=>s.title)].some(v=>String(v||'').toLowerCase().includes(query.value.toLowerCase().trim()))));
-const sortedTasks = computed(() => [...visibleTasks.value].sort((a, b) => (a.start || '99:99').localeCompare(b.start || '99:99')));
+const sortedTasks = computed(() => {
+  const start=task=>taskDayView(task,day.value).start||'99:99';
+  return [...visibleTasks.value].sort((a,b)=>start(a).localeCompare(start(b)));
+});
 const dayBlocks=computed(()=>dayTasks.value.filter(t=>isTaskActive(t)||t.done).flatMap(task=>taskBlocks(task).filter(b=>b.date===day.value).map(b=>({...task,...b,id:`${task.id}-${b.id}`,minutes:(Number(b.end.slice(0,2))*60+Number(b.end.slice(3)))-(Number(b.start.slice(0,2))*60+Number(b.start.slice(3)))}))));
 const done = computed(() => dayTasks.value.filter(t => t.done).length);
-const progress = computed(() => dayTasks.value.length ? Math.round(100 * done.value / dayTasks.value.length) : 0);
+const planned = computed(()=>dayTasks.value.filter(t=>isTaskActive(t)||t.done).length);
+const progress = computed(() => planned.value ? Math.round(100 * done.value / planned.value) : 0);
 const week = computed(() => {
   const dayOfWeek = (new Date(`${day.value}T12:00:00Z`).getUTCDay() + 6) % 7;
   return Array.from({length:7}, (_, i) => shiftDay(day.value,i-dayOfWeek));
 });
-const draftSchedule = computed(() => suggestSchedule(props.state, day.value));
-const recovery = computed(() => suggestAdaptivePlan(props.state,today.value));
+const clock=ref(new Date());
+let timer;
+function refreshClock(){
+  if(!organizePreviewOpen.value)clock.value=new Date();
+}
+onMounted(()=>{
+  timer=setInterval(refreshClock,60000);
+  document.addEventListener('visibilitychange',refreshClock);
+});
+onBeforeUnmount(()=>{
+  clearInterval(timer);
+  document.removeEventListener('visibilitychange',refreshClock);
+});
+const draftSchedule = computed(() => suggestSchedule(props.state,day.value,{now:clock.value}));
+const recovery = computed(() => suggestAdaptivePlan(props.state,today.value,{now:clock.value}));
 const weeklyOrganize=computed(()=>organizeMode.value==='week');
 const organizeResult=computed(()=>weeklyOrganize.value?recovery.value:draftSchedule.value);
-const organizeRemaining=computed(()=>weeklyOrganize.value?organizeResult.value.skipped.length:organizeResult.value.unscheduled.length);
-watch([organizeMode,day,()=>props.state.mode,organizeResult],()=>{organizePreviewOpen.value=false;});
+const skipped=computed(()=>weeklyOrganize.value?organizeResult.value.skipped:organizeResult.value.unscheduled);
+function togglePreview(){
+  if(organizePreviewOpen.value){organizePreviewOpen.value=false;return;}
+  refreshClock();
+  organizePreviewOpen.value=!!organizeResult.value.assignments.length;
+}
+watch(organizePreviewOpen,open=>{if(!open)refreshClock();});
+watch([organizeMode,day,()=>props.state.mode,()=>props.state.tasks,()=>props.state.settings,()=>props.state.goals,()=>props.state.sessions,()=>props.state.examDate],()=>{organizePreviewOpen.value=false;});
 function chooseDate(date) { organizePreviewOpen.value=false;emit('date',date); }
 function applyOrganization(){
   if(!organizePreviewOpen.value||!organizeResult.value.assignments.length)return;
@@ -46,8 +69,8 @@ function applyOrganization(){
     <div class="plan-control-panel"><div class="plan-week-controls"><button class="tiny-action" @click="chooseDate(shiftDay(day,-7))" aria-label="上一周">‹</button><input :value="day" type="date" aria-label="选择日期" @change="chooseDate($event.target.value)" /><button class="tiny-action" @click="chooseDate(shiftDay(day,7))" aria-label="下一周">›</button><button class="tiny-action" @click="chooseDate(today)">今天</button></div></div>
     <div class="date-strip"><button v-for="(date,index) in week" :key="date" class="date-cell" :class="{ selected: date === day, today: date === today }" @click="chooseDate(date)"><span>周{{ ['一','二','三','四','五','六','日'][index] }}</span><strong>{{ Number(date.slice(-2)) }}</strong><i v-if="state.tasks.some(t=>taskOccursOn(t,date))"></i></button></div>
     <div class="plan-columns"><div class="panel-stack">
-      <section class="sf-panel"><div class="panel-heading"><div><h3>{{ day }} · 任务安排</h3><p>{{ dayTasks.length }} 项计划，已完成 {{ done }} 项</p></div><div class="progress-caption">{{ progress }}% <span>已完成</span></div></div><div class="plan-task-tools"><div class="plain-tabs"><button v-for="f in [{id:'pending',name:'待完成'},{id:'done',name:'已完成'},{id:'paused',name:'已暂停'},{id:'skipped',name:'已跳过'},{id:'all',name:'全部'}]" :key="f.id" :class="{active:statusFilter===f.id}" @click="statusFilter=f.id">{{f.name}}</button></div><input v-model="query" type="search" aria-label="筛选当日任务" placeholder="筛选任务"><select :value="state.filter" aria-label="计划科目" @change="emit('filter',$event.target.value)"><option v-for="subject in ['全部',...subjects]" :key="subject">{{subject}}</option></select></div><p v-if="!sortedTasks.length" class="empty-state">没有符合条件的任务。</p><TaskRows v-if="sortedTasks.length" @move="p=>emit('move',p)" @batch="payload=>emit('batch',payload)" :tasks="sortedTasks" @toggle="id=>emit('toggle',id)" @edit="task=>emit('edit',task)" @duplicate="t=>emit('duplicate',t)" @step="p=>emit('step',p)" @delete="task=>emit('delete',task)" @focus="id=>emit('focus',id)" /></section>
-      <section v-if="state.mode === 'fixed'" class="sf-panel"><div class="panel-heading"><div><h3>今日时间轴</h3><p>仅展示设置过开始和结束时间的任务</p></div></div><div v-if="!dayBlocks.length" class="empty-state">还没有固定时段，创建任务或试试智能排期。</div><div v-for="task in [...dayBlocks].sort((a,b)=>a.start.localeCompare(b.start))" :key="task.id" class="timeline-entry"><span>{{task.start}}<br />{{task.end}}</span><div><strong>{{task.title}}</strong><small>{{task.subject}} · {{task.minutes}} 分钟</small></div></div></section>
+      <section class="sf-panel"><div class="panel-heading"><div><h3>{{ day }} · 任务安排</h3><p>{{ planned }} 项有效计划，已完成 {{ done }} 项</p></div><div class="progress-caption">{{ progress }}% <span>已完成</span></div></div><div class="plan-task-tools"><div class="plain-tabs"><button v-for="f in [{id:'pending',name:'待完成'},{id:'done',name:'已完成'},{id:'paused',name:'已暂停'},{id:'skipped',name:'已跳过'},{id:'all',name:'全部'}]" :key="f.id" :class="{active:statusFilter===f.id}" @click="statusFilter=f.id">{{f.name}}</button></div><input v-model="query" type="search" aria-label="筛选当日任务" placeholder="筛选任务"><select :value="state.filter" aria-label="计划科目" @change="emit('filter',$event.target.value)"><option v-for="subject in ['全部',...subjects]" :key="subject">{{subject}}</option></select></div><p v-if="!sortedTasks.length" class="empty-state">没有符合条件的任务。</p><TaskRows v-if="sortedTasks.length" @move="p=>emit('move',p)" @batch="payload=>emit('batch',payload)" :tasks="sortedTasks" :date="day" @toggle="id=>emit('toggle',id)" @edit="task=>emit('edit',task)" @duplicate="t=>emit('duplicate',t)" @step="p=>emit('step',p)" @delete="task=>emit('delete',task)" @focus="id=>emit('focus',id)" /></section>
+      <section v-if="dayBlocks.length || state.mode === 'fixed'" class="sf-panel"><div class="panel-heading"><div><h3>{{day===today?'今日':day}}时间轴</h3><p>仅展示设置过开始和结束时间的任务</p></div></div><div v-if="!dayBlocks.length" class="empty-state">还没有固定时段，创建任务或试试智能排期。</div><div v-for="task in [...dayBlocks].sort((a,b)=>a.start.localeCompare(b.start))" :key="task.id" class="timeline-entry"><span>{{task.start}}<br />{{task.end}}</span><div><strong>{{task.title}}</strong><small>{{task.subject}} · {{task.minutes}} 分钟</small></div></div></section>
     </div><details class="plan-tools">
       <summary>整理计划</summary>
       <div class="panel-stack">
@@ -58,15 +81,19 @@ function applyOrganization(){
           </div>
           <p class="setting-hint" v-if="weeklyOrganize">从今天起按实际进度和课表空档重排灵活任务，保留固定时段和已完成任务。</p>
           <p class="setting-hint" v-else>为 {{day}} 的待办寻找时段，避开固定占用并预留 10 分钟间隔。</p>
-          <button type="button" class="sf-button secondary" :disabled="!organizeResult.assignments.length" @click="organizePreviewOpen=!organizePreviewOpen">{{organizePreviewOpen?'收起预览':'查看调整预览'}}</button>
-          <p v-if="!organizeResult.assignments.length" class="setting-hint">{{organizeRemaining?'课表空档不足。':'这个范围内没有需要安排的任务。'}}</p>
+          <button type="button" class="sf-button secondary" :disabled="!organizeResult.assignments.length" @click="togglePreview">{{organizePreviewOpen?'收起预览':'查看调整预览'}}</button>
+          <p v-if="!organizeResult.assignments.length&&!skipped.length" class="setting-hint">这个范围内没有需要调整的任务。</p>
+          <details v-if="skipped.length" class="schedule-skipped">
+            <summary>有 {{skipped.length}} 项未安排，查看原因</summary>
+            <p v-for="task in skipped" :key="task.id" class="setting-hint"><strong>{{task.title}}</strong> · {{task.reason}}</p>
+          </details>
           <div v-if="organizePreviewOpen" class="schedule-preview">
             <h4>待确认 · {{organizeResult.assignments.length}} 项</h4>
             <div v-for="item in organizeResult.assignments" :key="item.id" class="preview-row">
               <span>{{weeklyOrganize?item.from+' → '+item.due:item.start+'–'+item.end}}</span>
               <strong>{{item.title}}<template v-if="weeklyOrganize"> · {{item.minutes}} 分<small class="adaptive-reason">{{item.reason}}</small></template></strong>
             </div>
-            <p v-if="organizeRemaining" class="warning-note">另有 {{organizeRemaining}} 项未安排，保留原状。</p>
+
             <div class="dialog-actions">
               <button type="button" class="sf-button secondary" @click="organizePreviewOpen=false">取消</button>
               <button type="button" class="sf-button primary" @click="applyOrganization">确认应用</button>
@@ -78,3 +105,8 @@ function applyOrganization(){
     <button class="agent-context-entry" @click="emit('agent','我正在查看 '+state.selectedDate+' 的学习计划，请先帮我检查这一天的任务和可用时间，再和我确认需要调整的内容。')"><span>✧</span><div><strong>让智能体一起整理计划</strong><small>带上当前日期与任务，继续同一段对话</small></div><span>↗</span></button>
   </div>
 </template>
+<style scoped>
+.schedule-skipped { margin-top: 12px; overflow-wrap: anywhere; }
+.schedule-skipped summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+.schedule-skipped p { margin: 8px 0; }
+</style>

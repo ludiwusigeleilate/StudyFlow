@@ -43,3 +43,18 @@ await broken.flush();
 assert.equal(attempts, 2);
 assert.equal(broken.failed, false);
 console.log('PASS SAVE QUEUE: Vue Proxy isolation, coalescing, error recovery');
+
+const syncCalls=[];
+const syncFailure=createSaveQueue((snapshot,base)=>{
+  syncCalls.push([snapshot,base]);
+  if(syncCalls.length===1)throw Error('本地桥接失败');
+  return {ok:true};
+},error=>{failed=error.message;});
+syncFailure.enqueue({v:1},{v:0});
+syncFailure.enqueue({v:2},{v:1});
+await syncFailure.flush();
+assert.equal(failed,'本地桥接失败');
+syncFailure.retry({v:2});
+await syncFailure.flush();
+assert.deepEqual(syncCalls,[[{v:1},{v:0}],[{v:2},{v:0}]]);
+assert.equal(syncFailure.failed,false);

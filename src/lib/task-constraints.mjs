@@ -19,3 +19,42 @@ export function dependencyError(task,tasks){
  function visit(id){if(visiting.has(id))return true;if(done.has(id))return false;const item=all.get(id);if(!item)return true;visiting.add(id);for(const before of item.dependsOn||[])if(visit(before))return true;visiting.delete(id);done.add(id);return false;}
  return visit(task.id)?'任务依赖存在循环或引用了不存在的任务':'';
 }
+
+// Only dependencies inside the selection affect traversal. The caller checks
+// fixed, completed and missing predecessors against the full task list.
+export function orderByDependencies(candidates, compare) {
+  const ids = new Set(candidates.map(task => task.id));
+  const waiting = new Map(), dependents = new Map(), ready = [];
+  function insert(task) {
+    let lo = 0, hi = ready.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (compare(ready[mid], task) > 0) lo = mid + 1;
+      else hi = mid;
+    }
+    ready.splice(lo, 0, task);
+  }
+  for (const task of candidates) {
+    const required = (task.dependsOn || []).filter(id => ids.has(id));
+    if (!required.length) insert(task);
+    else waiting.set(task.id, required.length);
+    for (const id of required) {
+      if (!dependents.has(id)) dependents.set(id, []);
+      dependents.get(id).push(task);
+    }
+  }
+  const ordered = [];
+  while (ready.length) {
+    const task = ready.pop();
+    ordered.push(task);
+    for (const next of dependents.get(task.id) || []) {
+      const count = waiting.get(next.id) - 1;
+      if (count) waiting.set(next.id, count);
+      else {
+        waiting.delete(next.id);
+        insert(next);
+      }
+    }
+  }
+  return {ordered, pending:candidates.filter(task => waiting.has(task.id))};
+}

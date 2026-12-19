@@ -48,3 +48,36 @@ for(const merge of [mergeStudySnapshots,mobileMerge]){
   assert.equal(merge(base,base,{...base,settings:{...base.settings,planningBufferPercent:0}}).snapshot.settings.planningBufferPercent,0,'explicitly disabling the buffer must sync');
 }
 console.log('PASS shared availability: timetable, busy blocks, future time, daily buffer and started-task protection');
+
+// A chain can be entered in reverse order. All its slots must be feasible
+// together, including a fixed predecessor with a second block.
+const chain=[
+ task(3,{priority:'高',dependsOn:[2]}),
+ task(2,{priority:'中',dependsOn:[1],scheduleBlocks:[]}),
+ task(1,{priority:'低',scheduleBlocks:[
+   {id:'p',date:'2026-10-21',start:'08:00',end:'08:15'},
+   {id:'q',date:day,start:'08:15',end:'08:30'}]})
+];
+const plan=tasks=>suggestSchedule({tasks,settings:{},sessions:[]},day,{now:new Date(2026,9,22,7)});
+const chainPlan=plan(chain);
+assert.deepEqual(chainPlan.assignments.map(a=>[a.id,a.start,a.end]),[[2,'08:40','09:10'],[3,'09:20','09:50']]);
+const {taskDayView,taskBlocks}=await import('../src/lib/task-schedule.mjs');
+assert.deepEqual(taskDayView(chain[2],day),{start:'08:15',slots:'08:15—08:30',minutes:15});
+assert.equal(taskBlocks({...chain[1],...chainPlan.assignments[0]}).length,1);
+assert.match(plan(chain.slice(0,2)).unscheduled[0].reason,/前置/);
+assert.match(plan([task(1,{dependsOn:[2]}),task(2,{dependsOn:[1]})]).unscheduled[0].reason,/循环/);
+assert.match(plan([task(1),task(2,{dependsOn:[1],start:'08:15',end:'08:45'})]).unscheduled[0].reason,/后续/);
+const blocked={...state,settings:{planningBufferPercent:20,studyTimetable:{windows:[
+ ...state.settings.studyTimetable.windows,
+ {id:'extra',label:'重叠课程',kind:'busy',weekdays:[4],start:'19:30',end:'20:30'},
+ {id:'early',label:'早课',kind:'busy',weekdays:[4],start:'08:00',end:'10:00'}]}}};
+assert.equal(dayCapacity(blocked,day,{},now).budget,72,'90 free minutes minus 20% reserve');
+const deadlineState={...state,tasks:[task(1,{goalId:5})],goals:[{id:5,deadline:'2026-10-21'}]};
+assert.match(suggestSchedule(deadlineState,day,{now}).unscheduled[0].reason,/截止/);
+assert.equal(suggestAdaptivePlan(deadlineState,day,{now}).assignments.length,0);
+const {rescheduleTasks}=await import('../src/lib/task-actions.mjs');
+const beforeMove=[task(1,{due:'2026-10-20',start:'19:00',end:'19:30'}),task(2,{due:'2026-10-20'})];
+assert.match(rescheduleTasks(beforeMove,[1,2],day,state).error,/固定占用/);
+assert(beforeMove.every(t=>t.due==='2026-10-20'));
+assert.match(rescheduleTasks([{...chain[2],due:'2026-10-21'}],[1],'2026-10-23',{settings:{examToolsEnabled:true},examDate:'2026-10-23'}).error,/考试/);
+console.log('PASS timetable union, buffered capacity, ordered day plans, per-day views and atomic moves');

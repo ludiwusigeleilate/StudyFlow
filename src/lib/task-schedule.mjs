@@ -1,7 +1,7 @@
 const clock=value=>typeof value==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(value)?Number(value.slice(0,2))*60+Number(value.slice(3)):null;
 export function taskStatus(task){return task.done?'done':['paused','skipped'].includes(task.status)?task.status:'pending';}
 export function isTaskActive(task){return taskStatus(task)==='pending';}
-export function taskBlocks(task){return Array.isArray(task.scheduleBlocks)?task.scheduleBlocks:task.start&&task.end?[{id:`legacy-${task.id??'new'}`,date:task.due,start:task.start,end:task.end}]:[];}
+export function taskBlocks(task){return Array.isArray(task.scheduleBlocks)&&task.scheduleBlocks.length?task.scheduleBlocks:task.start&&task.end?[{id:`legacy-${task.id??'new'}`,date:task.due,start:task.start,end:task.end}]:[];}
 export function taskScheduledDate(task){
  const dates=taskBlocks(task).map(block=>block.date).filter(date=>/^\d{4}-\d{2}-\d{2}$/.test(date||''));
  return dates.length?dates.reduce((latest,date)=>date>latest?date:latest):/^\d{4}-\d{2}-\d{2}$/.test(task.due||'')?task.due:'';
@@ -30,7 +30,7 @@ export function scheduleError(task){
 }
 export function normalizeTaskSchedule(task){
  const status=taskStatus(task);
- if(!Array.isArray(task.scheduleBlocks))return {...task,status,done:status==='done'};
+ if(!Array.isArray(task.scheduleBlocks)||!task.scheduleBlocks.length)return {...task,status,done:status==='done'};
  const scheduleBlocks=task.scheduleBlocks.map(b=>({id:b.id,date:b.date,start:b.start,end:b.end})).sort((a,b)=>a.date.localeCompare(b.date)||a.start.localeCompare(b.start));
  const first=scheduleBlocks[0];
  return {...task,status,done:status==='done',scheduleBlocks,...(first?{due:first.date,start:first.start,end:first.end,minutes:scheduleBlocks.reduce((sum,b)=>sum+clock(b.end)-clock(b.start),0)}:{start:'',end:''})};
@@ -38,4 +38,15 @@ export function normalizeTaskSchedule(task){
 export function shiftTaskSchedule(task,date){
  const delta=(Date.parse(date)-Date.parse(task.due))/86400000;
  return normalizeTaskSchedule({...task,due:date,...(Array.isArray(task.scheduleBlocks)?{scheduleBlocks:task.scheduleBlocks.map(b=>({...b,date:new Date(Date.parse(b.date)+delta*86400000).toISOString().slice(0,10)}))}:{})});
+}
+
+// A view of one day's work. Keep the original task for editing and actions.
+export function taskDayView(task,date){
+ const blocks=taskBlocks(task).filter(block=>!date||block.date===date)
+   .sort((a,b)=>a.date.localeCompare(b.date)||a.start.localeCompare(b.start));
+ return {
+   start:blocks[0]?.start||'',
+   slots:blocks.map(b=>b.start+'—'+b.end).join('、'),
+   minutes:blocks.length?blocks.reduce((sum,b)=>sum+clock(b.end)-clock(b.start),0):task.minutes,
+ };
 }
