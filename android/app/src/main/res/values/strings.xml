@@ -1,8 +1,9 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">StudyFlow</string>
-    <string name="title_activity_main">StudyFlow</string>
+    <string name="app_name">研序</string>
+    <string name="title_activity_main">研序</string>
     <string name="package_name">com.studyflow.mobile</string>
     <string name="custom_url_scheme">com.studyflow.mobile</string>
     <string name="widget_description">今日任务与考研倒计时</string>
+    <string name="widget_name">研序 · 学习任务</string>
 </resources>

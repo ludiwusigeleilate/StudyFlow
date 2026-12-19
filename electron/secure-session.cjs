@@ -10,10 +10,10 @@ function createSecureSessionStore(file,safeStorage,fsImpl=fs){
     try{
       const decrypted=safeStorage.decryptString(fsImpl.readFileSync(file));
       const parsed=JSON.parse(decrypted);
-      if(parsed?.provider!=='cloudbase')return null;
+      if(!['cloudbase','supabase','postgres'].includes(parsed?.provider))return null;
       if(typeof parsed?.refreshToken!=='string'||parsed.refreshToken.length<10||parsed.refreshToken.length>5000)return null;
       if(typeof parsed?.url!=='string'||typeof parsed?.anonKey!=='string'||typeof parsed.envId!=='string')return null;
-      const result={provider:'cloudbase',envId:parsed.envId,url:parsed.url,
+      const result={provider:parsed.provider,envId:parsed.envId,url:parsed.url,
         anonKey:parsed.anonKey,refreshToken:parsed.refreshToken};
       if(/^[-a-zA-Z0-9_]{3,64}$/.test(String(parsed.userId||'')))result.userId=parsed.userId;
       if(typeof parsed.email==='string')result.email=parsed.email.slice(0,250);
@@ -23,7 +23,7 @@ function createSecureSessionStore(file,safeStorage,fsImpl=fs){
   function save(session){
     if(!enabled)return false;
     if(session==null){try{fsImpl.unlinkSync(file);}catch(error){if(error?.code!=='ENOENT')throw error;}return true;}
-    if(session.provider!=='cloudbase'||!session.envId||!session.url||!session.anonKey||!session.refreshToken)return false;
+    if(!['cloudbase','supabase','postgres'].includes(session.provider)||!session.envId||!session.url||!session.anonKey||!session.refreshToken)return false;
     const bytes=safeStorage.encryptString(JSON.stringify(session));
     const temporary=`${file}.tmp`;
     fsImpl.writeFileSync(temporary,bytes,{mode:0o600});

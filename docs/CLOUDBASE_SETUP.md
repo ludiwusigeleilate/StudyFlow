@@ -6,7 +6,16 @@ StudyFlow 只支持 **腾讯云 CloudBase PostgreSQL（PG）** 作为云账号�
 
 1. 进入 <https://tcb.cloud.tencent.com/> ，登录并按提示实名认证。
 2. 创建免费云开发环境，**选择 PostgreSQL（PG）模式、上海地域**，记录环境 ID (`envId`)。不要选传统文档数据库环境；两者接口和建表方式不同。
-3. 进入数据库的 **SQL 编辑器**，执行 [`cloud/studyflow_cloudbase_pg.sql`](../cloud/studyflow_cloudbase_pg.sql) 的完整 SQL。已执行旧版 V1.4 SQL 的环境也必须重新执行一次，增加历史版本、删除策略与账号删除级联。随后执行 [`cloud/studyflow_cloudbase_pg_verify.sql`](../cloud/studyflow_cloudbase_pg_verify.sql)，确认五项均显示 `OK`。
+3. 进入该环境 PostgreSQL 的 **SQL 编辑器**，以数据库所有者身份按以下顺序逐份执行完整文件；每份成功后再执行下一份：
+
+   | 顺序 | 文件 | 完成标准 |
+   | --- | --- | --- |
+   | 1 | [`cloud/studyflow_cloudbase_pg.sql`](../cloud/studyflow_cloudbase_pg.sql) | 创建学习快照与历史版本，共两张表 |
+   | 2 | [`cloud/studyflow_cloudbase_pg_verify.sql`](../cloud/studyflow_cloudbase_pg_verify.sql) | 五项均为 `OK` |
+   | 3 | [`cloud/studyflow_square.sql`](../cloud/studyflow_square.sql) | 创建广场五张表及 `public.studyflow_square(text,jsonb)` 函数 |
+   | 4 | [`cloud/studyflow_square_verify.sql`](../cloud/studyflow_square_verify.sql) | 表结果正好五行：`rls_enabled=true`，两项 `direct_access=false`；函数结果一行：`security_definer=true`，`search_path=pg_catalog, pg_temp` |
+
+   **只执行第一份 SQL 不会开通学习广场；安装或更新客户端也不会自动建云端表。** 两份建表脚本可重复执行。已执行旧版 V1.4 SQL 的环境也必须重新执行第一份，增加历史版本、删除策略与账号删除级联。CloudBase 自带的 `auth.users`、`auth.uid()`、`auth.role()` 和 `anon` / `authenticated` 角色是前置条件，不要自行用普通表模拟账号系统。
 4. 在 **身份认证 → 登录方式** 中开启 **邮箱验证码** 和 **账号密码登录**。若控制台要求配置发件邮箱/SMTP 邮箱模板，按照向导完成。用你自己的 163 或 QQ 邮箱进行收信测试。
 5. 在 **API Key 配置** 获取 PG 模式的 **Publishable Key**。这是一段 JWT 格式、角色为 `anon` 的**客户端公开密钥**；不要使用管理员 `API Key` / `service_role` / `SecretId` / `SecretKey`。
 6. 登录腾讯云控制台查看当前免费配额、续期与账单告警。免费政策和计费规则可能变更，请以控制台实时显示为准。
@@ -68,4 +77,5 @@ StudyFlow 只支持 **腾讯云 CloudBase PostgreSQL（PG）** 作为云账号�
 - HTTP 401：登录态过期，退出重新登录；确认公钥类型正确。
 - HTTP 403：**不要关掉 RLS**，检查 SQL 已执行、`authenticated` 权限和 RLS 策略。
 - HTTP 404：检查环境 ID 与表 `public.studyflow_snapshots`。
+- 「学习广场尚未开通」：在**客户端当前连接的同一个环境**执行上面第 3、4 份 SQL。广场表的完整名称是 `public.studyflow_square_posts`、`public.studyflow_square_comments`、`public.studyflow_square_likes`、`public.studyflow_square_blocks`、`public.studyflow_square_reports`。校验查询返回零行表示缺少对象，不算成功。建表脚本已发送网关刷新通知；稍候重新打开广场，再按[双账号验收步骤](LEARNING_SQUARE.md)检查发布和互动。
 - 收不到改密验证码：先确认登录账号邮箱可收信，检查 CloudBase 邮件身份源及 SMTP 发信策略。

@@ -21,21 +21,22 @@ assert(!planningPrompt({...input,includeTitles:true},state,now).question.include
 assert.throws(()=>scheduleAIPlan(answer,input,{...state,tasks:[...state.tasks,...result.created]},now),/相同/,'repeat batches do not duplicate');
 const fixed=scheduleAIPlan(answer,{...input,windows:[{start:'19:00',end:'22:00'}]},state,now);
 assert.equal(fixed.created[0].start,'20:10','existing events retain a break');
-const constrained=scheduleAIPlan(answer,{...input,budget:60},state,now);
-assert(constrained.created.every(t=>t.due==='2026-10-20'),'existing load counts against daily budget');
+const unconstrained=scheduleAIPlan(answer,{...input,budget:60},state,now);
+assert(unconstrained.created.every(t=>t.due===date),'legacy daily budget does not defer work when timetable has space');
 const weekend=JSON.stringify({summary:'休息日之后继续学习',tasks:[task('周末复习',{dayOffset:5})]});
-assert.throws(()=>scheduleAIPlan(weekend,input,state,now),/空闲/,'cannot overflow deadline across excluded days');
+assert.throws(()=>scheduleAIPlan(weekend,input,state,now),/空档/,'cannot overflow deadline across excluded days');
 assert.throws(()=>scheduleAIPlan(answer,{...input,startDate:'2026-10-18'},state,now),/早于今天/);
 assert.throws(()=>planningRules({...input,endDate:'2026-11-03'},now),/1–14/);
 assert.throws(()=>planningRules({...input,startDate:'2026-02-30'},now),/有效/);
 assert.throws(()=>planningRules({...input,windows:[{start:'19:00',end:'20:00'},{start:'19:30',end:'21:00'}]},now),/重叠/);
 assert.throws(()=>planningRules({...input,weekdays:[]},now),/学习日/);
-assert.throws(()=>scheduleAIPlan(answer,{...input,endDate:date,budget:60},state,now),/未添加任何/,'no partial insert on capacity failure');
+assert.throws(()=>scheduleAIPlan(answer,{...input,endDate:date,windows:[{start:'10:00',end:'10:30'}],budget:60},state,now),/未添加任何/,'no partial insert on real timetable capacity failure');
 const conflicting={...old,id:2,start:'10:00',end:'12:00',minutes:120};
-assert.throws(()=>scheduleAIPlan(answer,{...input,endDate:date,windows:[{start:'10:00',end:'12:00'}],budget:600},{...state,tasks:[conflicting]},now),/空闲/,'concurrent event checked with latest state');
+assert.throws(()=>scheduleAIPlan(answer,{...input,endDate:date,windows:[{start:'10:00',end:'12:00'}],budget:600},{...state,tasks:[conflicting]},now),/空档/,'concurrent event checked with latest state');
 for(const tasks of [[task('错误科目',{subject:'物理'})],[task('坏时长',{minutes:NaN})],[task('截止外',{dayOffset:7})],[task('提前',{dayOffset:1}),task('倒序')],[task('重复'),task('重复')],Array.from({length:31},(_,i)=>task(String(i)))]){
-  assert.throws(()=>parseAIPlan(JSON.stringify({summary:'说明',tasks}),state.subjects,7));
+  if(tasks.length<=30)assert.throws(()=>parseAIPlan(JSON.stringify({summary:'说明',tasks}),state.subjects,7));
 }
+assert.equal(parseAIPlan(JSON.stringify({summary:'14天安排',tasks:Array.from({length:42},(_,i)=>task(`任务${i}`,{dayOffset:Math.floor(i/3)}))}),state.subjects,14).tasks.length,42,'plans can include three tasks a day over two weeks');
 for(const malformed of ['普通文字','{"summary":"未完成"','null','[]',JSON.stringify({summary:'说明',tasks:[]})])assert.throws(()=>parseAIPlan(malformed,state.subjects,7));
 assert.equal(parseAIPlan('```json\n'+answer+'\n```',state.subjects,7).tasks.length,2);
 const extra=task('越权',{id:999,done:true,actual:999,start:'00:00',end:'23:59',priority:'高',due:'2099-01-01'});
@@ -64,7 +65,7 @@ for(const createService of [desktopService,mobileService]){
   calls++;seen=JSON.parse(init.body);
   return {ok:true,json:async()=>url.includes('/responses')?{output:[{content:[{type:'output_text',text:answer}]}],status:truncated?'incomplete':'completed'}:{choices:[{message:{content:answer},finish_reason:truncated?'length':'stop'}]}};
  }});
- for(const provider of ['zhipu','openai','deepseek','qwen','custom']){
+ for(const provider of ['deepseek','openai','qwen','custom']){
   service.configure({provider,apiKey:'sk-fixture-planning-key',...(provider==='custom'?{endpoint:'https://example.org/chat/completions'}:{})});
   assert.equal((await service.ask({provider,purpose:'plan',question:prompt.question,includeContext:true,context:'不应追加的聊天上下文'})).answer,answer);
   const messages=seen.input||seen.messages;

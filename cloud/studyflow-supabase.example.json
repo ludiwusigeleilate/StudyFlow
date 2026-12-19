@@ -1,0 +1,5 @@
+{
+  "provider": "supabase",
+  "url": "https://abcdefghijklmnopqrst.supabase.co",
+  "anonKey": "sb_publishable_REPLACE_WITH_YOUR_CLIENT_PUBLIC_KEY"
+}

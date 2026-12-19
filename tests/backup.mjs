@@ -11,7 +11,7 @@ assert.throws(()=>parseBackup(JSON.stringify({format:'malicious',state:source}))
 assert.throws(()=>parseBackup(JSON.stringify({format:'studyflow-backup-v1',state:{...source,tasks:[{id:'<img>',title:'bad',due:'2026-10-12'}]}})),/格式有误/);
 assert.throws(()=>parseBackup(JSON.stringify({format:'studyflow-backup-v1',state:{...source,tasks:[...source.tasks,...source.tasks]}})),/重复/);
 const poisoned=parseBackup(JSON.stringify({format:'studyflow-backup-v1',state:{...source,profile:{nickname:{bad:true},examYear:'oops'},settings:{reminderTime:'99:99'},cloudConfig:{url:'https://fake.example'}}}));
-assert.equal(poisoned.profile.nickname,'考研同学');
+assert.equal(poisoned.profile.nickname,'学习同学');
 assert.equal(poisoned.settings.reminderTime,'10:00');
 assert.equal(poisoned.cloudConfig,undefined,'remote backup never configures a cloud destination');
 console.log('PASS BACKUP: round-trip, malformed data, duplicates and focus safety');
@@ -23,3 +23,10 @@ assert.deepEqual(enrichedRestore.tasks[0].checklist,enriched.tasks[0].checklist)
 assert.equal(enrichedRestore.tasks[0].description,'章节说明');
 const blockedAvatar=parseBackup(createBackup({...source,profile:{avatar:'data:image/svg+xml;base64,PHN2Zz4='}}));
 assert.equal(blockedAvatar.profile.avatar,'','executable/unsupported avatar formats do not enter restored state');
+const progressBackup=parseBackup(createBackup({...source,
+  tasks:[{...source.tasks[0],minutes:150,actual:40,remainingMinutes:110,category:'work',autoCompletedByFocus:true}],
+  sessions:[{id:701,taskId:1,subject:'408',date:'2026-10-12',minutes:40,taskProgressMinutes:40}],
+}));
+assert.equal(progressBackup.tasks[0].category,'work');
+assert.equal(progressBackup.tasks[0].autoCompletedByFocus,true);
+assert.equal(progressBackup.sessions[0].taskProgressMinutes,40);

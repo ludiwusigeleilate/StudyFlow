@@ -56,7 +56,7 @@ const root=path.resolve(__dirname,'../dist'),shots=path.resolve(__dirname,'../te
     assert(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1),`dialog no clipping ${dark}-${width}`);await page.screenshot({path:path.join(shots,`${dark?'dark':'light'}-${width}-composer.png`)});
     if(mobile)await page.evaluate(()=>window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'})));else await page.keyboard.press('Escape');
     await dialog.waitFor({state:'hidden'});
-    if(mobile){assert(await page.getByRole('navigation',{name:'手机学习导航'}).getByRole('button',{name:'广场',exact:true}).isVisible());assert(await page.getByRole('navigation',{name:'手机学习导航'}).getByRole('button',{name:'助手',exact:true}).isVisible());}
+    if(mobile){assert(await page.getByRole('navigation',{name:'手机学习导航'}).getByRole('button',{name:'广场',exact:true}).isVisible());assert(await page.getByRole('navigation',{name:'手机学习导航'}).getByRole('button',{name:'智能体',exact:true}).isVisible());}
    }
   }
   await page.setViewportSize({width:1360,height:900});await peer.getByLabel('动态操作').click();await peer.getByRole('button',{name:'举报内容',exact:true}).click();await page.getByRole('dialog').getByRole('button',{name:'提交举报',exact:true}).click();await peer.waitFor({state:'hidden'});

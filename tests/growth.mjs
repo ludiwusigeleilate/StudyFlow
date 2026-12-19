@@ -60,7 +60,7 @@ const planned=scheduleAIPlan(answer,input,state,now);assert.equal(planned.create
 assert.throws(()=>scheduleAIPlan(answer,{...input,endDate:'2026-11-21'},state,now));
 assert.throws(()=>scheduleAIPlan(answer,input,{...state,goals:[{...goal,deadline:'2026-10-21'}]},now),/截止/);
 const restOnly={...state,settings:{...state.settings,studyTimetable:{windows:[{...timetable.windows[0],weekdays:[1]}]}}};
-assert.throws(()=>scheduleAIPlan(answer,{...input,endDate:'2026-10-20'},restOnly,now),/空闲/);
+assert.throws(()=>scheduleAIPlan(answer,{...input,endDate:'2026-10-20'},restOnly,now),/空档/);
 const weeklyState={...state,tasks:[task(1,{done:true,due:'2026-10-19'}),task(2,{due:'2026-10-20'}),task(3,{due:'2026-10-21'})],sessions:[{id:1,date:'2026-10-19',subject:'408',taskId:1,minutes:30},{id:2,date:'2026-10-20',subject:'408',taskId:null,minutes:40},{id:3,date:'2026-10-12',subject:'408',taskId:null,minutes:10},{id:4,date:'2026-10-13',subject:'408',taskId:null,minutes:20},{id:5,date:'2026-10-21',subject:'408',taskId:null,minutes:999}]};
 const report=weeklyReview(weeklyState,'2026-10-20','2026-10-20');assert.equal(report.start,'2026-10-19');assert.equal(report.actual,70);assert.equal(report.previous,30);assert.equal(report.delta,40);assert.equal(report.planned,60);assert.equal(report.completion,50);assert.equal(report.recommendations.length,3);assert.equal(report.exams,1);
 const weekly=weeklyTaskBatch(weeklyState,report,now);assert.equal(weekly.created.length,3);assert(weekly.created.every(t=>t.reviewWeek==='2026-10-19'&&t.start>='20:10'));

@@ -4,6 +4,7 @@ import android.appwidget.AppWidgetManager;
 import android.content.ComponentName;
 import android.content.ContentValues;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
@@ -93,10 +94,53 @@ public class StudyFlowNativePlugin extends Plugin {
             StudyFlowWidget.updateAll(getContext(),manager);call.resolve();
         }catch(Exception e){call.reject("Cannot update home widget",e);}
     }
+    private JSObject homeWidgetStatus(AppWidgetManager manager, ComponentName provider) {
+        boolean available = false;
+        for (android.appwidget.AppWidgetProviderInfo info : manager.getInstalledProviders()) {
+            if (provider.equals(info.provider)) {
+                available = true;
+                break;
+            }
+        }
+        JSObject status = new JSObject();
+        status.put("available", available);
+        status.put("installedCount", manager.getAppWidgetIds(provider).length);
+        status.put("supported", Build.VERSION.SDK_INT >= 26 && manager.isRequestPinAppWidgetSupported());
+        return status;
+    }
+    @PluginMethod public void widgetStatus(PluginCall call) {
+        try {
+            call.resolve(homeWidgetStatus(AppWidgetManager.getInstance(getContext()),
+                new ComponentName(getContext(), StudyFlowWidget.class)));
+        } catch (Exception e) {
+            call.reject("Cannot read home widget status", e);
+        }
+    }
+    @PluginMethod public void openHomeScreen(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            try {
+                Intent home = new Intent(Intent.ACTION_MAIN);
+                home.addCategory(Intent.CATEGORY_HOME);
+                getActivity().startActivity(home);
+                call.resolve();
+            } catch (Exception e) {
+                call.reject("Cannot open home screen", e);
+            }
+        });
+    }
     @PluginMethod public void pinWidget(PluginCall call) {
-        JSObject result=new JSObject();AppWidgetManager manager=AppWidgetManager.getInstance(getContext());
-        boolean supported=Build.VERSION.SDK_INT>=26&&manager.isRequestPinAppWidgetSupported();
-        result.put("supported",supported);if(supported)manager.requestPinAppWidget(new ComponentName(getContext(),StudyFlowWidget.class),null,null);call.resolve(result);
+        getActivity().runOnUiThread(() -> {
+            try {
+                AppWidgetManager manager = AppWidgetManager.getInstance(getContext());
+                ComponentName provider = new ComponentName(getContext(), StudyFlowWidget.class);
+                JSObject result = homeWidgetStatus(manager, provider);
+                boolean requested = Build.VERSION.SDK_INT >= 26
+                    && result.optBoolean("supported")
+                    && manager.requestPinAppWidget(provider, null, null);
+                result.put("requested", requested);
+                call.resolve(result);
+            }catch(Exception e){call.reject("Cannot request home widget",e);}
+        });
     }
     static class Records extends SQLiteOpenHelper {
         Records(Context context){super(context,"studyflow-mobile.sqlite",null,1);}

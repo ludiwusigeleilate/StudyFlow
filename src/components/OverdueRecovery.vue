@@ -1,13 +1,14 @@
 <script setup>
 import {computed,onBeforeUnmount,ref,watch} from 'vue';
 import {useToday} from '../lib/day-clock.mjs';
+import {taskTimingState} from '../lib/task-schedule.mjs';
 import {isTaskProtected} from '../lib/schedule-capacity.mjs';
 import {suggestOverdueRecovery} from '../lib/overdue-recovery.mjs';
 const props=defineProps({state:{type:Object,required:true},workspaceKey:Number,canUndo:Boolean});
 const emit=defineEmits(['apply','undo','buffer']);
 let alive=true;onBeforeUnmount(()=>{alive=false;});
 const today=useToday(),mode=ref('reschedule'),date=ref(today.value),sessionMinutes=ref(30),selected=ref([]),proposal=ref(null),error=ref(''),message=ref(''),busy=ref(false);
-const candidates=computed(()=>props.state.tasks.filter(t=>t.due<today.value&&!isTaskProtected(props.state,t)));
+const candidates=computed(()=>props.state.tasks.filter(t=>taskTimingState(t,today.value)==='overdue'&&!t.scheduleBlocks?.length&&!isTaskProtected(props.state,t)));
 const buffer=ref(props.state.settings?.planningBufferPercent||0);
 watch(()=>props.state.settings?.planningBufferPercent,value=>{buffer.value=value||0;});
 watch(()=>[mode.value,date.value,sessionMinutes.value,selected.value.join(','),props.workspaceKey],()=>{proposal.value=null;error.value='';});

@@ -1,0 +1,43 @@
+'use strict';
+const assert=require('node:assert/strict'),path=require('node:path');
+const {pathToFileURL}=require('node:url');
+const photo=require('./photo-fixture.json').data;
+const question=JSON.stringify({request:'识别课表截图，时间不清楚时先询问',today:'2026-10-27',learning:null,history:[]});
+async function contract(create,label){
+ let mode='realistic',calls=0,payload;
+ const service=create({fetchImpl:async(url,init)=>{
+  calls++;payload=JSON.parse(init.body);
+  if(mode==='truncated'||mode==='realistic'&&url.includes('api.deepseek.com')&&payload.thinking?.type!=='disabled')return {ok:true,json:async()=>({choices:[{message:{content:null,reasoning_content:'PRIVATE_REASONING'},finish_reason:'length'}]})};
+  if(mode==='reasoning')return {ok:true,json:async()=>({choices:[{message:{content:null,reasoning_content:'PRIVATE_REASONING'},finish_reason:'stop'}]})};
+  if(mode==='empty')return {ok:true,json:async()=>({choices:[{message:{content:null},finish_reason:'stop'}]})};
+  return {ok:true,json:async()=>({choices:[{message:{content:JSON.stringify({reply:'课表时间不清楚，请补充具体上课时间。',actions:[]})},finish_reason:'stop'}]})};
+ }});
+ service.configure({provider:'deepseek',apiKey:'fixture-deepseek-image-key'});
+ const input={purpose:'assistant',question,images:[photo]};
+ const result=await service.ask(input);
+ assert.equal(result.ok,true,`${label}: image request should produce a final answer without spending its budget on default reasoning`);
+ assert.deepEqual(payload.thinking,{type:'disabled'});
+ assert.equal(payload.max_tokens,6000,'do not silently raise output cost limit');
+ assert.equal(payload.messages[1].content[1].image_url.url,photo);
+ assert.equal(calls,1,'no automatic billed retry');
+ mode='truncated';const truncated=await service.ask(input);assert.equal(truncated.ok,false);assert.match(truncated.error,/完整|上限|截断/);assert(!JSON.stringify(truncated).includes('PRIVATE_REASONING'));
+ mode='reasoning';const reasoning=await service.ask(input);assert.equal(reasoning.ok,false);assert.match(reasoning.error,/思考.*最终/);assert(!JSON.stringify(reasoning).includes('PRIVATE_REASONING'));
+ mode='empty';const empty=await service.ask(input);assert.equal(empty.ok,false);assert.match(empty.error,/deepseek-flash/,'empty response identifies the selected model');
+ mode='realistic';
+ assert.equal(service.configure({provider:'deepseek',model:'deepseek-v4-pro',visionModel:'deepseek-v4-flash-vision-exp'}).ok,true,'an older client can save without entering the key again');
+ await service.ask({question:'普通文字问题'});
+ assert.equal(payload.model,'deepseek-flash');
+ assert.equal(typeof payload.messages[1].content,'string');
+ assert.deepEqual(payload.thinking,{type:'disabled'});
+ await service.ask(input);
+ assert.equal(payload.model,'deepseek-flash');
+ assert.equal(service.status().providers.deepseek.model,'deepseek-flash');
+ const restored=create({loadStored:()=>({deepseek:{apiKey:'fixture-deepseek-image-key',model:'deepseek-v4-pro',visionModel:'deepseek-v4-flash-vision-exp'}})});
+ assert.equal(restored.status().providers.deepseek.configured,true);
+ assert.equal(restored.status().providers.deepseek.model,'deepseek-flash');
+ service.configure({provider:'qwen',model:'qwen3-vl-plus',apiKey:'fixture-qwen-image-key'});
+ await service.ask({...input,provider:'qwen'});assert.equal(payload.thinking,undefined,'no DeepSeek-specific field sent to another provider');
+ assert.equal(calls,8,'only the truncated structured request retries');
+ console.log(`PASS ${label}: text/image routing, thinking control, empty/length/reasoning-only handling and unchanged budgets`);
+}
+(async()=>{await contract(require('../electron/ai-service.cjs').createAIService,'desktop');await contract((await import(pathToFileURL(path.resolve(__dirname,'../src/mobile/ai-service.mjs')))).createAIService,'mobile');})().catch(e=>{console.error(e);process.exitCode=1;});

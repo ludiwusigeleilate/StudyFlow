@@ -7,10 +7,11 @@ const {createWorkspaceStore,identityKey}=require('../electron/workspaces.cjs');
 
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'studyflow-workspaces-'));
 const empty=()=>({tasks:[],notes:[],sessions:[],checkins:[],theme:'light',page:'home'});
+let workspaces,reopened;
 try{
   assert.equal(identityKey(null),'guest');
   assert.throws(()=>identityKey({envId:'../x',userId:'123'}),/身份/);
-  const workspaces=createWorkspaceStore({baseDir:dir});
+  workspaces=createWorkspaceStore({baseDir:dir});
   const guest={...empty(),profile:{nickname:'原访客'},tasks:[{id:123,title:'访客数学',subject:'数学',due:'2026-10-12',minutes:90,actual:0,done:false,priority:'高',start:'',end:''}]};
   workspaces.saveState(guest);
   assert.equal(workspaces.status().kind,'guest');
@@ -22,6 +23,8 @@ try{
   assert.equal(workspaces.readSyncBase().updatedAt,'2026-10-12T00:00:00Z');
   assert.equal(workspaces.loadState(),null,'a new cloud account starts empty and does not inherit guest records');
   workspaces.saveState({...empty(),profile:{nickname:'A'},notes:[{id:234,type:'note',subject:'408',title:'只属于 A',content:'私有',reason:'',tags:'',reviewed:false,updated:'2026-10-12'}]});
+  workspaces.putAgentCheckpoint('agent-thread',{updatedAt:'2026-11-12T00:00:00.000Z',tuples:[{checkpoint:{id:'pending-a'}}]});
+  assert.equal(workspaces.listAgentCheckpoints().length,1);
   const before=workspaces.checkpoint('before-import');
   assert.equal(before.ok,true);
   assert.equal(workspaces.listCheckpoints().length,1);
@@ -32,6 +35,7 @@ try{
   assert.equal(workspaces.readSyncBase(),null,'sync base is isolated per account');
   assert.equal(workspaces.loadState(),null,'account B cannot see account A data');
   assert.equal(workspaces.listCheckpoints().length,0,'backups scoped to each account');
+  assert.equal(workspaces.listAgentCheckpoints().length,0,'agent checkpoints are isolated with their account workspace');
   workspaces.saveState({...empty(),profile:{nickname:'B'}});
   workspaces.switchTo(a);
   assert.equal(workspaces.readSyncBase().updatedAt,'2026-10-12T00:00:00Z');
@@ -41,9 +45,10 @@ try{
   workspaces.switchTo(null);
   assert.equal(workspaces.loadState().tasks[0].title,'访客数学','logout restores original guest database');
   workspaces.close();
-  const reopened=createWorkspaceStore({baseDir:dir});
+  reopened=createWorkspaceStore({baseDir:dir});
   reopened.switchTo(a);
   assert.equal(reopened.loadState().profile.nickname,'A','account data survives restart');
+  assert.equal(reopened.getAgentCheckpoint('agent-thread').tuples[0].checkpoint.id,'pending-a','pending approval survives restart');
   assert.equal(reopened.purgeActiveAccount().ok,true);
   assert.equal(reopened.status().kind,'guest');
   reopened.switchTo(a);
@@ -52,4 +57,4 @@ try{
   assert.equal(reopened.loadState().profile.nickname,'B','purge must not erase another account');
   reopened.close();
   console.log('PASS WORKSPACES: private SQLite by user, non-destructive guest migration, isolated backups');
-}finally{fs.rmSync(dir,{recursive:true,force:true});}
+}finally{try{workspaces?.close();}catch{}try{reopened?.close();}catch{}fs.rmSync(dir,{recursive:true,force:true});}

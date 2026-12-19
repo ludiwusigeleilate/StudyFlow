@@ -1,7 +1,6 @@
 'use strict';
 const {mergeStudySnapshots,contentOf}=require('./sync-merge.cjs');
 const {identityKey}=require('./workspaces.cjs');
-const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 
 // SQLite owns the pending revision and acknowledged baseline. Network failures
 // never remove a pending revision. Only one roundtrip runs per process.
@@ -46,8 +45,8 @@ function createSyncEngine({store,cloud,online=()=>true,onChange=()=>{},now=Date.
         store.patchSyncState({conflicts:latest.conflicts,error:'同步期间同一字段发生修改，请选择保留内容',blocked:true});
         emit({state:'conflict',conflicts:latest.conflicts,error:'同步期间同一字段发生修改'});return {ok:false,conflict:true};
       }
-      if(!same(contentOf(current),contentOf(latest.snapshot)))store.checkpoint('before-cloud-pull');
-      const pending=!same(contentOf(latest.snapshot),contentOf(result.snapshot));
+      if(latest.needsDownload)store.checkpoint('before-cloud-pull');
+      const pending=latest.needsUpload;
       store.saveSyncResult(latest.snapshot,{updatedAt:result.updatedAt,snapshot:result.snapshot},pending,now());
       emit({state:pending?'pending':'synced',error:'',conflicts:[],lastSuccess:now()});
       onChange({workspaceId:store.status().workspaceId,before:current,snapshot:store.loadState(),status:{...view}});

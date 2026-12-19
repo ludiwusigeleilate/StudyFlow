@@ -2,16 +2,16 @@
 import {inject} from 'vue';
 import {SUBJECTS_KEY,DEFAULT_SUBJECTS} from '../lib/subjects.mjs';
 const subjects=inject(SUBJECTS_KEY,{value:DEFAULT_SUBJECTS});
-import {computed,ref} from 'vue';
+import {ref} from 'vue';
 const props=defineProps({date:{type:String,required:true}});
-const emit=defineEmits(['add','add-many']);
-const mobile=window.studyflowDesktop?.platform==='mobile';
-const title=ref(''),subject=ref(subjects.value[0]),minutes=ref(30),composing=ref(false);
-const batchText=ref(''),error=ref('');
-const lines=computed(()=>batchText.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean));
-function fields(name){return {title:name,subject:subject.value,minutes:minutes.value,due:props.date,priority:'中',start:'',end:''};}
-function add(){if(composing.value||!title.value.trim())return;error.value='';emit('add',fields(title.value.trim()),message=>{error.value=message||'';if(!message)title.value='';});}
-function addMany(){if(!lines.value.length)return;error.value='';emit('add-many',lines.value.map(fields),message=>{error.value=message||'';if(!message)batchText.value='';});}
+const emit=defineEmits(['add']);
+const title=ref(''),subject=ref(''),minutes=ref(30),composing=ref(false),repeat=ref('none'),count=ref(7),error=ref('');
+function add(){
+ if(composing.value||!title.value.trim())return;error.value='';
+ if(!Number.isInteger(Number(minutes.value))||Number(minutes.value)<5||Number(minutes.value)>600){error.value='预计时长需为 5–600 分钟。';return;}
+ if(repeat.value!=='none'&&(!Number.isInteger(Number(count.value))||Number(count.value)<2||Number(count.value)>365)){error.value='重复次数需为 2–365 次。';return;}
+ emit('add',{fields:{title:title.value.trim(),subject:subject.value,minutes:Number(minutes.value),due:props.date,priority:'中',start:'',end:''},repeat:repeat.value,count:repeat.value==='none'?1:Number(count.value)},message=>{error.value=message||'';if(!message)title.value='';});
+}
 </script>
-<template><div class="quick-entry"><form class="quick-task" @submit.prevent="add"><input v-model="title" aria-label="快速添加任务" :placeholder="mobile?'添加今天要学的内容':'添加任务，按 Enter 保存'" maxlength="60" required @compositionstart="composing=true" @compositionend="composing=false" @keydown.enter="($event.isComposing||composing||$event.keyCode===229)&&$event.preventDefault()"><select v-model="subject" aria-label="快速任务科目"><option v-for="s in subjects" :key="s">{{s}}</option></select><select v-model.number="minutes" aria-label="快速任务预计时长"><option v-for="m in [15,30,45,60,90,120]" :key="m" :value="m">{{m}} 分钟</option></select><button class="sf-button secondary" :disabled="!title.trim()" type="submit">添加</button></form>
-<details class="batch-entry"><summary>多行添加</summary><form @submit.prevent="addMany"><textarea v-model="batchText" rows="4" maxlength="10000" aria-label="批量任务名称" placeholder="粘贴任务清单，每行一项；沿用上方科目与时长。"></textarea><div class="batch-entry-actions"><span>{{lines.length}} 项 · {{date}} · {{subject}} · 每项 {{minutes}} 分钟</span><button class="sf-button secondary" :disabled="!lines.length" type="submit">添加 {{lines.length}} 项</button></div></form></details><p v-if="error" role="alert" class="form-error">{{error}}</p></div></template>
+<template><div class="quick-entry"><form class="quick-task" @submit.prevent="add"><input v-model="title" aria-label="快速添加任务" placeholder="记下今天要做的一件事" maxlength="60" required @compositionstart="composing=true" @compositionend="composing=false" @keydown.enter="($event.isComposing||composing||$event.keyCode===229)&&$event.preventDefault()"><button class="sf-button secondary" :disabled="!title.trim()" type="submit">添加任务</button></form>
+<details class="quick-task-options"><summary>可选设置</summary><div class="quick-task-option-grid"><label class="field">科目（可不选）<select v-model="subject" aria-label="任务科目"><option value="">不指定科目</option><option v-for="s in subjects" :key="s">{{s}}</option></select></label><label class="field">预计时长（分钟）<input v-model.number="minutes" aria-label="预计时长（分钟）" type="number" min="5" max="600" step="5" required></label><label class="field">重复方式<select v-model="repeat" aria-label="重复方式"><option value="none">不重复</option><option value="daily">每天</option><option value="weekdays">每个工作日</option><option value="weekly">每周</option></select></label><label v-if="repeat!=='none'" class="field">重复次数（含首日，最多365次）<input v-model.number="count" type="number" min="2" max="365" required></label></div><div class="quick-duration-presets" aria-label="常用时长"><span>常用</span><button v-for="value in [25,45,60,90,120]" :key="value" type="button" :aria-pressed="minutes===value" @click="minutes=value">{{value===120?'2小时':`${value}分`}}</button></div><small>{{date}} · 时长可填 5–600 分钟，快捷选择仅作参考</small></details><p v-if="error" role="alert" class="form-error">{{error}}</p></div></template>

@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import {previewWriteTool,applyWriteTool} from '../src/lib/agent-write-tools.mjs';
+import {dayCapacity} from '../src/lib/schedule-capacity.mjs';
+import {scheduleVersion} from '../src/lib/plan-history.mjs';
+const state={tasks:[],sessions:[],goals:[],settings:{dailyBudget:60},examDate:'2026-12-19'},now=new Date('2026-11-04T08:00:00+08:00'),workspaceId='account-test';
+const request={name:'create_task',args:{values:{title:'两次学习同一章节',subject:'数学',minutes:60,priority:'中',due:'2026-11-05',scheduleBlocks:[{date:'2026-11-05',start:'09:00',end:'09:30'},{date:'2026-11-06',start:'09:00',end:'09:30'}]}},requestId:'create-blocks',idempotencyKey:'apply-blocks',workspaceId};
+const proposal=previewWriteTool(state,request,{workspaceId,now});assert.equal(proposal.updates.tasks[0].scheduleBlocks.length,2);
+const result=applyWriteTool(state,proposal,{workspaceId,requestId:request.requestId,confirmed:true,now});const planned={...state,...result.updates};
+assert.equal(dayCapacity(planned,'2026-11-05',{},now).load,30);assert.equal(dayCapacity(planned,'2026-11-06',{},now).load,30);
+const id=planned.tasks[0].id,statusRequest={...request,name:'update_task_status',requestId:'pause',idempotencyKey:'pause-key',args:{taskId:id,status:'paused'}};
+const pause=previewWriteTool(planned,statusRequest,{workspaceId,now});const paused={...planned,...pause.updates};assert.equal(dayCapacity(paused,'2026-11-06',{},now).load,0);assert.equal(paused.tasks[0].done,false);
+assert.throws(()=>previewWriteTool(planned,{...statusRequest,args:{taskId:id,done:'bad',status:'paused'}},{workspaceId,now}));
+assert.throws(()=>previewWriteTool(paused,{...statusRequest,name:'start_study_session',args:{taskId:id}},{workspaceId,now}));
+const changed={...planned,tasks:planned.tasks.map(task=>({...task,scheduleBlocks:task.scheduleBlocks.map((block,index)=>index?{...block,start:'10:00',end:'10:30'}:block)}))};assert.notEqual(scheduleVersion(changed),scheduleVersion(planned));
+assert.throws(()=>applyWriteTool(changed,proposal,{workspaceId,requestId:request.requestId,confirmed:true,now}));
+console.log('PASS agent multi-block writes: deterministic confirmation, per-day capacity, paused state, focus guard and second-block version');

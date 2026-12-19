@@ -15,9 +15,9 @@
 
 客户端和 SQL 在仓库内完成；本轮没有执行生产云库迁移。安装新客户端不等于服务器已经开通。
 
-1. 进入 StudyFlow 当前使用的 CloudBase 环境，打开 PostgreSQL 的 SQL 编辑器，以表所有者身份执行 `cloud/studyflow_square.sql` 的完整内容。该脚本是增量建表，不读取、不修改原有学习快照表。
-2. 执行 `cloud/studyflow_square_verify.sql`。五张表应全部开启 RLS，anon / authenticated 直接表权限应为 false，RPC 为 SECURITY DEFINER 且固定 search_path。
-3. 等待网关刷新函数元数据，然后用两个测试账号分别登录电脑与安卓：A 发布，B 刷新、鼓励、评论；A 应能看到新增互动；B 不应能删除 A 的内容。
+1. 进入 StudyFlow **客户端当前连接的同一个 CloudBase 环境**，打开 PostgreSQL 的 SQL 编辑器。全新环境先按[完整开通顺序](CLOUDBASE_SETUP.md)执行基础快照建表与校验；已有云备份的环境可以直接开通广场。以表所有者身份执行 [`cloud/studyflow_square.sql`](../cloud/studyflow_square.sql) 的完整内容。该脚本可重复执行，是增量建表，不读取、不修改原有学习快照表。
+2. 执行 [`cloud/studyflow_square_verify.sql`](../cloud/studyflow_square_verify.sql)。表查询应正好返回五行，全部开启 RLS，anon / authenticated 直接表权限应为 false；函数查询应返回一行，名称 `studyflow_square`、SECURITY DEFINER 为 true、search_path 为 `pg_catalog, pg_temp`。**返回零行表示尚未创建，不能视为通过。**
+3. 建表脚本已包含网关刷新通知。等待网关刷新函数元数据，重新打开广场，然后用两个测试账号分别登录电脑与安卓：A 发布，B 刷新、鼓励、评论；A 应能看到新增互动；B 不应能删除 A 的内容。
 4. 验证每天一次打卡、断网错误提示、举报隐藏、屏蔽与解除，再向其他使用者开放。
 
 无需给客户端管理员密钥。沿用当前公开 Publishable Key 和用户登录令牌。不要把数据库密码、service_role 或管理员凭据粘进软件。
@@ -27,6 +27,14 @@
 ## 数据与权限
 
 新增五张独立表：posts、comments、likes、blocks、reports。表级权限对 anon / authenticated 撤销，并开启 RLS；唯一公开 RPC `studyflow_square(p_action,p_input)` 在函数体检查 `auth.role()='authenticated'`、`auth.uid()` 以及账号存在性，再执行白名单动作。CloudBase RPC 不应只依赖 EXECUTE 权限，参考 [官方 RPC 说明](https://docs.cloudbase.net/database/postgresql/rpc)。
+
+### 外键类型错误（SQLSTATE 42804）
+
+如果提示 `studyflow_square_posts_user_id_fkey cannot be implemented`，旧脚本的 `varchar(64)` 与当前环境 `auth.users.id` 的实际类型不兼容。新版广场脚本会从系统目录读取实际类型创建六个用户关联字段，RPC 同步使用对应类型，兼容 bigint、UUID 和字符串 ID；不会修改 `auth.users` 或删除学习数据。JSON 中的用户 ID 始终转为字符串，保留 bigint 精度。
+
+在同一个 CloudBase 环境重新完整执行更新后的 `cloud/studyflow_square.sql`，再执行 `cloud/studyflow_square_verify.sql`。新增的第三组校验应显示六行，`type_and_cascade_ok` 均为 `true`。如果控制台提示事务已中止，先执行 `ROLLBACK;` 结束失败事务再重试。无需删库、删表或重装客户端。若曾手动创建过不同类型的广场表，请先核对表结构，不要通过删除外键绕过错误。
+
+2026-10-24 已在本地 PostgreSQL 引擎复现原 bigint 外键错误，并验证三种 ID 类型的重复安装、发布/评论/屏蔽、权限及账号删除级联；测试包含超过 JavaScript 安全整数范围的 bigint。未操作真实云库。
 
 函数只访问广场表与用于校验存在性的账号 ID，不访问私人 snapshots / history。返回字段仅限公开昵称、已选头像、正文、已选数字摘要、公开用户 ID、时间及互动计数，不返回邮箱、令牌、完整学习记录或举报列表。所有输入在客户端和 SQL 中再次校验；前端按纯文本显示，不执行动态中的 HTML。
 

@@ -1,0 +1,20 @@
+import assert from 'node:assert/strict';
+import {AGENT_SKILLS,resolveAgentSkill,skillExample} from '../src/lib/agent-skills.mjs';
+assert(AGENT_SKILLS.length>=6);
+assert.equal(resolveAgentSkill('/plan 明天复习数学').skill.id,'plan');
+assert.match(resolveAgentSkill('/改期 将明天数学移到后天').request,/将明天数学移到后天/);
+assert.throws(()=>resolveAgentSkill('/unknown 删除所有内容'),/未知指令/);
+assert.throws(()=>resolveAgentSkill('/规划'),/需求/);
+assert.equal(resolveAgentSkill('我想把明天的任务挪到后天').skill,null);
+assert.equal(resolveAgentSkill('我想把明天的任务挪到后天').request,'我想把明天的任务挪到后天');
+assert.equal(resolveAgentSkill('解释一下定积分').request,'解释一下定积分');
+assert.equal(resolveAgentSkill('解释一下定积分').skill,null);
+assert.match(skillExample('plan','2026-11-04'),/11-05|明天/);
+console.log('PASS skill commands: aliases, explicit needs, unknown rejection, natural language and date-aware examples');
+
+const {buildAssistantQuestion}=await import('../src/lib/assistant-actions.mjs');
+const current={tasks:[{id:1,title:'数学练习',subject:'数学',minutes:30,due:'2026-11-03',done:false}],sessions:[],notes:[],goals:[],settings:{},focusDraft:{taskId:1,status:'running',mode:'stopwatch'}};
+const scope=JSON.parse(buildAssistantQuestion(current,resolveAgentSkill('/专注 结束当前专注计时').request,{},new Date('2026-11-04T10:00:00+08:00'))).learning;
+assert.equal(JSON.parse(buildAssistantQuestion(current,'结束当前专注计时',{},new Date('2026-11-04T10:00:00+08:00'))).learning.focus.taskId,1);assert.equal(scope.focus.taskId,1);assert.equal(scope.scope.clarification,'');assert.equal(scope.tasks.length,1);
+assert.equal(JSON.parse(buildAssistantQuestion(current,'解释一下定积分',{},new Date('2026-11-04T10:00:00+08:00'))).learning.scope.complete,true);
+console.log('PASS current focus intent: consented exact task without guessed date; unrelated questions stay private');

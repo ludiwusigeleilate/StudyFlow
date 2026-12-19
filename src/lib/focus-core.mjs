@@ -1,26 +1,36 @@
 import {validSubject} from './subjects.mjs';
 import { localDay } from './planner.mjs';
+import {taskRemainingMinutes,removeTaskFocusMinutes} from './task-progress.mjs';
 
 export const POMODORO_SECONDS = 25 * 60;
+export const MIN_COUNTDOWN_MINUTES = 5;
+export const MAX_COUNTDOWN_MINUTES = 600;
 export const FOCUS_CHECKPOINT_MS = 15_000;
 export const FOCUS_INTERRUPTION_MS = 45_000;
 
-export function emptyFocus(taskId = null, subject = '', mode = 'stopwatch', free = false) {
-  return { taskId, subject, mode, free, status: 'idle', segments: [], activeStart: null, interrupted: false };
+export function emptyFocus(taskId = null, subject = '', mode = 'stopwatch', free = false, customMinutes = 25) {
+  return { taskId, subject, mode, free, customMinutes:normalizeMinutes(customMinutes), status: 'idle', segments: [], activeStart: null, interrupted: false };
 }
+
+function normalizeMinutes(value){const minutes=Number(value);return Number.isFinite(minutes)?Math.min(MAX_COUNTDOWN_MINUTES,Math.max(MIN_COUNTDOWN_MINUTES,Math.round(minutes))):25;}
 
 function validTimestamp(value) {
   return Number.isSafeInteger(value) && value > 0 && value < 8_640_000_000_000_000;
 }
 
-export function normalizeFocus(raw, tasks = []) {
+export function normalizeFocus(raw, tasks) {
   const safeTasks = Array.isArray(tasks) ? tasks : [];
-  const preferred = safeTasks.find(t => !t.done) || safeTasks[0];
+  const today=localDay();
+  const preferred = safeTasks.find(t => !t.done&&t.status!=='paused'&&t.status!=='skipped'&&(t.scheduleBlocks?.some(block=>block.date===today)||(!t.scheduleBlocks?.length&&t.due===today))) || safeTasks.find(t => !t.done&&t.status!=='paused'&&t.status!=='skipped') || safeTasks[0];
   const free=raw?.free===true&&validSubject(raw?.subject);
-  const taskId = free?null:Number.isSafeInteger(raw?.taskId) && raw.taskId > 0 ? raw.taskId : preferred?.id ?? null;
-  const match = safeTasks.find(t => t.id === taskId);
+  let taskId = free?null:Number.isSafeInteger(raw?.taskId) && raw.taskId > 0 ? raw.taskId : preferred?.id ?? null;
+  let match = safeTasks.find(t => t.id === taskId);
+  const hasProgress=Array.isArray(raw?.segments)&&raw.segments.length>0;
+  const occursToday=task=>task&&(task.scheduleBlocks?.some(block=>block.date===today)||(!task.scheduleBlocks?.length&&task.due<=today));
+  if(!free&&raw?.status==='idle'&&!hasProgress&&match&&!occursToday(match)&&preferred){taskId=preferred.id;match=preferred;}
   const subject = validSubject(raw?.subject) ? raw.subject : match?.subject || '';
-  const mode = raw?.mode === 'pomodoro' ? 'pomodoro' : 'stopwatch';
+  const mode = ['pomodoro','task-countdown','countdown'].includes(raw?.mode) ? raw.mode : 'stopwatch';
+  const customMinutes=normalizeMinutes(raw?.customMinutes);
   const status = ['idle','paused','running'].includes(raw?.status) ? raw.status : 'idle';
   const sourceSegments = (Array.isArray(raw?.segments) ? raw.segments : []).slice(0, 1500)
     .filter(s => Array.isArray(s) && validTimestamp(s[0]) && validTimestamp(s[1]) && s[1] > s[0] && s[1] - s[0] <= 12 * 60 * 60 * 1000)
@@ -32,8 +42,28 @@ export function normalizeFocus(raw, tasks = []) {
     if (end>start) segments.push([start,end]);
   }
   const activeStart = validTimestamp(raw?.activeStart) ? raw.activeStart : null;
+  if(Array.isArray(tasks)&&!free&&status!=='running'&&!segments.length&&!match){
+    return emptyFocus(preferred?.id??null,preferred?.subject||'',mode);
+  }
   return { taskId, subject, mode, free, status: status === 'running' && activeStart === null ? 'paused' : status,
-    segments, activeStart: status === 'running' ? activeStart : null, interrupted: !!raw?.interrupted };
+    segments, activeStart: status === 'running' ? activeStart : null, customMinutes, interrupted: !!raw?.interrupted };
+}
+
+export function focusTargetSeconds(raw, task){
+  const draft=normalizeFocus(raw);
+  if(draft.mode==='pomodoro')return POMODORO_SECONDS;
+  if(draft.mode==='countdown')return draft.customMinutes*60;
+  if(draft.mode==='task-countdown'){
+    const remaining=taskRemainingMinutes(task);
+    return remaining>0?Math.min(MAX_COUNTDOWN_MINUTES,remaining)*60:null;
+  }
+  return null;
+}
+
+export function removeFocusSession(state,id){
+  const session=state.sessions.find(s=>s.id===id);
+  if(!session)return {sessions:state.sessions,tasks:state.tasks};
+  return {sessions:state.sessions.filter(s=>s.id!==id),tasks:state.tasks.map(t=>t.id===session.taskId?removeTaskFocusMinutes(t,session):t)};
 }
 
 export function restoreFocus(raw, tasks = []) {

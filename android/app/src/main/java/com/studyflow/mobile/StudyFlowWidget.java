@@ -22,11 +22,12 @@ public class StudyFlowWidget extends AppWidgetProvider {
         JSONObject summary;
         try{summary=new JSONObject(context.getSharedPreferences("widget",Context.MODE_PRIVATE).getString("summary","{}"));}catch(Exception e){summary=new JSONObject();}
         String workspace=summary.optString("workspaceId","guest");String today=new SimpleDateFormat("yyyy-MM-dd",Locale.US).format(Calendar.getInstance().getTime());
-        String exam=summary.optString("examDate","");String countdown="设置考试日期";
+        String exam=summary.optString("examDate","");String countdown="官方考研日期待公布";
         try {
             SimpleDateFormat format=new SimpleDateFormat("yyyy-MM-dd",Locale.US);format.setTimeZone(TimeZone.getTimeZone("UTC"));format.setLenient(false);
             long days=(format.parse(exam).getTime()-format.parse(today).getTime())/86400000L;
             countdown=days>0?"距考研 "+days+" 天":days==0?"今天考试":"考试已结束";
+            if(summary.optBoolean("examDateEstimated",false))countdown=days>0?"预计距考研 "+days+" 天":days==0?"预计考研日":"参考日期已过";
         }catch(Exception ignored){}
         view.setTextViewText(R.id.widget_countdown,countdown);
         JSONArray tasks=summary.optJSONArray("pendingTasks");StringBuilder text=new StringBuilder();int count=0;

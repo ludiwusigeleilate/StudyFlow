@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import {initialState} from '../src/lib/initial-state.mjs';
+import {createBackup,parseBackup} from '../src/lib/backup.mjs';
+const state=initialState(null,'2026-10-26');
+assert.equal(state.settings.examToolsEnabled,false,'new installs start in general task mode');
+assert.equal(initialState({...state,settings:{...state.settings,examToolsEnabled:true}}).settings.examToolsEnabled,true,'explicit exam tools preference survives normalization');
+assert.equal(state.settings.appearance,'journal','existing workspaces get the selected journal appearance');
+const themed=initialState({...state,page:'learning',theme:'dark',settings:{...state.settings,appearance:'ghibli'}});
+assert.equal(themed.page,'learning','learning hub is a stable navigation destination');
+assert.equal(themed.settings.appearance,'ghibli');assert.equal(themed.theme,'dark','appearance and brightness are independent');
+const restored=parseBackup(createBackup(themed));
+assert.equal(restored.settings.appearance,'ghibli','appearance survives backup restoration');
+assert.equal(parseBackup(createBackup(initialState({...state,settings:{...state.settings,examToolsEnabled:true}}))).settings.examToolsEnabled,true,'optional exam-tool preference survives backup restoration');
+assert.equal(restored.theme,'dark');assert.equal(restored.page,'home','restoring never opens an in-progress tool');
+assert.equal(initialState({...state,settings:{appearance:'unknown'}}).settings.appearance,'journal');
+assert.equal(parseBackup(createBackup({...state,settings:{appearance:'unknown'}})).settings.appearance,'journal');
+console.log('PASS experience state: existing records, dual appearance, brightness, learning hub and backup restoration');

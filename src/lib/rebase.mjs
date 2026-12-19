@@ -1,11 +1,12 @@
+import {mergePlanHistory,mergeAgentToolRuns} from '../mobile/sync-merge.mjs';
 // Preserve edits made after a background save/sync started. Untouched fields
 // follow the newly persisted state; newer local edits remain the user's intent.
 export function rebaseStudyState(base, local, remote) {
   const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
   const pick=(b,l,r)=>same(b,l)?r:l;
   const result={...remote,...local};
-  for(const collection of ['tasks','notes','sessions','checkins','goals','exams']){
-    if(['goals','exams'].includes(collection)&&![base,local,remote].some(s=>s?.[collection]!==undefined))continue;
+  for(const collection of ['tasks','notes','sessions','checkins','goals','exams','events']){
+    if(['goals','exams','events'].includes(collection)&&![base,local,remote].some(s=>s?.[collection]!==undefined))continue;
     const key=x=>String(collection==='checkins'?x:x.id);
     const map=s=>new Map((s?.[collection]||[]).map(x=>[key(x),x]));
     const b=map(base),l=map(local),r=map(remote);result[collection]=[];
@@ -24,5 +25,7 @@ export function rebaseStudyState(base, local, remote) {
     result[field]={...remote?.[field],...local?.[field]};
     for(const name of Object.keys(remote?.[field]||{}))result[field][name]=pick(base?.[field]?.[name],local?.[field]?.[name],remote[field][name]);
   }
+  if([base,local,remote].some(state=>Array.isArray(state?.settings?.planHistory)))result.settings.planHistory=mergePlanHistory(base?.settings?.planHistory,local?.settings?.planHistory,remote?.settings?.planHistory);
+  if([base,local,remote].some(state=>Array.isArray(state?.settings?.agentToolRuns)))result.settings.agentToolRuns=mergeAgentToolRuns(base?.settings?.agentToolRuns,local?.settings?.agentToolRuns,remote?.settings?.agentToolRuns);
   return JSON.parse(JSON.stringify(result));
 }

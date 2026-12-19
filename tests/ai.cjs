@@ -55,36 +55,41 @@ async function main(){
   const rejected=createAIService({fetchImpl:async()=>({ok:false,status:401})});
   rejected.configure({provider:'openai',apiKey:'sk-test_123456789012345'});
   assert.match((await rejected.ask({provider:'openai',question:'hi'})).error,/无效/);
-  // Default requests use only the verified free model, never a paid fallback.
+  // The default uses the user's own DeepSeek credential without switching providers.
   let defaultCalls=0,defaultRequest;
-  const free=createAIService({fetchImpl:async(url,init)=>{
+  const defaults=createAIService({fetchImpl:async(url,init)=>{
     defaultCalls++;defaultRequest={url,init};
-    return {ok:true,json:async()=>({choices:[{message:{content:'免费模型的学习建议',reasoning_content:'do not display this'}}]})};
+    return {ok:true,json:async()=>({choices:[{message:{content:'模型的学习建议',reasoning_content:'do not display this'}}]})};
   }});
-  assert.equal(free.status().provider,'zhipu');
-  assert.equal(free.status().configured,false);
-  assert.equal((await free.ask({question:'建议'})).ok,false);
+  assert.equal(defaults.status().provider,'deepseek');
+  assert.equal(defaults.status().model,'deepseek-flash');
+  assert.equal(defaults.status().configured,false);
+  assert.equal((await defaults.ask({question:'建议'})).ok,false);
   assert.equal(defaultCalls,0,'no request is made without a key');
-  assert.equal(free.configure({apiKey:'fixture-zhipu-key-123456',model:'glm-5.3'}).ok,false,'default service rejects paid model changes');
-  assert.equal(free.configure({apiKey:'fixture-zhipu-key-123456'}).ok,true);
-  assert.equal(free.status().configured,true);
-  assert.equal((await free.ask({question:'怎么复习',context:'私人任务'})).answer,'免费模型的学习建议');
-  assert.equal(defaultRequest.url,PROVIDERS.zhipu.endpoint);
-  assert.equal(JSON.parse(defaultRequest.init.body).model,'glm-4.7-flash');
-  assert.deepEqual(JSON.parse(defaultRequest.init.body).thinking,{type:'disabled'});
+  assert.equal(PROVIDERS.zhipu,undefined,'removed provider is not offered');
+  assert.equal(defaults.configure({provider:'zhipu',apiKey:'fixture-removed-key-123456'}).ok,false);
+  assert.equal((await defaults.ask({provider:'zhipu',question:'建议'})).ok,false);
+  assert.equal(defaultCalls,0,'removed provider cannot send a request');
+  assert.equal(defaults.configure({apiKey:'fixture-deepseek-key-123456'}).ok,true);
+  assert.equal(defaults.status().configured,true);
+  assert.equal((await defaults.ask({question:'怎么复习',context:'私人任务'})).answer,'模型的学习建议');
+  assert.equal(defaultRequest.url,'https://api.deepseek.com/chat/completions');
+  assert.equal(JSON.parse(defaultRequest.init.body).model,'deepseek-flash');
+  assert.deepEqual(JSON.parse(defaultRequest.init.body).thinking,{type:'disabled'},'DeepSeek defaults to non-thinking mode');
   assert(!defaultRequest.init.body.includes('私人任务'));
   assert.equal(defaultRequest.init.redirect,'error');
   let throttledCalls=0;
   const throttled=createAIService({fetchImpl:async()=>{throttledCalls++;return {ok:false,status:429};}});
-  throttled.configure({apiKey:'fixture-zhipu-key-123456'});
-  assert.equal((await throttled.ask({question:'建议'})).ok,false);
-  assert.equal(throttledCalls,1,'no retry or switch to a paid provider');
-  const restoredFree=createAIService({loadStored:()=>({zhipu:{apiKey:'fixture-zhipu-key-123456',model:'glm-4.7-flash',remember:true},openai:{apiKey:'sk-other-1234567890123',model:'gpt-4.1-mini',remember:true}})});
-  assert.equal(restoredFree.status().providers.zhipu.configured,true);
-  restoredFree.configure({clear:true});
-  assert.equal(restoredFree.status().providers.openai.configured,true,'clearing the default leaves existing provider credentials intact');
-  const badVault=createAIService({loadStored:()=>({zhipu:{apiKey:'fixture-zhipu-key-123456',model:'glm-5.3',remember:true}})});
-  assert.equal(badVault.status().configured,false,'a modified vault cannot change the default to a paid model');
+  throttled.configure({apiKey:'fixture-deepseek-key-123456'});
+  throttled.configure({provider:'openai',apiKey:'sk-other-1234567890123'});
+  const limited=await throttled.ask({question:'建议'});
+  assert.equal(limited.ok,false);
+  assert.match(limited.error,/DeepSeek/);assert.match(limited.error,/限制|额度/);
+  assert.equal(throttledCalls,1,'no retry or switch to a different provider');
+  const restored=createAIService({loadStored:()=>({deepseek:{apiKey:'fixture-deepseek-key-123456',model:'deepseek-flash',remember:true},openai:{apiKey:'sk-other-1234567890123',model:'gpt-4.1-mini',remember:true}})});
+  assert.equal(restored.status().providers.deepseek.configured,true);
+  restored.configure({clear:true});
+  assert.equal(restored.status().providers.openai.configured,true,'clearing the default leaves existing provider credentials intact');
   console.log('PASS AI: official/custom providers, endpoint safety, opt-in vault, consent and errors');
 }
 main().catch(err=>{console.error(err);process.exitCode=1;});

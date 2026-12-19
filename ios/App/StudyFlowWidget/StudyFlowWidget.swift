@@ -25,7 +25,7 @@ struct StudyWidgetView: View {
     private var day: String { let format = DateFormatter(); format.dateFormat = "yyyy-MM-dd"; format.locale = Locale(identifier: "en_US_POSIX"); return format.string(from: entry.date) }
     private var countdown: String {
         let format = DateFormatter(); format.dateFormat = "yyyy-MM-dd"; format.locale = Locale(identifier: "en_US_POSIX"); format.isLenient = false
-        guard let exam = format.date(from: entry.summary?.examDate ?? ""), let days = Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: entry.date), to: Calendar.current.startOfDay(for: exam)).day else { return "设置考试日期" }
+        guard let exam = format.date(from: entry.summary?.examDate ?? ""), let days = Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: entry.date), to: Calendar.current.startOfDay(for: exam)).day else { return "官方日期待公布" }
         return days > 0 ? "距考研 \(days) 天" : days == 0 ? "今天考试" : "考试已结束"
     }
     private var tasks: [PendingTask] { (entry.summary?.pendingTasks ?? []).filter { $0.due <= day } }

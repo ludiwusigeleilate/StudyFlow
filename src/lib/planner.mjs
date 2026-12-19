@@ -1,5 +1,8 @@
+import {taskBlocks,isTaskActive,scheduleError,normalizeTaskSchedule,shiftTaskSchedule} from './task-schedule.mjs';
+import {dependencyError,taskConstraintError} from './task-constraints.mjs';
 // Pure, deterministic scheduling rules. No database or UI dependencies.
 import {dayCapacity,findFreeSlot,isTaskProtected} from './schedule-capacity.mjs';
+import {canonicalDate} from './growth-contract.mjs';
 import {taskDetails} from './task-details.mjs';
 import {DEFAULT_SUBJECTS,validSubject} from './subjects.mjs';
 export const SUBJECTS = DEFAULT_SUBJECTS;
@@ -34,19 +37,24 @@ export function overlaps(a, b) {
 }
 
 export function validateTaskFields(data) {
+  const blockError=scheduleError(data);if(blockError)return blockError;
+  if(data.category!==undefined&&data.category!==''&&!['learning','work','life'].includes(data.category))return '请选择有效任务类别。';
+  if(data.deadline&&(!canonicalDate(data.deadline)||data.due>data.deadline))return '安排日期不可超过任务截止日期。';
+  if(data.remainingMinutes!==undefined&&(!Number.isInteger(data.remainingMinutes)||data.remainingMinutes<0||data.remainingMinutes>600))return '剩余工作量需为0–600分钟。';
+  if(data.dependsOn!==undefined&&(!Array.isArray(data.dependsOn)||data.dependsOn.length>30||data.dependsOn.some(id=>!Number.isSafeInteger(id)||id<=0)||new Set(data.dependsOn).size!==data.dependsOn.length))return '前置任务列表无效或重复。';
   const title = String(data.title || '').trim();
   const duration = Number(data.minutes);
   if (!title || title.length > 60) return '任务名称需填写，最多 60 字。';
   if(data.description!=null&&(typeof data.description!=='string'||data.description.length>4000))return '任务说明最多 4000 字。';
   if(data.checklist!=null&&(!Array.isArray(data.checklist)||data.checklist.length>20||data.checklist.some(s=>!s||typeof s.title!=='string'||!s.title.trim()||s.title.length>120||typeof s.id!=='string'||!/^[a-zA-Z0-9_-]{1,64}$/.test(s.id))) )return '最多 20 个步骤，每个步骤需填写且不超过 120 字。';
   if(data.checklist&&new Set(data.checklist.map(s=>s.id)).size!==data.checklist.length)return '步骤标识重复，请重新添加。';
-  if (!validSubject(data.subject)) return '请选择有效科目。';
+  if (data.subject!=null&&data.subject!==''&&!validSubject(data.subject)) return '请选择有效科目。';
   if (!PRIORITIES.includes(data.priority)) return '请选择有效优先级。';
   try {
     if (shiftDay(data.due, 0) !== data.due) return '请选择有效日期。';
   } catch { return '请选择有效日期。'; }
   if (!Number.isInteger(duration) || duration < 5 || duration > 600) return '预计时长需为 5–600 分钟。';
-  if (data.start || data.end) {
+  if (!data.scheduleBlocks?.length && (data.start || data.end)) {
     const a = toMinute(data.start), b = toMinute(data.end);
     if (a === null || b === null || a >= b) return '结束时间必须晚于开始时间。';
     if (b - a !== duration) return '固定时间段与预计时长必须一致。';
@@ -55,13 +63,13 @@ export function validateTaskFields(data) {
 }
 
 export function detectConflict(candidate, tasks, ignoreId = null) {
-  if (!candidate.start || !candidate.end) return null;
-  return tasks.find(task => task.due === candidate.due && task.id !== ignoreId && overlaps(task, candidate)) || null;
+  if(!isTaskActive(candidate)&&!candidate.done)return null;
+  return tasks.find(task => task.id !== ignoreId && (isTaskActive(task)||task.done) && taskBlocks(candidate).some(a=>taskBlocks(task).some(b=>a.date===b.date&&overlaps(a,b)))) || null;
 }
 
 export function repeatDates(day, rule, count) {
   if (!['none', 'daily', 'weekdays', 'weekly'].includes(rule)) throw new Error('不支持的重复方式');
-  if (!Number.isInteger(count) || count < 1 || count > 30) throw new Error('重复次数必须为 1–30');
+  if (!Number.isInteger(count) || count < 1 || count > 365) throw new Error('重复次数必须为 1–365');
   if (rule === 'none') return [day];
   const result = [day];
   let cursor = day;
@@ -82,14 +90,17 @@ export function createTaskInstances(tasks, fields, rule = 'none', count = 1, edi
   const dates = repeatDates(fields.due, rule, rule === 'none' ? 1 : count);
   const highestId = tasks.reduce((max, t) => Math.max(max, Number(t.id) || 0), 0);
   let nextId = Math.max(Date.now(), highestId + 1);
-  const created = dates.map(due => ({
-    id: nextId++, title: String(fields.title).trim(), subject: fields.subject,
-    minutes: Number(fields.minutes), done: false, actual: 0, priority: fields.priority,
+  const seriesId=rule==='none'?undefined:`series-${nextId}-${Math.random().toString(36).slice(2,8)}`;
+  const created = dates.map((due,index) => normalizeTaskSchedule({
+    id: nextId++, ...(seriesId?{seriesId,seriesIndex:index,seriesRule:rule}:{}), ...(fields.status?{status:fields.status,done:fields.status==='done'}:{}), title: String(fields.title).trim(), subject: fields.subject||'',
+    minutes: Number(fields.minutes), done: fields.status==='done', actual: 0, priority: fields.priority,
     due, start: fields.start || '', end: fields.end || '',
-    ...taskDetails(fields),
+    ...taskDetails(shiftTaskSchedule({...fields,category:fields.category||'learning',...(Array.isArray(fields.scheduleBlocks)&&editId===null?{scheduleBlocks:fields.scheduleBlocks.map(b=>({...b,id:globalThis.crypto.randomUUID()}))}:{})},due)),
   }));
   const withoutEdited = tasks.filter(t => t.id !== editId);
   for (const candidate of created) {
+    const invalid=validateTaskFields(candidate);if(invalid)return {created:[],error:invalid};
+    const related=[...withoutEdited,...created];const dependency=dependencyError(candidate,related);if(dependency)return {created:[],error:dependency};if(candidate.start||candidate.scheduleBlocks?.length){const constraint=taskConstraintError(candidate,related);if(constraint)return {created:[],error:constraint};}
     const conflict = detectConflict(candidate, [...withoutEdited, ...created.filter(t => t.id !== candidate.id)]);
     if (conflict) return { created: [], error: `${candidate.due} 的 ${candidate.start}–${candidate.end} 与「${conflict.title}」冲突。` };
   }
@@ -97,8 +108,8 @@ export function createTaskInstances(tasks, fields, rule = 'none', count = 1, edi
 }
 
 export function createTaskBatch(tasks, fieldsList) {
-  if (!Array.isArray(fieldsList) || !fieldsList.length || fieldsList.length > 30) {
-    return { created: [], error: '每次可添加 1–30 项任务。' };
+  if (!Array.isArray(fieldsList) || !fieldsList.length || fieldsList.length > 365) {
+    return { created: [], error: '每次可添加 1–365 项任务。' };
   }
   const created = [];
   for (const [index, fields] of fieldsList.entries()) {
@@ -121,6 +132,7 @@ export function suggestSchedule(tasks, day, breakMinutes = 10) {
     capacity.remaining+=candidates.reduce((sum,t)=>sum+Number(t.minutes),0);
     const assignments=[],unscheduled=[];
     for(const task of candidates){
+      if(task.dependsOn?.some(id=>!state.tasks.find(t=>t.id===id)?.done)||task.deadline&&day>task.deadline){unscheduled.push(task);continue;}
       const slot=findFreeSlot(capacity,Number(task.minutes),options);
       if(!slot){unscheduled.push(task);continue;}
       capacity.busy.push([slot.start,slot.end]);capacity.remaining-=task.minutes;
@@ -128,12 +140,13 @@ export function suggestSchedule(tasks, day, breakMinutes = 10) {
     }
     return {assignments,unscheduled};
   }
-  const candidates = tasks.filter(t => t.due === day && !t.done && !(t.start && t.end))
+  const candidates = tasks.filter(t => t.due === day && isTaskActive(t) && !t.locked && !(t.start && t.end))
     .sort((a, b) => PRIORITIES.indexOf(a.priority) - PRIORITIES.indexOf(b.priority) || b.minutes - a.minutes || a.id - b.id);
-  const occupied = tasks.filter(t => t.due === day && t.start && t.end).map(t => ({ start: toMinute(t.start), end: toMinute(t.end) }))
+  const occupied = tasks.filter(t => isTaskActive(t)||t.done).flatMap(t=>taskBlocks(t).filter(b=>b.date===day)).map(t => ({ start: toMinute(t.start), end: toMinute(t.end) }))
     .filter(t => t.start !== null && t.end !== null && t.start < t.end);
   const assignments = [], unscheduled = [];
   for (const task of candidates) {
+    if(task.dependsOn?.some(id=>!tasks.find(item=>item.id===id)?.done)||task.deadline&&day>task.deadline){unscheduled.push({...task,reason:'前置任务未完成或超过截止日期'});continue;}
     const duration = Number(task.minutes);
     if (!Number.isInteger(duration) || duration < 5 || duration > 600) { unscheduled.push(task); continue; }
     let slot = null;
@@ -157,28 +170,27 @@ export function suggestSchedule(tasks, day, breakMinutes = 10) {
 /** A preview-only recovery planner for unfinished, overdue tasks.
  * Does not silently move today's tasks, fixed time blocks, or completed work.
  * The plan is deterministic so the UI can recheck it just before applying. */
-export function suggestRecovery(tasks, today = localDay(), { dailyBudget = 360, horizon = 7 } = {}) {
+export function suggestRecovery(tasks, today = localDay(), { horizon = 7 } = {}) {
   if (shiftDay(today, 0) !== today) throw new Error('日期无效');
-  if (!Number.isInteger(dailyBudget) || dailyBudget < 30 || dailyBudget > 960) throw new Error('每日预算超出范围');
   if (!Number.isInteger(horizon) || horizon < 1 || horizon > 30) throw new Error('恢复天数超出范围');
   const days = Array.from({length:horizon}, (_,i) => shiftDay(today,i+1));
   const usage = new Map(days.map(day => [day, tasks.filter(task => task.due === day)
     .reduce((total,task) => total + (Number(task.minutes)||0), 0)]));
-  const overdue = tasks.filter(task => !task.done && task.due < today);
-  const movable = overdue.filter(task => !(task.start && task.end))
+  const overdue = tasks.filter(task => isTaskActive(task) && !task.scheduleBlocks?.length && task.due < today);
+  const movable = overdue.filter(task => !task.locked && !(task.start && task.end)&&!(task.dependsOn||[]).some(id=>!tasks.find(item=>item.id===id)?.done))
     .sort((a,b) => PRIORITIES.indexOf(a.priority)-PRIORITIES.indexOf(b.priority)
       || a.due.localeCompare(b.due) || a.id-b.id);
   const assignments = [];
-  const skipped = overdue.filter(task => task.start && task.end).map(task => ({...task,reason:'固定时段任务需手动调整'}));
+  const skipped = overdue.filter(task => task.locked || task.start && task.end||(task.dependsOn||[]).some(id=>!tasks.find(item=>item.id===id)?.done)).map(task => ({...task,reason:'固定时段任务需手动调整'}));
   for (const task of movable) {
     const duration = Number(task.minutes);
     if (!Number.isInteger(duration) || duration < 5 || duration > 600) {
       skipped.push({...task,reason:'预计时长无效'});continue;
     }
-    const day = days.find(date => usage.get(date)+duration <= dailyBudget);
-    if (!day) {skipped.push({...task,reason:'未来 7 天容量不足'});continue;}
+    const day = days.find(date => (!task.deadline||date<=task.deadline));
+    if (!day) {skipped.push({...task,reason:'任务截止日期早于可安排日期'});continue;}
     usage.set(day,usage.get(day)+duration);
     assignments.push({id:task.id,title:task.title,subject:task.subject,from:task.due,due:day,minutes:duration});
   }
-  return { assignments, skipped, backlog:overdue.length, dailyBudget, days:days.map(date => ({date,minutes:usage.get(date)})) };
+  return { assignments, skipped, backlog:overdue.length, days:days.map(date => ({date,minutes:usage.get(date)})) };
 }

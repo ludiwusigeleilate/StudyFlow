@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import {previewAssistantActions,applyAssistantActions,undoAssistantActions} from '../src/lib/assistant-actions.mjs';
+const state={tasks:[],sessions:[],settings:{planningBufferPercent:10,learningProfile:{target:'保留目标',preferences:'上午学数学'}}};
+const response={reply:'请确认',actions:[{type:'save_user_preference',values:{planningBufferPercent:20,studyPreference:'晚上轻量复习'}}]};
+const preview=previewAssistantActions(state,response);
+assert.equal(state.settings.planningBufferPercent,10);
+const updates=applyAssistantActions(state,preview);assert.equal(updates.settings.planningBufferPercent,20);assert.equal(updates.settings.learningProfile.target,'保留目标');
+const next={...state,...updates};const undo=undoAssistantActions(next,preview);assert.equal(undo.updates.settings.planningBufferPercent,10);
+assert.equal(undoAssistantActions({...next,settings:{...next.settings,planningBufferPercent:30}},preview).restored,0);
+assert.throws(()=>previewAssistantActions(state,{reply:'x',actions:[{type:'save_user_preference',values:{apiKey:'bad'}}]}));
+assert.throws(()=>previewAssistantActions(state,{reply:'x',actions:[{type:'save_user_preference',values:{dailyBudget:5}}]}));
+console.log('PASS preference tool: validated preview, apply, protected undo and no unrelated changes');

@@ -1,5 +1,5 @@
 'use strict';
-// Create a separate v2-compatible copy. Never modify the active v3 database.
+// Create a separate v2-compatible copy. Never modify the active database.
 const fs=require('node:fs'),path=require('node:path');
 const {DatabaseSync,backup}=require('node:sqlite');
 async function rollback(source,output){
@@ -8,12 +8,12 @@ async function rollback(source,output){
   const original=new DatabaseSync(source,{readOnly:true});
   try{
     const version=original.prepare('PRAGMA user_version').get().user_version;
-    if(version!==3)throw Error('只接受 StudyFlow v3 本地数据库');
-    const learning={notes:original.prepare('SELECT id,learning_json FROM notes').all(),tasks:original.prepare('SELECT id,learning_json FROM tasks').all()};
+    if(version!==3&&version!==4)throw Error('只接受 StudyFlow v3 或 v4 本地数据库');
+    const learning={notes:original.prepare('SELECT id,learning_json FROM notes').all(),tasks:original.prepare('SELECT id,learning_json FROM tasks').all(),...(version>=4?{sessions:original.prepare('SELECT id,task_progress_minutes FROM sessions WHERE task_progress_minutes IS NOT NULL').all()}: {})};
     await backup(original,output);
     fs.writeFileSync(`${output}.learning.json`,JSON.stringify(learning,null,2),{flag:'wx',mode:0o600});
     const target=new DatabaseSync(output);
-    try{target.exec("BEGIN IMMEDIATE; ALTER TABLE notes DROP COLUMN learning_json; ALTER TABLE tasks DROP COLUMN learning_json; DROP TABLE sync_state; PRAGMA user_version=2; COMMIT;");}
+    try{target.exec(`BEGIN IMMEDIATE; ALTER TABLE notes DROP COLUMN learning_json; ALTER TABLE tasks DROP COLUMN learning_json; ${version>=4?'ALTER TABLE sessions DROP COLUMN task_progress_minutes;':''} DROP TABLE sync_state; PRAGMA user_version=2; COMMIT;`);}
     finally{target.close();}
     return output;
   }finally{original.close();}

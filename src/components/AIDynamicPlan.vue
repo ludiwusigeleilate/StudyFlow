@@ -3,19 +3,19 @@ import {computed,onBeforeUnmount,ref,watch} from 'vue';
 import {localDay,shiftDay} from '../lib/planner.mjs';
 import {adjustableTasks,replanRequest,materializeReplan} from '../lib/growth.mjs';
 const props=defineProps({state:Object,workspaceKey:Number,canUndo:Boolean});const emit=defineEmits(['apply','undo','navigate']);
-const startDate=ref(localDay()),endDate=ref(shiftDay(localDay(),6)),instructions=ref(''),selected=ref([]),services=ref([]),provider=ref('zhipu'),error=ref(''),message=ref(''),busy=ref(false),applying=ref(false),committed=ref(false),preview=ref(null);
+const startDate=ref(localDay()),endDate=ref(shiftDay(localDay(),6)),instructions=ref(''),selected=ref([]),services=ref([]),provider=ref('deepseek'),error=ref(''),message=ref(''),busy=ref(false),applying=ref(false),committed=ref(false),preview=ref(null);
 const candidates=computed(()=>adjustableTasks(props.state,endDate.value));let alive=true,request=0;
 selected.value=candidates.value.slice(0,30).map(t=>t.id);
 onBeforeUnmount(()=>{alive=false;request++;});
 watch(()=>props.workspaceKey,()=>{request++;busy.value=false;preview.value=null;});
 watch(()=>props.state.tasks,()=>{if(preview.value&&!applying.value){preview.value=null;message.value='日程已变化，请重新生成调整预览。';}selected.value=selected.value.filter(id=>candidates.value.some(t=>t.id===id));});
 watch([startDate,endDate,instructions,selected],()=>{if(!busy.value&&!applying.value)preview.value=null;},{deep:true});
-async function refresh(){try{const result=await window.studyflowDesktop?.aiStatus?.();if(!alive)return;services.value=Object.entries(result?.providers||{}).filter(([,s])=>s.configured).map(([id,s])=>({id,label:s.label||id}));if(!services.value.some(s=>s.id===provider.value))provider.value=services.value[0]?.id||'zhipu';}catch{error.value='模型连接状态读取失败';}}
+async function refresh(){try{const result=await window.studyflowDesktop?.aiStatus?.();if(!alive)return;services.value=Object.entries(result?.providers||{}).filter(([,s])=>s.configured).map(([id,s])=>({id,label:s.label||id}));if(!services.value.some(s=>s.id===provider.value))provider.value=services.value[0]?.id||'deepseek';}catch{error.value='模型连接状态读取失败';}}
 refresh();
 function cancel(){if(committed.value)return;request++;busy.value=false;preview.value=null;message.value='已取消，日程未修改';}
 async function generate(){
  if(busy.value||applying.value)return;error.value='';message.value='';preview.value=null;
- const input={goal:'根据真实完成情况与耗时，调整所选学习任务',progress:instructions.value,startDate:startDate.value,endDate:endDate.value,budget:Math.min(600,props.state.settings?.dailyBudget||120),weekdays:[0,1,2,3,4,5,6],windows:[{start:'08:00',end:'12:00'},{start:'14:00',end:'18:00'},{start:'19:00',end:'22:00'}],useTimetable:!!props.state.settings?.studyTimetable};
+ const input={goal:'根据真实完成情况与耗时，调整所选学习任务',progress:instructions.value,startDate:startDate.value,endDate:endDate.value,budget:1440,weekdays:[0,1,2,3,4,5,6],windows:[{start:'08:00',end:'12:00'},{start:'14:00',end:'18:00'},{start:'19:00',end:'22:00'}],useTimetable:!!props.state.settings?.studyTimetable};
  let prepared;try{prepared=replanRequest(input,props.state,selected.value);}catch(e){error.value=e.message;return;}
  const token=++request,scope=props.workspaceKey;busy.value=true;
  try{const response=await window.studyflowDesktop.askAI({provider:provider.value,purpose:'replan',question:prepared.question});if(!alive||token!==request||scope!==props.workspaceKey)return;if(!response?.ok)throw new Error(response?.error||'AI 调整失败');preview.value={...materializeReplan(response.answer,input,props.state,prepared.baseline),answer:response.answer,input,baseline:prepared.baseline,scope};}

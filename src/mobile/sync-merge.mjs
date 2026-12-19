@@ -2,18 +2,31 @@
 
 // Three-way merge of study *content*. Device-local UI state, in-progress timers
 // and cloud credentials must never be moved between devices.
-const COLLECTIONS=['tasks','notes','sessions','checkins'];
+const COLLECTIONS=['tasks','notes','sessions','checkins','habits','habitLogs','events'];
 const EXTRA_COLLECTIONS=['goals','exams'];
 const SETTINGS=['profile.nickname','profile.examYear','profile.avatar','examDate','subjects','mode',
-  'settings.reminderEnabled','settings.reminderTime','settings.dailyBudget','settings.planningBufferPercent','settings.studyTimetable'];
+  'settings.reminderEnabled','settings.reminderTime','settings.examToolsEnabled','settings.planningBufferPercent','settings.studyTimetable','settings.learningProfile','settings.planHistory','settings.taskReminders','settings.agentToolRuns'];
 const clone=value=>value===undefined?undefined:JSON.parse(JSON.stringify(value));
-const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
-const has=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
+function equal(a,b){
+  if(a===b)return true;
+  if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;
+  if(Array.isArray(a))return a.length===b.length&&a.every((item,index)=>equal(item,b[index]));
+  const keys=Object.keys(a).filter(key=>a[key]!==undefined);
+  return keys.length===Object.keys(b).filter(key=>b[key]!==undefined).length&&keys.every(key=>Object.hasOwn(b,key)&&equal(a[key],b[key]));
+}
 const get=(o,path)=>path.split('.').reduce((v,k)=>v?.[k],o);
+function mergePlanHistory(...histories){
+ const records=new Map();
+ for(const items of histories)for(const record of Array.isArray(items)?items:[])if(record&&typeof record.id==='string'&&typeof record.date==='string'&&!records.has(record.id))records.set(record.id,clone(record));
+ return [...records.values()].sort((a,b)=>a.date.localeCompare(b.date)||a.id.localeCompare(b.id)).slice(-30);
+}
+function mergeAgentToolRuns(...histories){const records=new Map();for(const items of histories)for(const item of Array.isArray(items)?items:[])if(item?.requestId)records.set(item.requestId,clone(item));return [...records.values()].sort((a,b)=>String(a.at).localeCompare(String(b.at))).slice(-2000);}
 function set(o,path,v){
   const parts=path.split('.');let current=o;
   for(const part of parts.slice(0,-1))current=current[part]??=( {} );
-  if(v!==undefined)current[parts.at(-1)]=clone(v);
+  const key=parts.at(-1);
+  if(v===undefined)delete current[key];
+  else current[key]=clone(v);
 }
 const keyOf=(item,collection)=>String(collection==='checkins'?item:item.id);
 function records(snapshot,collection){
@@ -36,7 +49,7 @@ function pickThreeWay(base,local,remote,key,conflicts,resolutions,label=key){
 }
 function mergeRecord(base,local,remote,collection,id,conflicts,resolutions,derivedActual=new Set()){
   const key=`${collection}:${id}`;
-  const prefix={tasks:'学习任务',notes:'学习笔记',sessions:'专注记录',checkins:'打卡日期',goals:'学习目标',exams:'模考记录'}[collection];
+  const prefix={tasks:'学习任务',notes:'学习笔记',sessions:'专注记录',checkins:'打卡日期',habits:'每日习惯',habitLogs:'习惯打卡',goals:'学习目标',exams:'模考记录',events:'日历事件'}[collection];
   const label=`${prefix} · ${local?.title||remote?.title||id}`;
   if(equal(local,remote)||equal(local,base)||equal(remote,base)||
      local===undefined||remote===undefined)return pickThreeWay(base,local,remote,key,conflicts,resolutions,label);
@@ -55,7 +68,7 @@ function contentOf(snapshot){
   for(const collection of COLLECTIONS)content[collection]=clone(snapshot?.[collection]||[]);
   for(const property of SETTINGS)set(content,property,get(snapshot,property));
   for(const collection of EXTRA_COLLECTIONS)if(snapshot?.[collection]!==undefined)content[collection]=clone(snapshot[collection]);
-  if(EXTRA_COLLECTIONS.some(c=>snapshot?.[c]!==undefined)||snapshot?.settings?.studyTimetable!==undefined||(snapshot?.notes||[]).some(n=>n.attachments!==undefined)||(snapshot?.tasks||[]).some(t=>t.goalId||t.examId||t.planningOrigin))content.contentVersion=2;
+  if(EXTRA_COLLECTIONS.some(c=>snapshot?.[c]!==undefined)||snapshot?.events!==undefined||snapshot?.habits?.length||snapshot?.habitLogs?.length||snapshot?.settings?.studyTimetable!==undefined||snapshot?.settings?.planHistory!==undefined||(snapshot?.notes||[]).some(n=>n.attachments!==undefined)||(snapshot?.tasks||[]).some(t=>t.goalId||t.examId||t.planningOrigin))content.contentVersion=2;
   return content;
 }
 // Legacy clients omit fields they cannot store. Absence in a v1 snapshot is not
@@ -64,9 +77,11 @@ function preserveLegacy(base,remote){
   if(!remote)return remote;
   const result=clone(remote);
   if(result.settings?.planningBufferPercent===undefined&&base?.settings?.planningBufferPercent!==undefined){result.settings??={};result.settings.planningBufferPercent=base.settings.planningBufferPercent;}
+  for(const c of ['habits','habitLogs','events'])if(result[c]===undefined&&base?.[c]!==undefined)result[c]=clone(base[c]);
   if(remote.contentVersion>=2)return result;
   for(const c of EXTRA_COLLECTIONS)if(result[c]===undefined&&base?.[c]!==undefined)result[c]=clone(base[c]);
   if(result.settings?.studyTimetable===undefined&&base?.settings?.studyTimetable!==undefined){result.settings??={};result.settings.studyTimetable=clone(base.settings.studyTimetable);}
+  if(result.settings?.learningProfile===undefined&&base?.settings?.learningProfile!==undefined){result.settings??={};result.settings.learningProfile=clone(base.settings.learningProfile);}
   for(const [c,fields] of [['notes',['attachments']],['tasks',['goalId','chapterId','examId','lossId','reviewWeek','reviewAction','planningOrigin']]]){
     const previous=new Map((base?.[c]||[]).map(t=>[String(t.id),t]));
     for(const item of result[c]||[])for(const field of fields)if(item[field]===undefined&&previous.get(String(item.id))?.[field]!==undefined)item[field]=clone(previous.get(String(item.id))[field]);
@@ -93,16 +108,29 @@ function mergeStudySnapshots(base,local,remote,{resolutions={}}={}){
     if(collection==='checkins')merged[collection].sort();
   }
   const actualFor=(snapshot,id)=>(snapshot?.sessions||[]).filter(s=>String(s.taskId)===id).reduce((sum,s)=>sum+Math.max(0,Number(s.minutes)||0),0);
+  const remainingFor=task=>Number.isInteger(task?.remainingMinutes)&&task.remainingMinutes>=0?task.remainingMinutes:Math.max(0,(Number(task?.minutes)||0)-(Number(task?.actual)||0));
+  const baseSessionIds=new Set((base?.sessions||[]).map(session=>String(session.id)));
+  const focusCredit=(snapshot,id,addedOnly=false)=>(snapshot?.sessions||[]).filter(session=>String(session.taskId)===id&&(!addedOnly||!baseSessionIds.has(String(session.id)))).reduce((sum,session)=>sum+(Number.isInteger(session.taskProgressMinutes)&&session.taskProgressMinutes>0?session.taskProgressMinutes:0),0);
   for(const task of merged.tasks){
     const id=String(task.id);if(!derivedActual.has(id))continue;
     const basetask=base?.tasks?.find(t=>String(t.id)===id);
     const legacy=basetask?Math.max(0,(Number(basetask.actual)||0)-actualFor(base,id)):
       Math.max(0,...[local,remote].map(s=>Math.max(0,(Number(s?.tasks?.find(t=>String(t.id)===id)?.actual)||0)-actualFor(s,id))));
     task.actual=legacy+actualFor(merged,id);
+    const mergedCredit=focusCredit(merged,id,!base);
+    if(mergedCredit>0){
+      const localTask=local.tasks?.find(t=>String(t.id)===id),remoteTask=remote.tasks?.find(t=>String(t.id)===id);
+      const anchor=basetask?remainingFor(basetask):localTask?remainingFor(localTask)+focusCredit(local,id):remoteTask?remainingFor(remoteTask)+focusCredit(remote,id):remainingFor(task);
+      const branches=[local,remote].filter(snapshot=>snapshot.tasks?.some(item=>String(item.id)===id));
+      const expected=snapshot=>Math.max(0,anchor-focusCredit(snapshot,id,!base));
+      if(branches.every(snapshot=>remainingFor(snapshot.tasks.find(item=>String(item.id)===id))===expected(snapshot)))task.remainingMinutes=Math.max(0,anchor-mergedCredit);
+    }
   }
   for(const path of SETTINGS){
     const key=`field:${path}`;
     const b=get(base,path),l=get(local,path),r=get(remote,path);
+    if(path==='settings.agentToolRuns'){if([b,l,r].some(Array.isArray))set(merged,path,mergeAgentToolRuns(b,l,r));continue;}
+    if(path==='settings.planHistory'){if([b,l,r].some(Array.isArray))set(merged,path,mergePlanHistory(b,l,r));continue;}
     // On a first connection, account preferences follow the existing cloud
     // account; local navigation/theme remain device-specific.
     if(!base&&remote){set(merged,path,clone(r===undefined?l:r));continue;}
@@ -112,4 +140,4 @@ function mergeStudySnapshots(base,local,remote,{resolutions={}}={}){
     needsDownload:!equal(contentOf(merged),contentOf(local))};
 }
 
-export {mergeStudySnapshots,contentOf};
+export {mergeStudySnapshots,contentOf,mergePlanHistory,mergeAgentToolRuns};

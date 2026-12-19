@@ -5,11 +5,14 @@ const subjects=inject(SUBJECTS_KEY,{value:DEFAULT_SUBJECTS});
 import { nextTick,onBeforeUnmount,reactive,ref,watch } from 'vue';
 import StudyDocument from './StudyDocument.vue';
 import NoteImages from './NoteImages.vue';
+import NoteAIOrganizer from './NoteAIOrganizer.vue';
 import {prepareNoteImage} from '../lib/note-images.mjs';
 import {NOTE_TEMPLATES} from '../lib/study-document.mjs';
 const windowMobile=window.studyflowDesktop?.platform==='mobile';
 const props=defineProps({note:{type:Object,default:null},error:{type:String,default:''}});
-const emit=defineEmits(['close','save']);
+const emit=defineEmits(['close','save','save-ai','review','settings']);
+const entryMode=ref('manual'),aiOpened=ref(false);
+function selectMode(mode){entryMode.value=mode;if(mode==='ai')aiOpened.value=true;}
 const form=reactive({type:'mistake',subject:'408',title:'',content:'',reason:'',tags:'',knowledgePoint:'',attachments:[]});
 const imageBusy=ref(false),imageInput=ref(null),cameraInput=ref(null);let alive=true;
 const preview=ref(false),template=ref('knowledge'),bodyInput=ref(null),localError=ref('');
@@ -33,9 +36,15 @@ function insertTemplate(){const selected=NOTE_TEMPLATES.find(t=>t.id===template.
 </script>
 <template>
  <div class="modal-overlay" @click.self="emit('close')"><section class="edit-dialog note-edit-dialog" role="dialog" aria-modal="true" aria-labelledby="note-editor-title">
-   <div class="dialog-title"><div><div class="eyebrow">学习资料</div><h2 id="note-editor-title">{{ note?.id!=null ? '编辑学习记录' : '新建错题或笔记' }}</h2></div><button class="icon-button" @click="emit('close')" aria-label="关闭">×</button></div>
-   <p class="muted-note">按小节整理思路，或插入模板开始记录。</p>
-   <form class="task-form" @paste="pasteImages" @submit.prevent="!imageBusy&&emit('save',{...form,id:note?.id??null})">
+   <div class="dialog-title"><div><div class="eyebrow">学习资料</div><h2 id="note-editor-title">{{ note?.id!=null ? '编辑学习记录' : '新建学习记录' }}</h2></div><button class="icon-button" @click="emit('close')" aria-label="关闭">×</button></div>
+   <div v-if="!note" class="note-view-tabs" role="group" aria-label="新建方式">
+     <button type="button" :class="{active:entryMode==='manual'}" :aria-pressed="entryMode==='manual'" @click="selectMode('manual')">手动记录</button>
+     <button type="button" :class="{active:entryMode==='ai'}" :aria-pressed="entryMode==='ai'" @click="selectMode('ai')">AI 整理</button>
+   </div>
+   <NoteAIOrganizer v-if="aiOpened" v-show="entryMode==='ai'" embedded :subjects="subjects"
+     @save="(input,done)=>emit('save-ai',input,done)" @review="emit('review',$event)" @settings="emit('settings')"/>
+   <p v-show="entryMode==='manual'" class="muted-note">按小节整理思路，或插入模板开始记录。</p>
+   <form v-show="entryMode==='manual'" class="task-form" @paste="pasteImages" @submit.prevent="!imageBusy&&emit('save',{...form,id:note?.id??null})">
      <div class="form-grid"><label class="field">记录类型<select v-model="form.type"><option value="mistake">错题</option><option value="note">知识笔记</option></select></label><label class="field">学习科目<select v-model="form.subject"><option v-for="subject in subjects" :key="subject">{{subject}}</option></select></label></div>
      <label class="field note-form-row">标题<input v-model="form.title" maxlength="80" required placeholder="例如：二叉树遍历顺序容易弄错" /></label>
      <div class="note-writing-area">

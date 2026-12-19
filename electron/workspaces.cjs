@@ -57,6 +57,10 @@ function createWorkspaceStore({baseDir,dbFactory=openStudyDatabase,fsImpl=fs}={}
   }
   function readSyncState(){return database.readSyncState();}
   function patchSyncState(patch){return database.patchSyncState(patch);}
+  function getAgentCheckpoint(threadId){return database.getAgentCheckpoint(threadId);}
+  function putAgentCheckpoint(threadId,record){return database.putAgentCheckpoint(threadId,record);}
+  function listAgentCheckpoints(){return database.listAgentCheckpoints();}
+  function deleteAgentCheckpoint(threadId){return database.deleteAgentCheckpoint(threadId);}
   function saveSyncResult(snapshot,base,pending,at){return database.saveSyncResult(snapshot,base,pending,at);}
   function backupDirectory(){return path.join(baseDir,'local-backups',scope);}
   function checkpoint(reason){
@@ -128,6 +132,7 @@ function createWorkspaceStore({baseDir,dbFactory=openStudyDatabase,fsImpl=fs}={}
   }
   function close(){database.close();}
   return {status,switchTo,loadState,saveState,checkpoint,listCheckpoints,readCheckpoint,guestData,
+    getAgentCheckpoint,putAgentCheckpoint,listAgentCheckpoints,deleteAgentCheckpoint,
     readSyncState,patchSyncState,saveSyncResult,readSyncBase,writeSyncBase,forgetSyncBase,purgeActiveAccount,close};
 }
 

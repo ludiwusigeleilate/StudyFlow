@@ -1,9 +1,18 @@
 -- StudyFlow learning square. Additive migration; private snapshots stay private.
 -- Execute in the CloudBase PostgreSQL SQL editor as the database owner.
 BEGIN;
+-- Match the real auth.users.id type (bigint, UUID or string), without altering auth.
+DO $schema$
+DECLARE user_id_type text;
+BEGIN
+ SELECT pg_catalog.format_type(a.atttypid,a.atttypmod) INTO user_id_type
+ FROM pg_catalog.pg_attribute a
+ WHERE a.attrelid=pg_catalog.to_regclass('auth.users') AND a.attname='id' AND NOT a.attisdropped;
+ IF user_id_type IS NULL THEN RAISE EXCEPTION 'Missing auth.users.id; select the CloudBase authentication database first'; END IF;
+ EXECUTE pg_catalog.format($tables$
 CREATE TABLE IF NOT EXISTS public.studyflow_square_posts (
  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
- user_id varchar(64) NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+ user_id %1$s NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
  request_id uuid NOT NULL,
  kind text NOT NULL CHECK(kind IN ('progress','checkin')),
  body text NOT NULL CHECK(char_length(body)<=600),
@@ -21,7 +30,7 @@ CREATE INDEX IF NOT EXISTS sf_square_author ON public.studyflow_square_posts(use
 CREATE TABLE IF NOT EXISTS public.studyflow_square_comments (
  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
  post_id bigint NOT NULL REFERENCES public.studyflow_square_posts(id) ON DELETE CASCADE,
- user_id varchar(64) NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+ user_id %1$s NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
  request_id uuid NOT NULL,
  body text NOT NULL CHECK(char_length(body)<=200),
  nickname text NOT NULL CHECK(char_length(nickname) BETWEEN 1 AND 24),
@@ -33,17 +42,17 @@ CREATE INDEX IF NOT EXISTS sf_square_comments ON public.studyflow_square_comment
 CREATE INDEX IF NOT EXISTS sf_square_comments_author ON public.studyflow_square_comments(user_id,created_at DESC);
 CREATE TABLE IF NOT EXISTS public.studyflow_square_likes (
  post_id bigint NOT NULL REFERENCES public.studyflow_square_posts(id) ON DELETE CASCADE,
- user_id varchar(64) NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+ user_id %1$s NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
  created_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(post_id,user_id)
 );
 CREATE TABLE IF NOT EXISTS public.studyflow_square_blocks (
- user_id varchar(64) NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
- blocked_id varchar(64) NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+ user_id %1$s NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+ blocked_id %1$s NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
  created_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(user_id,blocked_id), CHECK(user_id<>blocked_id)
 );
 CREATE TABLE IF NOT EXISTS public.studyflow_square_reports (
  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
- user_id varchar(64) NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+ user_id %1$s NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
  post_id bigint REFERENCES public.studyflow_square_posts(id) ON DELETE CASCADE,
  comment_id bigint REFERENCES public.studyflow_square_comments(id) ON DELETE CASCADE,
  reason text NOT NULL CHECK(reason IN ('广告骚扰','不当内容','泄露隐私','其他')),
@@ -51,6 +60,8 @@ CREATE TABLE IF NOT EXISTS public.studyflow_square_reports (
  created_at timestamptz NOT NULL DEFAULT now(),
  CHECK((post_id IS NOT NULL)<>(comment_id IS NOT NULL)), UNIQUE(user_id,post_id), UNIQUE(user_id,comment_id)
 );
+$tables$,user_id_type);
+END $schema$;
 -- No direct table REST access. One narrowly scoped RPC checks JWT role + UID.
 -- CloudBase may route RPC even without EXECUTE privileges: body checks are required.
 ALTER TABLE public.studyflow_square_posts ENABLE ROW LEVEL SECURITY;
@@ -64,15 +75,16 @@ REVOKE ALL ON public.studyflow_square_posts,public.studyflow_square_comments,
 CREATE OR REPLACE FUNCTION public.studyflow_square(p_action text,p_input jsonb DEFAULT '{}')
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE
- v_uid text:=auth.uid(); v_day date:=(now() AT TIME ZONE 'Asia/Shanghai')::date;
- v_id bigint; v_post bigint; v_before bigint; v_author text; v_kind text; v_body text;
+ v_uid auth.users.id%TYPE; v_day date:=(now() AT TIME ZONE 'Asia/Shanghai')::date;
+ v_id bigint; v_post bigint; v_before bigint; v_author auth.users.id%TYPE; v_kind text; v_body text;
  v_nick text; v_avatar text; v_metrics jsonb; v_request uuid; v_reason text;
  v_items jsonb; v_more boolean; v_checked boolean; v_total integer; v_streak integer:=0; v_cursor date;
 BEGIN
- IF auth.role() IS DISTINCT FROM 'authenticated' OR v_uid IS NULL OR
-    NOT EXISTS(SELECT 1 FROM auth.users WHERE id=v_uid) THEN
+ IF auth.role() IS DISTINCT FROM 'authenticated' OR auth.uid() IS NULL THEN
    RAISE EXCEPTION '请先登录学习账号' USING ERRCODE='42501';
  END IF;
+ SELECT id INTO v_uid FROM auth.users WHERE id::text=auth.uid()::text;
+ IF v_uid IS NULL THEN RAISE EXCEPTION '请先登录学习账号' USING ERRCODE='42501'; END IF;
  IF p_action IS NULL OR p_input IS NULL OR jsonb_typeof(p_input)<>'object' OR octet_length(p_input::text)>200000 THEN
    RAISE EXCEPTION '广场请求无效';
  END IF;
@@ -132,7 +144,7 @@ BEGIN
  ELSIF p_action='feed' THEN
    IF coalesce(p_input->>'filter','all') NOT IN ('all','checkin','mine') THEN RAISE EXCEPTION '动态筛选无效'; END IF;
    SELECT coalesce(jsonb_agg(item ORDER BY id DESC),'[]') INTO v_items FROM (
-     SELECT p.id,jsonb_build_object('id',p.id::text,'userId',p.user_id,'nickname',p.nickname,'avatar',p.avatar,
+     SELECT p.id,jsonb_build_object('id',p.id::text,'userId',p.user_id::text,'nickname',p.nickname,'avatar',p.avatar,
        'kind',p.kind,'body',p.body,'metrics',p.metrics,'day',p.checkin_day,'createdAt',p.created_at,'status',p.status,
        'likes',(SELECT count(*) FROM public.studyflow_square_likes l WHERE l.post_id=p.id),
        'liked',EXISTS(SELECT 1 FROM public.studyflow_square_likes l WHERE l.post_id=p.id AND l.user_id=v_uid),
@@ -157,7 +169,7 @@ BEGIN
    RETURN jsonb_build_object('ok',true,'items',v_items,'hasMore',v_more,'next',CASE WHEN v_more THEN v_items->19->>'id' END,
      'today',v_day,'checked',v_checked,'totalDays',v_total,'streak',v_streak);
  ELSIF p_action='blocked' THEN
-   SELECT coalesce(jsonb_agg(jsonb_build_object('userId',b.blocked_id,'nickname',coalesce((SELECT p.nickname FROM public.studyflow_square_posts p WHERE p.user_id=b.blocked_id ORDER BY p.id DESC LIMIT 1),'学习同学'))),'[]')
+   SELECT coalesce(jsonb_agg(jsonb_build_object('userId',b.blocked_id::text,'nickname',coalesce((SELECT p.nickname FROM public.studyflow_square_posts p WHERE p.user_id=b.blocked_id ORDER BY p.id DESC LIMIT 1),'学习同学'))),'[]')
    INTO v_items FROM public.studyflow_square_blocks b WHERE b.user_id=v_uid;
    RETURN jsonb_build_object('ok',true,'items',v_items);
  ELSIF p_action='block' THEN
@@ -216,7 +228,7 @@ BEGIN
    RETURN jsonb_build_object('ok',true,'id',v_id::text);
  ELSIF p_action='comments' THEN
    SELECT coalesce(jsonb_agg(item ORDER BY id DESC),'[]') INTO v_items FROM (
-     SELECT c.id,jsonb_build_object('id',c.id::text,'userId',c.user_id,'nickname',c.nickname,'avatar',c.avatar,'body',c.body,'createdAt',c.created_at) item
+     SELECT c.id,jsonb_build_object('id',c.id::text,'userId',c.user_id::text,'nickname',c.nickname,'avatar',c.avatar,'body',c.body,'createdAt',c.created_at) item
      FROM public.studyflow_square_comments c WHERE c.post_id=v_post AND c.status='published' AND (v_before IS NULL OR c.id<v_before)
        AND NOT EXISTS(SELECT 1 FROM public.studyflow_square_blocks b WHERE (b.user_id=v_uid AND b.blocked_id=c.user_id) OR (b.user_id=c.user_id AND b.blocked_id=v_uid))
        AND NOT EXISTS(SELECT 1 FROM public.studyflow_square_reports r WHERE r.user_id=v_uid AND r.comment_id=c.id)

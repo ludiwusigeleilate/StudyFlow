@@ -6,5 +6,5 @@ export default defineConfig(({mode})=>({
   plugins: [vue()],
   base: './',
   build: { outDir: 'dist', emptyOutDir: true },
-  server: { host: '127.0.0.1', port: 5173, strictPort: true },
+  server: { host: '127.0.0.1', port: 5173, strictPort: true, watch:{ignored:['**/.cache/**','**/test-results/**','**/release/**','**/android/.gradle/**']} },
 }));

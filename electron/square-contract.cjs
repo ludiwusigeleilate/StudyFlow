@@ -18,8 +18,6 @@ function normalizeSquareCommand(action,input={}){
  if(action==='comment')return {postId:id(input.postId),requestId:key(input.requestId),body:content(input.body,200),nickname:nickname(input.nickname),avatar:avatar(input.avatar)};
  if(action==='delete')return {target:input.target==='comment'?'comment':'post',id:id(input.id)};
  if(action==='report'){if(!['广告骚扰','不当内容','泄露隐私','其他'].includes(input.reason))throw Error('请选择举报原因');return {target:input.target==='comment'?'comment':'post',id:id(input.id),reason:input.reason};}
- if(action==='block'){if(!/^[-a-zA-Z0-9_]{3,64}$/.test(String(input.userId||''))||typeof input.blocked!=='boolean')throw Error('屏蔽对象无效');return {userId:input.userId,blocked:input.blocked};}
- if(action==='blocked')return {};
  throw Error('不支持的广场操作');
 }
 module.exports={normalizeSquareCommand};

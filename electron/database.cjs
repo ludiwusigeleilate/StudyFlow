@@ -29,7 +29,13 @@ function normalizeSnapshot(snapshot) {
     start: string(t.start, 5), end: string(t.end, 5), due: string(t.due, 10),
     learning:JSON.stringify({
       ...taskGrowthDetails(t),
+      ...(['learning','work','life'].includes(t.category)?{category:t.category}:{}),
+      ...(t.autoCompletedByFocus===true?{autoCompletedByFocus:true}:{}),
+      ...(['pending','paused','skipped','done'].includes(t.status)?{status:t.status}:{}),
+      ...(Array.isArray(t.scheduleBlocks)?{scheduleBlocks:t.scheduleBlocks.slice(0,30).map(b=>({id:string(b.id,80),date:string(b.date,10),start:string(b.start,5),end:string(b.end,5)}))}:{}),
       ...(Number.isSafeInteger(t.reviewNoteId)&&t.reviewNoteId>0?{reviewNoteId:t.reviewNoteId}:{}),
+      ...(Array.isArray(t.dependsOn)?{dependsOn:[...new Set(t.dependsOn.filter(id=>Number.isSafeInteger(id)&&id>0))].slice(0,30)}:{}),...(typeof t.deadline==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(t.deadline)?{deadline:t.deadline}:{}),...(Number.isInteger(t.remainingMinutes)&&t.remainingMinutes>=0&&t.remainingMinutes<=600?{remainingMinutes:t.remainingMinutes}:{}),...(typeof t.completionCriteria==='string'?{completionCriteria:string(t.completionCriteria,500)}:{}),
+      ...(t.locked===true?{locked:true}:{}),
       ...(typeof t.description==='string'&&t.description.trim()?{description:string(t.description,4000)}:{}),
       ...(Array.isArray(t.checklist)&&t.checklist.length?{checklist:t.checklist.slice(0,20).filter(s=>s&&typeof s.title==='string'&&s.title.trim()).map((s,i)=>({id:typeof s.id==='string'&&/^[a-zA-Z0-9_-]{1,64}$/.test(s.id)?s.id:`step-${i}`,title:string(s.title,120),done:s.done===true}))}:{}),
     }),
@@ -42,14 +48,20 @@ function normalizeSnapshot(snapshot) {
     reviewCount: Math.max(0,Math.min(10000,Math.floor(number(n.reviewCount)))),
     learning:JSON.stringify({...(n.attachments!==undefined?{attachments:cleanAttachments(n.attachments)}:{}),...(typeof n.knowledgePoint==='string'?{knowledgePoint:string(n.knowledgePoint,120)}:{}),
       ...(['again','hard','ok','easy'].includes(n.reviewLevel)?{reviewLevel:n.reviewLevel}:{}),
+      ...(Number.isInteger(n.intervalDays)&&n.intervalDays>0?{intervalDays:Math.min(365,n.intervalDays)}:{}),...(Number.isFinite(n.easeFactor)?{easeFactor:Math.max(1.3,Math.min(3,n.easeFactor))}:{}),
       ...(Array.isArray(n.reviewHistory)?{reviewHistory:n.reviewHistory.slice(-120).filter(r=>DATE.test(r?.date)&&['again','hard','ok','easy'].includes(r?.level)).map(r=>({date:r.date,level:r.level}))}:{}),
     }),
   }));
-  const sessions = snapshot.sessions.map((s, position) => ({
-    id: identifier(s.id), position,
-    taskId: s.taskId == null ? null : identifier(s.taskId), subject: string(s.subject, 32),
-    date: string(s.date, 10), minutes: Math.max(0, Math.round(number(s.minutes))),
-  }));
+  const sessions = snapshot.sessions.map((s, position) => {
+    const minutes=Math.max(0,Math.round(number(s.minutes)));
+    const progress=Number(s.taskProgressMinutes);
+    return {
+      id: identifier(s.id), position,
+      taskId: s.taskId == null ? null : identifier(s.taskId), subject: string(s.subject, 32),
+      date: string(s.date, 10), minutes,
+      taskProgressMinutes:Number.isInteger(progress)&&progress>=0?Math.min(minutes,progress):null,
+    };
+  });
   const checkins = [...new Set(snapshot.checkins.filter(d => typeof d === 'string' && DATE.test(d)))];
   const { tasks: _tasks, notes: _notes, sessions: _sessions, checkins: _checkins, ...ui } = snapshot;
   return { tasks, notes, sessions, checkins, ui };
@@ -58,10 +70,10 @@ function normalizeSnapshot(snapshot) {
 function openStudyDatabase(file) {
   const db = new DatabaseSync(file, { timeout: 5000 });
   const schemaVersion=db.prepare('PRAGMA user_version').get().user_version;
-  if(schemaVersion>3){db.close();throw new Error('数据库来自较新版本，请升级 StudyFlow，防止覆盖数据');}
-  if(schemaVersion>0&&schemaVersion<3&&file!==':memory:'&&fs.existsSync(file)){
+  if(schemaVersion>4){db.close();throw new Error('数据库来自较新版本，请升级 StudyFlow，防止覆盖数据');}
+  if(schemaVersion>0&&schemaVersion<4&&file!==':memory:'&&fs.existsSync(file)){
     // Include WAL content in an independent SQLite copy before any DDL.
-    try{db.prepare('VACUUM INTO ?').run(`${file}.pre-v3-${Date.now()}.sqlite`);}
+    try{db.prepare('VACUUM INTO ?').run(`${file}.pre-v4-${Date.now()}.sqlite`);}
     catch(error){db.close();throw new Error(`迁移前备份失败：${error.message}`);}
   }
   db.exec(`
@@ -80,12 +92,15 @@ function openStudyDatabase(file) {
     );
     CREATE TABLE IF NOT EXISTS sessions (
       id TEXT PRIMARY KEY, position INTEGER NOT NULL, task_id TEXT, subject TEXT NOT NULL,
-      date TEXT NOT NULL, minutes INTEGER NOT NULL
+      date TEXT NOT NULL, minutes INTEGER NOT NULL, task_progress_minutes INTEGER
     );
     CREATE INDEX IF NOT EXISTS sessions_date_idx ON sessions(date);
     CREATE TABLE IF NOT EXISTS checkins (date TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS ui_state (
       id INTEGER PRIMARY KEY CHECK(id = 1), json TEXT NOT NULL, saved_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS agent_checkpoints (
+      thread_id TEXT PRIMARY KEY, json TEXT NOT NULL, updated_at TEXT NOT NULL
     );
   `);
 
@@ -103,9 +118,19 @@ function openStudyDatabase(file) {
     }catch(error){db.exec('ROLLBACK');db.close();throw error;}
   }
 
+  if(schemaVersion<4){
+    db.exec('BEGIN IMMEDIATE');
+    try{
+      const columns=new Set(db.prepare('PRAGMA table_info(sessions)').all().map(col=>col.name));
+      if(!columns.has('task_progress_minutes'))db.exec('ALTER TABLE sessions ADD COLUMN task_progress_minutes INTEGER');
+      db.exec('PRAGMA user_version = 4');
+      db.exec('COMMIT');
+    }catch(error){db.exec('ROLLBACK');db.close();throw error;}
+  }
+
   const insertTask = db.prepare('INSERT INTO tasks (id,position,title,subject,minutes,done,actual,priority,start,end,due,learning_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
   const insertNote = db.prepare('INSERT INTO notes (id,position,type,subject,title,content,reason,tags,reviewed,updated,next_review,review_count,learning_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)');
-  const insertSession = db.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?)');
+  const insertSession = db.prepare('INSERT INTO sessions (id,position,task_id,subject,date,minutes,task_progress_minutes) VALUES (?, ?, ?, ?, ?, ?, ?)');
   const insertCheckin = db.prepare('INSERT INTO checkins(date) VALUES (?)');
   const updateUi = db.prepare('INSERT OR REPLACE INTO ui_state(id,json,saved_at) VALUES (1,?,?)');
   let lastCollections = null;
@@ -120,6 +145,25 @@ function openStudyDatabase(file) {
     db.prepare('INSERT OR REPLACE INTO sync_state(id,json) VALUES (1,?)').run(JSON.stringify(next));
     return next;
   }
+  const checkpointThread=id=>{
+    const value=String(id||'');
+    if(!/^[a-zA-Z0-9_-]{1,100}$/.test(value)||['__proto__','constructor','prototype'].includes(value))throw new Error('智能体检查点标识无效');
+    return value;
+  };
+  function getAgentCheckpoint(threadId){
+    const row=db.prepare('SELECT json FROM agent_checkpoints WHERE thread_id=?').get(checkpointThread(threadId));
+    return row?JSON.parse(row.json):null;
+  }
+  function putAgentCheckpoint(threadId,record){
+    const id=checkpointThread(threadId),json=JSON.stringify(record);
+    if(!record||typeof record.updatedAt!=='string'||!Array.isArray(record.tuples)||json.length>1_000_000)throw new Error('智能体检查点内容无效或超出限制');
+    db.prepare('INSERT OR REPLACE INTO agent_checkpoints(thread_id,json,updated_at) VALUES(?,?,?)').run(id,json,record.updatedAt);
+    return {ok:true};
+  }
+  function listAgentCheckpoints(){
+    return db.prepare('SELECT thread_id,json FROM agent_checkpoints ORDER BY updated_at DESC').all().map(row=>({threadId:row.thread_id,...JSON.parse(row.json)}));
+  }
+  function deleteAgentCheckpoint(threadId){db.prepare('DELETE FROM agent_checkpoints WHERE thread_id=?').run(checkpointThread(threadId));return {ok:true};}
 
   function saveState(snapshot, syncResult=null) {
     const safe = normalizeSnapshot(snapshot);
@@ -133,7 +177,7 @@ function openStudyDatabase(file) {
         db.exec('DELETE FROM tasks; DELETE FROM notes; DELETE FROM sessions; DELETE FROM checkins;');
         for (const t of safe.tasks) insertTask.run(t.id,t.position,t.title,t.subject,t.minutes,t.done,t.actual,t.priority,t.start,t.end,t.due,t.learning);
         for (const n of safe.notes) insertNote.run(n.id,n.position,n.type,n.subject,n.title,n.content,n.reason,n.tags,n.reviewed,n.updated,n.nextReview,n.reviewCount,n.learning);
-        for (const s of safe.sessions) insertSession.run(s.id,s.position,s.taskId,s.subject,s.date,s.minutes);
+        for (const s of safe.sessions) insertSession.run(s.id,s.position,s.taskId,s.subject,s.date,s.minutes,s.taskProgressMinutes);
         for (const day of safe.checkins) insertCheckin.run(day);
       }
       updateUi.run(uiJSON, new Date().toISOString());
@@ -169,6 +213,7 @@ function openStudyDatabase(file) {
     }));
     const sessions = db.prepare('SELECT * FROM sessions ORDER BY position').all().map(s => ({
       id:Number(s.id),taskId:s.task_id==null?null:Number(s.task_id),subject:s.subject,date:s.date,minutes:s.minutes,
+      ...(s.task_progress_minutes==null?{}:{taskProgressMinutes:s.task_progress_minutes}),
     }));
     const checkins = db.prepare('SELECT date FROM checkins ORDER BY date').all().map(x=>x.date);
     return { ...ui, tasks, notes, sessions, checkins };
@@ -176,6 +221,7 @@ function openStudyDatabase(file) {
 
   const initial=loadState();lastCloud=initial?JSON.stringify(contentOf(initial)):null;
   return { saveState, loadState, readSyncState, patchSyncState,
+    getAgentCheckpoint,putAgentCheckpoint,listAgentCheckpoints,deleteAgentCheckpoint,
     saveSyncResult:(snapshot,base,pending,at)=>saveState(snapshot,{base,pending,at}),close:()=>db.close() };
 }
 

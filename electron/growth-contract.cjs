@@ -35,7 +35,15 @@ function cleanTimetable(value){
  return {windows:unique(value.windows.map(w=>{
   if(!['study','busy'].includes(w.kind)||!Array.isArray(w.weekdays)||!w.weekdays.length||w.weekdays.some(d=>!Number.isInteger(d)||d<0||d>6))bad('请选择时段类型和星期');
   const a=minute(w.start),b=minute(w.end);if(a===null||b===null||b-a<5)bad('时段结束需晚于开始，至少 5 分钟');
-  return {id:key(w.id),label:string(w.label,40,'时段名称'),kind:w.kind,weekdays:[...new Set(w.weekdays)].sort(),start:w.start,end:w.end};
+  const pattern=w.weekPattern||'weekly';
+  if(!['weekly','odd','even'].includes(pattern))bad('请选择每周、单周或双周');
+  const recurrence={};
+  if(pattern!=='weekly'){
+   const termStart=date(w.termStart),termEnd=date(w.termEnd);
+   if(new Date(termStart+'T12:00:00Z').getUTCDay()!==1||termEnd<termStart)bad('单双周需要第一周周一与有效的学期结束日期');
+   Object.assign(recurrence,{weekPattern:pattern,termStart,termEnd});
+  }
+  return {id:key(w.id),label:string(w.label,40,'时段名称'),kind:w.kind,weekdays:[...new Set(w.weekdays)].sort(),start:w.start,end:w.end,...recurrence};
  }))};
 }
 function photoDimensions(data){
@@ -78,6 +86,7 @@ function taskGrowthDetails(t){
  const out={};
  for(const name of ['goalId','examId'])if(Number.isSafeInteger(t[name])&&t[name]>0)out[name]=t[name];
  for(const name of ['chapterId','lossId','reviewWeek','reviewAction'])if(typeof t[name]==='string'&&/^[A-Za-z0-9_-]{1,64}$/.test(t[name]))out[name]=t[name];
+ if(typeof t.seriesId==='string'&&/^series-[\w-]{1,100}$/.test(t.seriesId)&&Number.isInteger(t.seriesIndex)&&t.seriesIndex>=0&&['daily','weekdays','weekly'].includes(t.seriesRule)){out.seriesId=t.seriesId;out.seriesIndex=t.seriesIndex;out.seriesRule=t.seriesRule;}
  if(t.planningOrigin==='ai')out.planningOrigin='ai';
  return out;
 }

@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+import {createMobileBridge} from '../src/mobile/bridge.mjs';
+const configuration={provider:'postgres',url:'http://192.0.2.1'};
+const stored=new Map([['cloud-connection',{provider:'supabase',url:'https://abcdefghijklmnopqrst.supabase.co',anonKey:'sb_publishable_test_client_key_1234567890'}]]);
+const storage={get:async key=>stored.get(key)||null,set:async(key,value)=>stored.set(key,value),remove:async key=>stored.delete(key),secureGet:async()=>null,secureSet:async()=>{}};
+const bridge=await createMobileBridge({storage,configuration,fixedConfiguration:true,setTimer:()=>0,clearTimer:()=>{}});
+const status=await bridge.cloudStatus();assert.equal(status.provider,'postgres');assert.equal(status.connection.url,configuration.url);
+assert.equal((await bridge.configureCloud({provider:'supabase'})).ok,false);
+assert.equal((await bridge.configureCloud({provider:'postgres',url:'https://other.example.com'})).ok,false);
+assert(stored.has('cloud-connection'),'old preferences are retained without being used');
+console.log('PASS fixed cloud: bundled server overrides old preference, switches rejected, old data retained');

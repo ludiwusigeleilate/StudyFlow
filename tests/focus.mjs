@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { appendSegment, checkpointFocus, emptyFocus, finishFocus, focusElapsedSeconds, minutesByLocalDay, normalizeFocus, pauseFocus, restoreFocus, startFocus } from '../src/lib/focus-core.mjs';
+import { appendSegment, checkpointFocus, emptyFocus, finishFocus, focusElapsedSeconds, focusTargetSeconds, minutesByLocalDay, normalizeFocus, pauseFocus, restoreFocus, startFocus } from '../src/lib/focus-core.mjs';
 
 const base = new Date(2026, 9, 11, 9, 0, 0).getTime();
 const idle = emptyFocus(7,'408','stopwatch');
@@ -33,6 +33,8 @@ assert.equal(normalizeFocus({taskId:7,mode:'evil',status:'running',activeStart:'
 const overlap=normalizeFocus({taskId:7,status:'paused',segments:[[base,base+60_000],[base+30_000,base+90_000]]});
 assert.equal(focusElapsedSeconds(overlap),90,'overlapping imported intervals cannot double-count');
 assert.equal(focusElapsedSeconds(startFocus(emptyFocus(7,'408','pomodoro'),base),base+1_500_000),1500,'25-minute pomodoro threshold');
+assert.equal(focusTargetSeconds(emptyFocus(7,'408','task-countdown'), { id: 7, minutes: 150, actual: 147, done: false }), 180, 'task countdown uses exact remaining minutes below five');
+assert.equal(focusTargetSeconds(emptyFocus(7,'408','task-countdown'), { id: 7, minutes: 150, actual: 150, done: false }), null, 'exhausted task cannot start another countdown');
 console.log('PASS V5: elapsed time, pause/resume, checkpoints, interrupted restore and midnight allocation');
 
 const free=emptyFocus(null,'英语','stopwatch',true);
@@ -44,3 +46,13 @@ assert.equal(finishFocus(freeRestored,base+70_000).minutes[0].minutes,1);
 assert.equal(finishFocus(freeRestored,base+70_000).draft.free,true);
 assert.equal(startFocus(emptyFocus(),base).status,'idle','missing subject is not silently counted');
 console.log('PASS free focus: no dummy task, subject preserved, checkpoint/restart and finish');
+
+assert.equal(normalizeFocus(emptyFocus(7,'408'),[]).taskId,null,'deleted idle selection must be cleared');
+assert.equal(normalizeFocus(emptyFocus(7,'408'),[{id:8,subject:'英语',done:false}]).taskId,8,'idle selection follows remaining task');
+assert.equal(normalizeFocus(paused,[]).taskId,7,'unfinished time survives deletion of its task');
+const {removeFocusSession}=await import('../src/lib/focus-core.mjs');
+const history={tasks:[{id:7,actual:90}],sessions:[{id:1,taskId:7,minutes:25},{id:2,taskId:7,minutes:30}]};
+const removed=removeFocusSession(history,1);
+assert.equal(removed.tasks[0].actual,65);assert.equal(removed.sessions.length,1);
+assert.equal(history.tasks[0].actual,90,'history deletion is immutable');
+assert.equal(removeFocusSession({...history,tasks:[]},1).sessions.length,1,'orphan records can be removed');

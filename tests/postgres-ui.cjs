@@ -1,0 +1,35 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),http=require('node:http');
+const {chromium}=require('playwright'),root=path.resolve(__dirname,'../dist');
+const server=http.createServer((req,res)=>{const part=new URL(req.url,'http://local').pathname,target=path.resolve(root,'.'+(part==='/'?'/index.html':part));if(!target.startsWith(root+path.sep)){res.writeHead(403);res.end();return;}try{res.setHeader('Content-Type',({'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.png':'image/png'})[path.extname(target)]||'application/octet-stream');res.end(fs.readFileSync(target));}catch{res.writeHead(404);res.end();}});
+(async()=>{let browser;try{
+ await new Promise(r=>server.listen(0,'127.0.0.1',r));browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_EXECUTABLE_PATH||undefined});
+ for(const mobile of [false,true]){
+  const context=await browser.newContext({viewport:{width:mobile?390:1360,height:900},isMobile:mobile,hasTouch:mobile});
+  await context.addInitScript(require('./ui-fixture.cjs'));
+  await context.addInitScript(isMobile=>{
+   if(isMobile)window.studyflowDesktop.platform='mobile';
+   const load=window.studyflowDesktop.loadData;window.studyflowDesktop.loadData=async()=>{const result=await load();result.data.page='account';return result;};
+   window.__server={};window.studyflowDesktop.cloudStatus=async()=>({provider:'postgres',configured:true,managed:true,user:null,connection:{url:'http://192.0.2.1'},capabilities:{emailConfirmation:'none',passwordRecovery:'email-link',passwordManagement:false,accountDeletion:false}});
+   window.studyflowDesktop.configureCloud=async value=>{window.__server.config=value;return {ok:false,error:'模拟停止保存以保持当前测试页面'};};
+   window.studyflowDesktop.cloudSignUp=async value=>{window.__server.signup=value;return {ok:false,error:'模拟停止注册以保持当前测试页面'};};
+   window.studyflowDesktop.cloudRecoveryCode=async value=>{window.__server.recovery=value;return {ok:true,message:'如果邮箱已注册，已请求发送重置邮件'};};
+  },mobile);
+  const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto(`http://127.0.0.1:${server.address().port}/`);const guide=page.getByRole('dialog',{name:'互动使用指引'});if(await guide.isVisible().catch(()=>false))await guide.getByRole('button',{name:'不再提示'}).click();if(mobile){await page.getByRole('navigation',{name:'手机学习导航'}).getByRole('button',{name:'我的',exact:true}).click();await page.getByRole('button',{name:/账号与同步/}).click();}await page.getByRole('heading',{name:'账号中心',exact:true}).waitFor();
+  assert.equal(await page.getByText('云端连接需要 VPN，本地学习可离线使用',{exact:true}).count(),0);
+  await page.getByText('使用内置学习服务器',{exact:true}).waitFor();
+  await page.locator('.account-connection>summary').click();
+  assert.equal(await page.getByLabel('云端连接方式',{exact:true}).count(),0);
+  assert.equal(await page.getByLabel('学习服务器地址',{exact:true}).count(),0);
+  assert.equal(await page.getByLabel('Supabase 客户端公钥',{exact:true}).count(),0);
+  assert.equal(await page.getByRole('button',{name:'保存连接设置',exact:true}).count(),0);
+  assert((await page.locator('.account-connection').innerText()).includes('http://192.0.2.1'));
+  assert.equal(await page.evaluate(()=>window.__server.config),undefined);
+  await page.getByRole('button',{name:'注册',exact:true}).click();assert.equal(await page.getByLabel('邮箱验证码',{exact:true}).count(),0);
+  await page.getByLabel('邮箱',{exact:true}).fill('test@example.com');await page.getByLabel('密码',{exact:true}).fill('testing-password');await page.getByLabel('确认密码',{exact:true}).fill('testing-password');await page.getByRole('button',{name:'注册账号',exact:true}).click();await page.waitForFunction(()=>!!window.__server.signup);
+  assert.equal(await page.evaluate(()=>window.__server.signup.verificationCode),undefined);
+  await page.getByRole('button',{name:'忘记密码',exact:true}).click();await page.getByLabel('注册邮箱',{exact:true}).fill('test@example.com');await page.getByRole('button',{name:'发送重置密码邮件',exact:true}).click();await page.waitForFunction(()=>!!window.__server.recovery);
+  assert(await page.locator('.content-container').evaluate(el=>el.scrollWidth<=el.clientWidth+1));assert.deepEqual(errors,[]);await context.close();
+ }
+ console.log('PASS PostgreSQL account UI: desktop/mobile server URL, no DB credentials, direct signup, reset mail and domestic connection notice');
+}finally{await browser?.close();await new Promise(r=>server.close(r));}})().catch(e=>{console.error(e);process.exitCode=1;});

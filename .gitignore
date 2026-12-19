@@ -1,7 +1,7 @@
 node_modules/
 dist/
 release/
-.cache/electron-builder/
+.cache/
 *.log
 .DS_Store
 
@@ -38,3 +38,17 @@ ios/DerivedData/
 *.jks
 *.keystore
 *.mobileprovision
+
+# Server credentials and private TLS keys must stay on the server.
+server/.env
+server/.env.*
+!server/.env.example
+server/*.pem
+
+# Local runtime cache and temporary browser profiles
+/node-compile-cache/
+/studyflow-widget-native-*/
+/core-js-banners
+/hsperfdata_*/
+/jiti/
+/electron-download-*/

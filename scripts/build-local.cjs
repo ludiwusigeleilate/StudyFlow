@@ -11,6 +11,7 @@ function runLocalBuild(run,{installBrowser=false,log=console.log}={}){
     ['Desktop and mobile interface tests',['run','test:local:ui']],
     ['Native desktop widget',['run','test:widget:desktop']],
     ['Build Windows installer',['run','build:win']],
+    ['Check packaged application',['run','test:packaged']],
   ];
   for(const [label,args] of steps){
     log(`\n[StudyFlow] ${label}`);

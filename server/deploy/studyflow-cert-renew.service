@@ -1,0 +1,8 @@
+[Unit]
+Description=Renew StudyFlow public IP HTTPS certificate
+After=network-online.target nginx.service
+
+[Service]
+Type=oneshot
+Environment=PATH=/opt/certbot/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/env certbot renew --cert-name studyflow-ip --quiet --deploy-hook "systemctl reload nginx"

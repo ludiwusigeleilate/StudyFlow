@@ -6,6 +6,10 @@ const DEFAULT = Object.freeze({
   autoStart: false,
   taskTitles: [],
   taskSchedule: [],
+  taskReminders: [],
+  taskReminderFired: [],
+  events: [],
+  eventReminderFired: [],
   lastFiredDate: '',
 });
 
@@ -25,7 +29,11 @@ function normalizeReminder(input = {}, previous = DEFAULT) {
     autoStart: typeof data.autoStart === 'boolean' ? data.autoStart : previous.autoStart,
     taskTitles: titles.filter(t => typeof t === 'string').slice(0, 32).map(t => t.slice(0, 80)),
     taskSchedule: schedule.filter(t => t && typeof t === 'object' && typeof t.title === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(t.due))
-      .slice(0, 500).map(t => ({ due: t.due, title: t.title.slice(0, 80) })),
+      .slice(0, 500).map(t => ({ id:Number.isSafeInteger(t.id)?t.id:null, due: t.due, start:validTime(t.start)?t.start:'', done:t.done===true, title: t.title.slice(0, 80) })),
+    taskReminders: (Array.isArray(data.taskReminders)?data.taskReminders:previous.taskReminders||[]).filter(r=>r&&Number.isSafeInteger(r.taskId)&&r.taskId>0&&Number.isInteger(r.minutesBefore)&&r.minutesBefore>=0&&r.minutesBefore<=1440).slice(0,100).map(r=>({taskId:r.taskId,minutesBefore:r.minutesBefore})),
+    taskReminderFired: (Array.isArray(previous.taskReminderFired)?previous.taskReminderFired:[]).filter(key=>typeof key==='string').slice(-200),
+    events: (Array.isArray(data.events)?data.events:previous.events||[]).filter(e=>e&&typeof e.id==='string'&&typeof e.title==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(e.date)&&validTime(e.time)&&Number.isInteger(e.minutesBefore)&&e.minutesBefore>=0&&e.minutesBefore<=120).slice(0,5000).map(e=>({id:e.id.slice(0,80),title:e.title.slice(0,120),date:e.date,time:e.time,minutesBefore:e.minutesBefore,sound:e.sound!==false,done:e.done===true})),
+    eventReminderFired: (Array.isArray(previous.eventReminderFired)?previous.eventReminderFired:[]).filter(key=>typeof key==='string').slice(-500),
     lastFiredDate: typeof previous.lastFiredDate === 'string' ? previous.lastFiredDate : '',
   };
 }
@@ -54,3 +62,24 @@ function dueTitles(settings, date) {
 }
 
 module.exports = { DEFAULT, validTime, normalizeReminder, localDateKey, shouldFireReminder, reminderText, dueTitles };
+
+function dueTaskReminders(settings,now=new Date()){
+ if(!settings.enabled)return [];
+ return (settings.taskReminders||[]).flatMap(reminder=>{
+  const task=(settings.taskSchedule||[]).find(task=>task.id===reminder.taskId&&!task.done);
+  if(!task||!validTime(task.start))return [];
+  const start=new Date(`${task.due}T${task.start}:00`).getTime(),at=start-reminder.minutesBefore*60000,key=`${task.id}:${start}:${reminder.minutesBefore}`;
+  if(!Number.isFinite(at)||at>now.getTime()||now.getTime()-at>60000||(settings.taskReminderFired||[]).includes(key))return [];
+  return [{key,title:task.title}];
+ });
+}
+module.exports.dueTaskReminders=dueTaskReminders;
+function dueEventReminders(settings,now=new Date()){
+ return (settings.events||[]).flatMap(event=>{
+  if(event.done)return [];
+  const at=new Date(`${event.date}T${event.time}:00`).getTime()-event.minutesBefore*60000,key=`${event.id}:${at}`;
+  if(!Number.isFinite(at)||at>now.getTime()||now.getTime()-at>60000||(settings.eventReminderFired||[]).includes(key))return [];
+  return [{key,title:event.title,sound:event.sound}];
+ });
+}
+module.exports.dueEventReminders=dueEventReminders;

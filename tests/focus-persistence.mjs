@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { checkpointFocus, emptyFocus, restoreFocus, startFocus, finishFocus } from '../src/lib/focus-core.mjs';
+import {applyTaskFocusMinutes,taskProgressMinutes} from '../src/lib/task-progress.mjs';
 
 const require = createRequire(import.meta.url);
 const {openStudyDatabase}=require('../electron/database.cjs');
@@ -23,9 +24,13 @@ try {
   assert.equal(recovered.status,'paused','reopened timer pauses safely');
   const result=finishFocus(recovered,base+3600_000);
   assert.equal(result.minutes.reduce((sum,s)=>sum+s.minutes,0),1,'only the saved 61 seconds become study history');
-  const sessions=result.minutes.map((s,i)=>({id:900+i,taskId:44,subject:'408',date:s.date,minutes:s.minutes}));
-  db.saveState({...loaded,sessions,focusDraft:result.draft});
+  const focusedTask=applyTaskFocusMinutes(task,result.minutes.reduce((sum,entry)=>sum+entry.minutes,0));
+  const sessions=result.minutes.map((s,i)=>({id:900+i,taskId:44,subject:'408',date:s.date,minutes:s.minutes,taskProgressMinutes:taskProgressMinutes(task,s.minutes)}));
+  db.saveState({...loaded,tasks:[focusedTask],sessions,focusDraft:result.draft});
   assert.equal(db.loadState().sessions[0].minutes,1,'finalized focus session persists in SQLite');
+  assert.equal(db.loadState().sessions[0].taskProgressMinutes,1,'session progress credit survives SQLite reopen');
+  assert.equal(db.loadState().tasks[0].actual,1,'task actual focus survives SQLite reopen');
+  assert.equal(db.loadState().tasks[0].remainingMinutes,59,'task remaining time survives SQLite reopen');
   const freeDraft=checkpointFocus(startFocus(emptyFocus(null,'英语','stopwatch',true),base),base+61_000);
   db.saveState({...db.loadState(),focusDraft:freeDraft});db.close();db=openStudyDatabase(file);
   const freeLoaded=db.loadState();const freeRecovered=restoreFocus(freeLoaded.focusDraft,freeLoaded.tasks);
@@ -34,7 +39,7 @@ try {
   const freeSessions=freeFinished.minutes.map((entry,i)=>({id:950+i,taskId:null,subject:'英语',...entry}));
   db.saveState({...freeLoaded,sessions:[...freeLoaded.sessions,...freeSessions],focusDraft:freeFinished.draft});
   assert.equal(db.loadState().sessions.at(-1).taskId,null);assert.equal(db.loadState().sessions.at(-1).subject,'英语');
-  assert.equal(db.loadState().tasks[0].actual,0,'free focus must not increase an unrelated task');
+  assert.equal(db.loadState().tasks[0].actual,1,'free focus must not increase an unrelated task');
   db.close();
   console.log('PASS V5 SQLite focus checkpoint, crash recovery and session finalization');
 } finally { fs.rmSync(dir,{recursive:true,force:true}); }

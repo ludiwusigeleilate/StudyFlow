@@ -17,12 +17,12 @@ const server=http.createServer((req,res)=>{
    if(!initial.tasks.some(t=>t.id===11))initial.tasks.push({...initial.tasks[1],id:11,title:'待调整数学章节',subject:'数学',minutes:90}, {...initial.tasks[1],id:12,title:'已经开始的任务',actual:10}, {...initial.tasks[1],id:13,title:'固定逾期课',start:'08:00',end:'08:45'});
    localStorage.setItem('studyflow-ui-fixture',JSON.stringify(initial));
    window.studyflowDesktop.saveData(initial);
-   const load=window.studyflowDesktop.loadData;window.studyflowDesktop.loadData=async()=>{const r=await load();r.data.page='plan';r.data.theme=${JSON.stringify(theme)};return r;};
+   const load=window.studyflowDesktop.loadData;window.studyflowDesktop.loadData=async()=>{const r=await load();r.data.page='plan';r.data.settings.onboardingVersion=2;r.data.theme=${JSON.stringify(theme)};return r;};
    ${mobile?"window.studyflowDesktop.platform='mobile';":''}
    window.studyflowDesktop.workspaceCheckpoint=async()=>window.__ui.failCheckpoint?{ok:false}:{ok:true};
   `});
   const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
-  await page.goto(`http://127.0.0.1:${server.address().port}/`);await page.getByRole('heading',{name:'学习计划',exact:true}).waitFor();
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);if(mobile)await page.getByRole('navigation',{name:'手机学习导航'}).getByRole('button',{name:'计划',exact:true}).tap();await page.getByRole('heading',{name:'计划与日历',exact:true}).waitFor();
   await page.locator('.plan-tools>summary').click();const recovery=page.locator('.overdue-recovery');
   const date=await page.evaluate(()=>{const d=new Date();d.setDate(d.getDate()+1);return d.toLocaleDateString('sv-SE');});
   await recovery.getByLabel('每日时间缓冲',{exact:true}).selectOption('20');
@@ -59,7 +59,7 @@ const server=http.createServer((req,res)=>{
   await recovery.getByRole('button',{name:'确认逾期调整',exact:true}).click();await recovery.getByRole('alert').filter({hasText:'备份'}).waitFor();
   await page.evaluate(()=>{window.__ui.failCheckpoint=false;});await recovery.getByRole('button',{name:'确认逾期调整',exact:true}).click();
   await page.waitForFunction(()=>!!window.__ui.get().tasks.find(t=>t.id===11).start);
-  await page.reload();await page.getByRole('heading',{name:'学习计划',exact:true}).waitFor();
+  await page.reload();if(mobile)await page.getByRole('navigation',{name:'手机学习导航'}).getByRole('button',{name:'计划',exact:true}).tap();await page.getByRole('heading',{name:'计划与日历',exact:true}).waitFor();
   assert.equal(await page.evaluate(()=>window.__ui.get().settings.planningBufferPercent),20);assert.deepEqual(errors,[]);
   await context.close();
  }

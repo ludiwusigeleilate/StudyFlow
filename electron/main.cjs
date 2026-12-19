@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, screen, ipcMain, Notification, Tray, Menu, dialog, safeStorage, net, powerMonitor } = require('electron');
+const { app, BrowserWindow, screen, ipcMain, Notification, Tray, Menu, dialog, safeStorage, net, powerMonitor, shell } = require('electron');
 const path = require('node:path');
 const { fileURLToPath } = require('node:url');
 const fs = require('node:fs');
@@ -7,19 +7,19 @@ const { openStudyDatabase } = require('./database.cjs');
 const { createWorkspaceStore } = require('./workspaces.cjs');
 const { createAIService } = require('./ai-service.cjs');
 const { createAIKeyVault } = require('./ai-key-vault.cjs');
-const { createCloudBaseService } = require('./cloudbase-service.cjs');
+const { createCloudService } = require('./cloud-service.cjs');
 const {createUpdateService}=require('./update-service.cjs');
 const {createSyncEngine}=require('./sync-engine.cjs');
 const {autoUpdater}=require('electron-updater');
 const { createSecureSessionStore } = require('./secure-session.cjs');
 const { readPublicCloudConfig } = require('./public-cloud-config.cjs');
-const { cloudConfigPath } = require('./portable-config.cjs');
 const {
-  DEFAULT, normalizeReminder, localDateKey, shouldFireReminder, reminderText, dueTitles,
+  DEFAULT, normalizeReminder, localDateKey, shouldFireReminder, reminderText, dueTitles, dueTaskReminders, dueEventReminders,
 } = require('./reminder-core.cjs');
 
 const {createDesktopWidget}=require('./desktop-widget.cjs');
 let desktopWidget;
+const searchedReferenceURLs=new Set();
 const isDev = process.argv.includes('--studyflow-dev');
 const devUrl = 'http://127.0.0.1:5173';
 let mainWindow;
@@ -41,26 +41,18 @@ let networkInterval;
 let quitReady=false,quitTimer=null;
 // Electron's Chromium network stack honors Windows system proxy settings.
 // Keep the function lazy: net.fetch is only available after app.ready.
-const cloudService=createCloudBaseService({fetchImpl:(url,options)=>net.fetch(url,options),onSessionChanged:record=>{
+
+const cloudService=createCloudService({fetchImpl:(url,options)=>net.fetch(url,options),onSessionChanged:record=>{
   try{secureSessionStore?.save(record);}catch(error){console.warn('云端登录状态未能安全保存：',error.message);}
 }});
 
 function initializeCloudAccount(){
   secureSessionStore=createSecureSessionStore(path.join(app.getPath('userData'),'cloud-session.enc'),safeStorage);
   const stored=secureSessionStore.load();
-  const configPath=cloudConfigPath({development:isDev,sourceRoot:path.join(__dirname,'..'),
-    executablePath:process.execPath,portableExecutableDir:process.env?.PORTABLE_EXECUTABLE_DIR});
-  const bundledConfigPath=path.join(__dirname,'..','cloud','studyflow-cloud.json');
-  const publicConfig=readPublicCloudConfig(fs.existsSync(configPath)?configPath:bundledConfigPath);
+  // The publisher owns the connection; old device overrides must never change it.
+  const publicConfig=readPublicCloudConfig(path.join(__dirname,'..','cloud','studyflow-cloud.json'));
   cloudSetupError=publicConfig.error||'';
-  let selected=null;
-  if(publicConfig.configured){
-    selected=publicConfig.configuration;
-    cloudService.configure(selected,{publicProject:true});
-  }else if(stored?.provider==='cloudbase'){
-    selected={provider:'cloudbase',envId:stored.envId,anonKey:stored.anonKey};
-    cloudService.configure(selected);
-  }
+  if(publicConfig.configured)cloudService.configure(publicConfig.configuration,{publicProject:true});
   if(stored&&cloudService.matchesConfiguration(stored)&&cloudService.restoreOffline(stored)){
     // Reopen the encrypted session's account cache immediately, including offline
     // startup. The worker refreshes the credential before every remote access.
@@ -86,6 +78,8 @@ function loadSettings() {
   try {
     const raw = JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
     reminderSettings = normalizeReminder(raw, DEFAULT);
+    reminderSettings.taskReminderFired=(Array.isArray(raw.taskReminderFired)?raw.taskReminderFired:[]).filter(key=>typeof key==='string'&&key.length<=120).slice(-200);
+    reminderSettings.eventReminderFired=(Array.isArray(raw.eventReminderFired)?raw.eventReminderFired:[]).filter(key=>typeof key==='string'&&key.length<=120).slice(-500);
     reminderSettings.lastFiredDate =
       /^\d{4}-\d{2}-\d{2}$/.test(raw.lastFiredDate) ? raw.lastFiredDate : '';
   } catch {
@@ -126,9 +120,9 @@ function createTray() {
   }
 }
 
-function notify(title, body) {
+function notify(title, body, silent=false) {
   if (!Notification.isSupported()) return false;
-  const item = new Notification({ title, body, silent: false });
+  const item = new Notification({ title, body, silent });
   item.on('click', showMainWindow);
   item.show();
   return true;
@@ -136,6 +130,10 @@ function notify(title, body) {
 
 function checkReminder() {
   const now = new Date();
+  const due=dueTaskReminders(reminderSettings,now);
+  if(due.length){reminderSettings.taskReminderFired=[...(reminderSettings.taskReminderFired||[]),...due.map(item=>item.key)].slice(-200);try{writeSettings();}catch{}for(const item of due)notify('StudyFlow · 任务提醒',item.title);}
+  const dueEvents=dueEventReminders(reminderSettings,now);
+  if(dueEvents.length){reminderSettings.eventReminderFired=[...(reminderSettings.eventReminderFired||[]),...dueEvents.map(item=>item.key)].slice(-500);try{writeSettings();}catch{}for(const item of dueEvents)notify('StudyFlow · 日历事件',item.title,!item.sound);}
   if (!shouldFireReminder(reminderSettings, now)) return;
   // Save a fired marker first, preventing duplicate notifications in the same day.
   reminderSettings.lastFiredDate = localDateKey(now);
@@ -152,7 +150,11 @@ function createWindow() {
     show: false,
     backgroundColor: '#f4f5f4',
     autoHideMenuBar: true,
-    title: 'StudyFlow · 考研学习管理',
+    title: '研序 · 考研学习工作台',
+    ...(process.platform === 'win32' ? {
+      titleBarStyle: 'hidden',
+      titleBarOverlay: { color: '#f6f2ec', symbolColor: '#625c53', height: 30 },
+    } : {}),
     icon: path.join(__dirname, '..', 'assets', process.platform === 'win32' ? 'studyflow.ico' : 'studyflow.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -169,7 +171,10 @@ function createWindow() {
   mainWindow.on('close', event => {
     if (!isQuitting && tray) { event.preventDefault(); mainWindow.hide(); }
   });
-  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  mainWindow.webContents.setWindowOpenHandler(({url}) => {
+    if((searchedReferenceURLs.has(url)||require('../shared/kaoyan-guide.json').sources.some(source=>source.url===url))&&shell?.openExternal)void shell.openExternal(url).catch(()=>{});
+    return {action:'deny'};
+  });
   mainWindow.webContents.on('will-navigate', (event, url) => {
     let allowed=false;
     try {
@@ -188,9 +193,15 @@ function createWindow() {
   mainWindow.on('closed', () => { mainWindow = null; });
 }
 
+function openRecoveryURL(url){
+  const result=cloudService.acceptRecoveryLink({url});
+  showMainWindow();
+  mainWindow?.webContents?.send?.('studyflow:widget:navigate',{type:'recovery',...(result.ok?{}:{error:result.error})});
+}
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
-  app.on('second-instance', showMainWindow);
+  app.on('second-instance',(_event,args=[])=>{showMainWindow();const url=args.find(value=>typeof value==='string'&&value.startsWith('studyflow://auth/recovery'));if(url)openRecoveryURL(url);});
+  app.on('open-url',(event,url)=>{event.preventDefault();if(typeof url==='string'&&url.startsWith('studyflow://auth/recovery'))app.whenReady().then(()=>openRecoveryURL(url));});
   app.whenReady().then(() => {
     if (process.platform === 'win32') app.setAppUserModelId('com.studyflow.desktop');
     loadSettings();
@@ -205,6 +216,9 @@ else {
       return;
     }
     initializeCloudAccount();
+    if(app.isPackaged)app.setAsDefaultProtocolClient?.('studyflow');
+    const launchRecovery=process.argv.find(value=>typeof value==='string'&&value.startsWith('studyflow://auth/recovery'));
+    if(launchRecovery)cloudService.acceptRecoveryLink({url:launchRecovery});
     updateService=createUpdateService({configPath:path.join(__dirname,'..','cloud','studyflow-updates.json'),
       autoUpdater,packaged:app.isPackaged});
     if(updateService.status().configured){
@@ -251,8 +265,20 @@ else {
       return handler(...args);
     });
     secureHandle('studyflow:ai:status',()=>aiService.status());
+    secureHandle('studyflow:exam:calendar',async()=>{
+      const {fetchOfficialCalendar}=await import('../shared/exam-calendar.mjs');
+      return fetchOfficialCalendar((url,options)=>net.fetch(url,options));
+    });
     secureHandle('studyflow:ai:configure',input=>aiService.configure(input));
-    secureHandle('studyflow:ai:ask',input=>aiService.ask(input));
+    secureHandle('studyflow:ai:cancel',requestId=>aiService.cancel(requestId));
+    secureHandle('studyflow:ai:ask',async input=>{
+      const result=await aiService.ask(input);
+      if(result.ok)for(const source of result.webSources||[]){
+        try{const url=new URL(source.url);if(url.protocol==='https:'&&!url.username&&!url.password&&url.hostname.includes('.')&&!/^[\d.:\[\]]+$/.test(url.hostname)&&!url.hostname.endsWith('.local'))searchedReferenceURLs.add(url.href);}catch{}
+      }
+      while(searchedReferenceURLs.size>500)searchedReferenceURLs.delete(searchedReferenceURLs.values().next().value);
+      return result;
+    });
     secureHandle('studyflow:update:status',()=>updateService.status());
     secureHandle('studyflow:update:check',()=>updateService.check());
     secureHandle('studyflow:update:download',()=>updateService.download());
@@ -260,20 +286,19 @@ else {
     secureHandle('studyflow:square',async input=>{await cloudInitPromise;return cloudService.square(input);});
     secureHandle('studyflow:cloud:status',async()=>{
       await cloudInitPromise;
+      const stored=secureSessionStore?.load();
       return {...cloudService.status(),canRemember:!!secureSessionStore?.enabled,
-        canRestore:!!secureSessionStore?.load()?.refreshToken,setupError:cloudSetupError,
+        canRestore:!!stored?.refreshToken&&cloudService.matchesConfiguration(stored),setupError:cloudSetupError,
         workspace:workspaces.status()};
     });
-    secureHandle('studyflow:cloud:configure',async input=>mutateCloud(async()=>{
-      await cloudInitPromise;
-      const result=cloudService.configure(input);
-      if(result.ok&&result.changed){workspaces.switchTo(null);try{secureSessionStore?.save(null);}catch{}}
-      return result;
-    }));
+    secureHandle('studyflow:cloud:configure',()=>({ok:false,error:'学习服务器已内置，无需填写或切换云端连接'}));
+    secureHandle('studyflow:cloud:probe',()=>cloudService.probeConnection());
     syncEngine=createSyncEngine({store:workspaces,cloud:cloudService,online:()=>net.isOnline?.()!==false,
       onChange:event=>{mainWindow?.webContents?.send?.('studyflow:sync:event',event);desktopWidget?.refresh();}});
-    const mutateCloud=async action=>{
-      await cloudInitPromise;await syncEngine.pause();
+    const mutateCloud=async(action,{localSignOut=false}={})=>{
+      if(!localSignOut)await cloudInitPromise;
+      const paused=syncEngine.pause();
+      if(localSignOut)void paused.catch(()=>{});else await paused;
       try{return await action();}finally{syncEngine.resume();desktopWidget?.refresh();}
     };
     const selectAuthenticatedWorkspace=()=>{
@@ -283,7 +308,7 @@ else {
     };
     secureHandle('studyflow:cloud:signup',async input=>mutateCloud(async()=>{
       await cloudInitPromise;const result=await cloudService.signUp(input);
-      if(result.ok)selectAuthenticatedWorkspace();return result;
+      if(result.ok&&!result.confirmationRequired)selectAuthenticatedWorkspace();return result;
     }));
     secureHandle('studyflow:cloud:send-code',async input=>{await cloudInitPromise;return cloudService.sendVerification(input);});
     secureHandle('studyflow:cloud:signin',async input=>mutateCloud(async()=>{
@@ -299,12 +324,13 @@ else {
       if(result.ok)selectAuthenticatedWorkspace();return result;
     }));
     secureHandle('studyflow:cloud:signout',async()=>mutateCloud(async()=>{
-      await cloudInitPromise;const result=await cloudService.signOut();
+      const result=await cloudService.signOut();
       workspaces.switchTo(null);return result;
-    }));
+    },{localSignOut:true}));
     secureHandle('studyflow:cloud:password-code',async()=>{await cloudInitPromise;return cloudService.requestPasswordChangeCode();});
     secureHandle('studyflow:cloud:password-change',async input=>{await cloudInitPromise;return cloudService.changePassword(input);});
     secureHandle('studyflow:cloud:recovery-code',async input=>{await cloudInitPromise;return cloudService.requestRecoveryCode(input);});
+    secureHandle('studyflow:cloud:open-recovery',async input=>{await cloudInitPromise;return cloudService.acceptRecoveryLink(input);});
     secureHandle('studyflow:cloud:password-reset',async input=>mutateCloud(async()=>{
       await cloudInitPromise;const result=await cloudService.resetPassword(input);
       if(result.ok&&result.signedIn)selectAuthenticatedWorkspace();return result;
@@ -322,8 +348,8 @@ else {
       return result;
     }));
     secureHandle('studyflow:focus:notify',type=>{
-      if(type==='break-done')return {ok:notify('StudyFlow · 休息结束','休息时间到了，可以开始下一轮学习。')};
-      if(type==='pomodoro-done')return {ok:notify('StudyFlow · 番茄钟完成','25 分钟学习已记录，建议现在休息 5 分钟。')};
+      if(type==='break-done')return {ok:notify('StudyFlow · 休息结束','休息时间到了，可以开始下一轮学习。',true)};
+      if(type==='pomodoro-done')return {ok:notify('StudyFlow · 专注完成','本次专注已记录，可以开始休息。',true)};
       return {ok:false,error:'不允许的通知类型'};
     });
     // Daily use is exclusively the guarded background worker. Legacy destructive
@@ -340,6 +366,25 @@ else {
     secureHandle('studyflow:cloud:history',async()=>{await cloudInitPromise;return cloudService.listHistory();});
     secureHandle('studyflow:cloud:history-read',async id=>{await cloudInitPromise;return cloudService.readHistory(id);});
     secureHandle('studyflow:workspace:status',()=>workspaces.status());
+    const checkpointWorkspace=(workspaceId)=>{
+      if(typeof workspaceId!=='string'||workspaceId!==workspaces.status().workspaceId)throw new Error('账号工作区已切换，请重新加载智能体');
+    };
+    secureHandle('studyflow:agent-checkpoint:get',(threadId,workspaceId)=>{
+      try{checkpointWorkspace(workspaceId);return {ok:true,record:workspaces.getAgentCheckpoint(threadId)};}
+      catch(error){return {ok:false,error:error.message};}
+    });
+    secureHandle('studyflow:agent-checkpoint:put',(threadId,workspaceId,record)=>{
+      try{checkpointWorkspace(workspaceId);return workspaces.putAgentCheckpoint(threadId,record);}
+      catch(error){return {ok:false,error:error.message};}
+    });
+    secureHandle('studyflow:agent-checkpoint:list',workspaceId=>{
+      try{checkpointWorkspace(workspaceId);return {ok:true,items:workspaces.listAgentCheckpoints()};}
+      catch(error){return {ok:false,error:error.message};}
+    });
+    secureHandle('studyflow:agent-checkpoint:delete',(threadId,workspaceId)=>{
+      try{checkpointWorkspace(workspaceId);return workspaces.deleteAgentCheckpoint(threadId);}
+      catch(error){return {ok:false,error:error.message};}
+    });
     secureHandle('studyflow:workspace:checkpoint',reason=>{
       try{return workspaces.checkpoint(reason);}catch(error){return {ok:false,error:error.message};}
     });

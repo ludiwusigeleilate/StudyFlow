@@ -31,6 +31,8 @@ npm run mobile:sync
 
 安卓测试包：`cd android && ./gradlew assembleDebug`。通过 debug keystore 签名，可以安装，但不是正式发布签名；不同构建机的 debug 签名可能不同。正式升级发行需由运营者保管固定签名证书。原生数据库、KeyStore 和小组件摘要可通过 `./gradlew :app:connectedDebugAndroidTest` 在一次性模拟器测试。
 
+Windows 本机也可双击项目根目录的 `build-android.cmd`，或运行 `npm run build:android:local`，自动验证后生成经过代码和资源缩减的 `release/StudyFlow-Android.apk`。该入口使用 release 优化和本机调试证书，适合安装测试；不等于配置了正式发行签名。JDK/SDK 配置、缓存与本次实际验证结果见 [本机构建说明](LOCAL_BUILD.md)。
+
 iOS：打开 `ios/App/App.xcodeproj` 的 App scheme。App 和 StudyFlowWidget target 必须选择同一 Team，注册 `com.studyflow.mobile`、`com.studyflow.mobile.widget` 和 `group.com.studyflow.mobile` App Group，并为两个 target 启用该 App Group。仓库不含签名证书、个人 Team ID、密钥或生产学习数据。无账号时可构建模拟器应用验证代码；该模拟器产物不能作为 iPhone 安装包。正式设备签名/TestFlight 需要用户自己的 Apple Developer 配置。
 
 `.github/workflows/mobile-validation.yml` 分别执行网页回归、安卓构建与模拟器原生检查、iOS 主应用/小组件的无分发签名构建。桌面工作流仍独立运行。源码改动在独立手机分支，不修改生产云数据，不自动合并或上架。

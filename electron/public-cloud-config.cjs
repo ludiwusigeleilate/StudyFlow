@@ -1,6 +1,6 @@
 'use strict';
 const fs = require('node:fs');
-const { validateCloudBaseConfiguration } = require('./cloudbase-service.cjs');
+const { validateCloudConfiguration } = require('./cloud-service.cjs');
 
 // StudyFlow's publisher places studyflow-cloud.json beside StudyFlow.exe.
 // The file may contain only the project's public URL and publishable/anon key.
@@ -11,8 +11,7 @@ function readPublicCloudConfig(file, fsImpl=fs) {
   let parsed;
   try { parsed=JSON.parse(content); }
   catch { return {configured:false,error:'云端公共配置不是有效 JSON'}; }
-  if(parsed?.provider!=='cloudbase')return {configured:false,error:'StudyFlow 现仅支持腾讯云 CloudBase PG 项目'};
-  const validated=validateCloudBaseConfiguration(parsed);
+  const validated=validateCloudConfiguration(parsed);
   if(validated.error)return {configured:false,error:validated.error};
   return {configured:true,configuration:validated};
 }

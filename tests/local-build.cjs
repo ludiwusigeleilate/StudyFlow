@@ -7,6 +7,7 @@ assert(!calls.some(args=>args.includes('build:win')),'a failed verification must
 const uiFailure=[];
 assert.equal(runLocalBuild(args=>{uiFailure.push(args);return args.includes('test:local:ui')?23:0;},{log:()=>{}}),23);
 assert(!uiFailure.some(args=>args.includes('build:win')),'a failed interface check must stop packaging');
+assert.equal(runLocalBuild(args=>args.includes('test:packaged')?31:0,{log:()=>{}}),31,'a broken installed application must fail the one-click build');
 const success=[];
 assert.equal(runLocalBuild(args=>{success.push(args);return 0;},{installBrowser:true,log:()=>{}}),0);
 assert(success.some(args=>args.join(' ')==='exec -- playwright install chromium'),'install a browser when none is available locally');

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/widget_root" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="20dp" android:background="@drawable/widget_background">
-<TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="StudyFlow" android:textColor="#6A7D9F" android:textSize="12sp"/>
-<TextView android:id="@+id/widget_countdown" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:text="设置考试日期" android:textColor="#3769D4" android:textSize="24sp" android:textStyle="bold"/>
+<TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/app_name" android:textColor="#6A7D9F" android:textSize="12sp"/>
+<TextView android:id="@+id/widget_countdown" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:text="官方考研日期待公布" android:textColor="#3769D4" android:textSize="24sp" android:textStyle="bold"/>
 <TextView android:id="@+id/widget_tasks" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="14dp" android:textColor="#22314B" android:textSize="14sp" android:lineSpacingExtra="8dp" android:maxLines="5" android:ellipsize="end"/>
 <TextView android:id="@+id/widget_status" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:textColor="#6A7D9F" android:textSize="10sp"/>
 </LinearLayout>

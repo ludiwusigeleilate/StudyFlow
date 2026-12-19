@@ -7,17 +7,18 @@ const {DatabaseSync}=require('node:sqlite');
 const {openStudyDatabase}=require('../electron/database.cjs');
 
 const sample={
-  tasks:[{id:1,title:'408 链表专题',subject:'408',minutes:60,done:false,actual:15,priority:'高',start:'10:00',end:'11:00',due:'2026-10-12'}],
+  tasks:[{id:1,title:'408 链表专题',subject:'408',minutes:150,done:false,status:'pending',actual:40,remainingMinutes:110,category:'work',priority:'高',start:'10:00',end:'11:00',due:'2026-10-12'}],
   notes:[{id:101,type:'mistake',subject:'数学',title:'换元遗漏边界',content:'纠正上下限',reason:'粗心',tags:'定积分',reviewed:false,updated:'2026-10-11',nextReview:'2026-10-15',reviewCount:2}],
-  sessions:[{id:501,taskId:1,subject:'408',date:'2026-10-11',minutes:15}],
+  sessions:[{id:501,taskId:1,subject:'408',date:'2026-10-11',minutes:15,taskProgressMinutes:15}],
   checkins:['2026-10-10','2026-10-11'],
-  theme:'dark',page:'plan',mode:'flex',settings:{reminderTime:'10:00',reminderEnabled:true},
+  theme:'dark',page:'plan',mode:'flex',settings:{reminderTime:'10:00',reminderEnabled:true,examToolsEnabled:false},
 };
 
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'studyflow-db-test-'));
 const file=path.join(dir,'test.sqlite');
+let db;
 try {
-  let db=openStudyDatabase(file);
+  db=openStudyDatabase(file);
   assert.equal(db.loadState(),null,'new database has no migrated data');
   db.saveState(sample);
   let data=db.loadState();
@@ -35,12 +36,17 @@ try {
   db.close();
   db=openStudyDatabase(file);
   assert.deepEqual(db.loadState(),sample,'records survive database reopen');
+  db.putAgentCheckpoint('thread-a',{updatedAt:'2026-11-12T00:00:00.000Z',tuples:[{checkpoint:{id:'cp-1'}}]});
+  assert.equal(db.getAgentCheckpoint('thread-a').tuples[0].checkpoint.id,'cp-1');
+  assert.equal(db.listAgentCheckpoints().length,1);
+  db.deleteAgentCheckpoint('thread-a');
+  assert.equal(db.listAgentCheckpoints().length,0);
   db.saveState({...sample,tasks:[],checkins:[]});
   data=db.loadState();
   assert.equal(data.tasks.length,0,'removal persists');
   assert.equal(data.checkins.length,0,'check-ins can be cleared');
   db.close();
-  const details={...sample,profile:{nickname:'头像同学',examYear:2028,avatar:'data:image/jpeg;base64,/9j/AA=='},tasks:[{...sample.tasks[0],description:'教材 3.2 节',checklist:[{id:'read',title:'阅读例题',done:true},{id:'practice',title:'完成练习',done:false}]}]};
+  const details={...sample,profile:{nickname:'头像同学',examYear:2028,avatar:'data:image/jpeg;base64,/9j/AA=='},tasks:[{...sample.tasks[0],status:'paused',scheduleBlocks:[{id:'a',date:'2026-10-12',start:'10:00',end:'10:30'},{id:'b',date:'2026-10-13',start:'10:00',end:'10:30'}],description:'教材 3.2 节',checklist:[{id:'read',title:'阅读例题',done:true},{id:'practice',title:'完成练习',done:false}]}]};
   db=openStudyDatabase(file);db.saveState(details);db.close();
   db=openStudyDatabase(file);
   assert.deepEqual(db.loadState(),details,'avatar, task description and steps survive real SQLite restart');
@@ -53,9 +59,10 @@ try {
   const checked=new DatabaseSync(legacyFile);
   assert.equal(checked.prepare('SELECT title FROM notes WHERE id=?').get('99').title,'旧错题','v0.5 note survives in-place schema migration');
   assert.equal(checked.prepare('SELECT review_count FROM notes WHERE id=?').get('99').review_count,0,'new review fields default safely');
-  assert.equal(checked.prepare('PRAGMA user_version').get().user_version,3,'schema version upgraded once');
+  assert.equal(checked.prepare('PRAGMA user_version').get().user_version,4,'schema version upgraded once');
   checked.close();
-  console.log('PASS SQLite: schema v3 migration, note reviews, snapshot transactions and disk persistence');
+  console.log('PASS SQLite: schema v4 migration, note reviews, snapshot transactions and disk persistence');
 } finally {
+  try { db?.close(); } catch {}
   fs.rmSync(dir,{recursive:true,force:true});
 }
