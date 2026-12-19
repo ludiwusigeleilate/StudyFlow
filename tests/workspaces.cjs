@@ -3,12 +3,20 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const os=require('node:os');
 const path=require('node:path');
-const {createWorkspaceStore,identityKey}=require('../electron/workspaces.cjs');
+const {createWorkspaceStore,identityKey,readBoundedJSONText}=require('../electron/workspaces.cjs');
 
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'studyflow-workspaces-'));
 const empty=()=>({tasks:[],notes:[],sessions:[],checkins:[],theme:'light',page:'home'});
 let workspaces,reopened;
 try{
+  const jsonPath=path.join(dir,'unicode.json');
+  const json=JSON.stringify({text:'复习'.repeat(1_400_000)});
+  fs.writeFileSync(jsonPath,json);
+  assert.ok(fs.statSync(jsonPath).size>8_000_000);
+  assert.equal(readBoundedJSONText(jsonPath),json,'multi-byte backups reopen with the same text limit as the writer');
+  fs.writeFileSync(jsonPath,'a'.repeat(8_000_001));
+  assert.throws(()=>readBoundedJSONText(jsonPath),/容量/);
+  assert.throws(()=>readBoundedJSONText(jsonPath,{statSync:()=>({size:24_000_001})}),/容量/);
   assert.equal(identityKey(null),'guest');
   assert.throws(()=>identityKey({envId:'../x',userId:'123'}),/身份/);
   workspaces=createWorkspaceStore({baseDir:dir});

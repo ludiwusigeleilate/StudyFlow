@@ -4,7 +4,7 @@ const path = require('node:path');
 const { fileURLToPath } = require('node:url');
 const fs = require('node:fs');
 const { openStudyDatabase } = require('./database.cjs');
-const { createWorkspaceStore } = require('./workspaces.cjs');
+const { createWorkspaceStore, readBoundedJSONText, MAX_JSON_LENGTH } = require('./workspaces.cjs');
 const { createAIService } = require('./ai-service.cjs');
 const { createAIKeyVault } = require('./ai-key-vault.cjs');
 const { createCloudService } = require('./cloud-service.cjs');
@@ -402,7 +402,7 @@ else {
       }catch(error){return {ok:false,error:error.message};}
     });
     secureHandle('studyflow:backup:export',async content=>{
-      if(typeof content!=='string'||content.length>8_000_000)return {ok:false,error:'备份超出大小限制'};
+      if(typeof content!=='string'||content.length>MAX_JSON_LENGTH)return {ok:false,error:'备份超出大小限制'};
       const result=await dialog.showSaveDialog(mainWindow,{title:'导出 StudyFlow 学习数据',defaultPath:`StudyFlow_Backup_${localDateKey(new Date())}.json`,filters:[{name:'JSON 备份',extensions:['json']} ]});
       if(result.canceled||!result.filePath)return {ok:false,canceled:true};
       try{fs.writeFileSync(result.filePath,content,{encoding:'utf8',flag:'w'});return {ok:true};}
@@ -413,9 +413,8 @@ else {
       if(result.canceled||!result.filePaths?.[0])return {ok:false,canceled:true};
       try{
         const file=result.filePaths[0];
-        if(fs.statSync(file).size>8_000_000)return {ok:false,error:'备份超过 8 MB'};
-        return {ok:true,content:fs.readFileSync(file,'utf8')};
-      }catch{return {ok:false,error:'无法读取备份文件'};}
+        return {ok:true,content:readBoundedJSONText(file)};
+      }catch(error){return {ok:false,error:error.message==='文件超过容量限制'?'备份超过容量限制':'无法读取备份文件'};}
     });
 
     cloudInitPromise.then(()=>syncEngine.start());

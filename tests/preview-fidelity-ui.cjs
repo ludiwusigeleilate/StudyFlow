@@ -21,7 +21,7 @@ const server=http.createServer((req,res)=>{
  }await page.close();}
  for(const width of [1360,390,360])for(const appearance of ['journal','ghibli']){
   const mobile=width<768,context=await browser.newContext({viewport:{width,height:mobile?850:1000},isMobile:mobile,hasTouch:mobile,timezoneId:'Asia/Shanghai'});
-  await context.addInitScript({content:`(${require('./ui-fixture.cjs').toString()})();const fixtureLoad=window.studyflowDesktop.loadData;window.studyflowDesktop.loadData=async()=>{const result=await fixtureLoad();if(!localStorage.getItem('studyflow-ui-fixture')){result.data.settings.appearance=${JSON.stringify(appearance)};
+  await context.addInitScript({content:`(${require('./ui-fixture.cjs').toString()})();const fixtureLoad=window.studyflowDesktop.loadData;window.studyflowDesktop.loadData=async()=>{const result=await fixtureLoad();if(!localStorage.getItem('studyflow-ui-fixture')){result.data.settings.onboardingVersion=2;result.data.settings.appearance=${JSON.stringify(appearance)};
 const day=result.data.selectedDate,base={due:day,done:false,actual:0,priority:'中',checklist:[]};
 result.data.tasks=[{...base,id:1,subject:'数学',title:'极限与连续专题',minutes:60,start:'09:00',end:'10:00',description:'专题训练 · 12 道练习'},{...base,id:2,subject:'英语',title:'阅读精练一篇',minutes:30,start:'11:00',end:'11:30',description:'精读与选项分析'},{...base,id:3,subject:'408',title:'树与二叉树',minutes:45,start:'14:00',end:'14:45',description:'知识回顾 · 典型题'},{...base,id:4,subject:'政治',title:'马原知识点回顾',minutes:20,start:'19:00',end:'19:20',description:'整理易混概念'},...[5,6,7].map(id=>({...base,id,subject:'数学',title:'已完成学习 '+id,minutes:20,start:'',end:'',done:true}))];
 result.data.sessions=[{id:10,date:day,taskId:1,task:'极限与连续专题',subject:'数学',minutes:85}];
@@ -39,8 +39,10 @@ const exam=new Date(day+'T12:00:00');exam.setDate(exam.getDate()+54);result.data
    assert(await page.locator('.journal-plant').isVisible(),`${label}: original watercolor decoration`);
    if(!mobile){const sidebar=await page.locator('.desktop-sidebar').boundingBox();assert(sidebar.width<=80,`${label}: original icon rail`);}
   }else{
-   const art=await page.locator('.home-landscape .landscape-art').boundingBox();if(mobile)assert(art.height>=140,`${label}: full landscape artwork`);
-   assert((await page.locator('.landscape-copy h2').innerText()).replace(/\s/g,'')==='沿着自己的节奏，走向想去的地方。',`${label}: original two-line headline`);
+   const story=page.locator('.story-header');
+   assert(await story.isVisible(),`${label}: story heading`);
+   assert(await story.locator('.story-date').isVisible(),`${label}: local date`);
+   assert.equal((await story.locator('h1').innerText()).trim(),mobile?'今天':'今天，按自己的节奏。');
    assert(await page.locator('.sf-task-row .task-subject-icon').first().count(),`${label}: colored subject icon`);
   }
   const quote=page.locator('.daily-quote');assert.equal(await quote.locator('time').getAttribute('datetime'),await page.evaluate(()=>window.__ui.get().selectedDate));assert.equal(await quote.locator('.quote-art').count(),1,'original quote illustration');
@@ -49,12 +51,15 @@ const exam=new Date(day+'T12:00:00');exam.setDate(exam.getDate()+54);result.data
    assert.equal(await page.locator('.home-desktop-create').first().isVisible(),false,'desktop create button never squeezes the mobile heading');
    if(appearance==='ghibli')assert((await page.locator('.story-header h1').boundingBox()).height<50,'original mobile title stays on one line');
    if(appearance==='ghibli')assert.equal(await page.locator('.daily-quote-text').evaluate(el=>getComputedStyle(el).fontSize),'14px','mobile quote keeps the reference reading size');
-   const fab=page.locator('.home-fab');
-   if(await fab.isVisible()){await fab.click();await page.getByRole('dialog').waitFor();await page.getByRole('button',{name:'取消',exact:true}).click();}
-   else{assert((await fab.getAttribute('class')).includes('quote-reading'),'FAB yields only while reading the quote');await page.locator('.home-quick-tools>summary').click();await page.getByLabel('快速添加任务',{exact:true}).fill('格言阅读时仍能新增任务');await page.getByRole('button',{name:'添加',exact:true}).click();await page.getByRole('button',{name:'格言阅读时仍能新增任务',exact:true}).waitFor();}
+   const create=page.getByRole('button',{name:'新建任务',exact:true});
+   assert.equal(await create.count(),1,'no duplicate visible create action');
+   await create.tap();const dialog=page.getByRole('dialog',{name:'创建任务'});await dialog.waitFor();
+   await dialog.getByLabel('任务名称',{exact:true}).fill('格言阅读时仍能新增任务');
+   await dialog.getByRole('button',{name:'创建任务',exact:true}).click();
+   await page.getByRole('button',{name:'格言阅读时仍能新增任务',exact:true}).waitFor();
   }
   const before=await quote.getAttribute('data-quote-id');await quote.scrollIntoViewIfNeeded();await page.screenshot({path:path.join(shots,`${label}-quote.png`)});assert.equal(await quote.getAttribute('data-quote-id'),before);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false,'no horizontal overflow');assert.deepEqual(errors,[]);await context.close();
  }
- console.log('PASS preview fidelity: journal timeline/icon rail, storybook landscape/headline/subject icons, single mobile heading/FAB, illustrated dated quotes and actual task editing');
+ console.log('PASS preview fidelity: journal timeline/icon rail, story date/headline/subject icons, single mobile heading/create action, illustrated dated quotes and actual task editing');
 }finally{await browser?.close();await new Promise(r=>server.close(r));}})().catch(e=>{console.error(e);process.exitCode=1;});

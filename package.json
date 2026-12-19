@@ -29,7 +29,7 @@
     "test:ai:ui": "npm run build && node tests/agent-ui.cjs",
     "test:growth:ui": "npm run build && node tests/growth-ui.cjs",
     "build:local": "node scripts/build-local.cjs",
-    "test:local:ui": "node tests/ui.cjs && node tests/study-document-ui.cjs && node tests/overdue-ui.cjs && node tests/ai-planner-ui.cjs && node tests/agent-write-ui.cjs && node tests/onboarding-ui.cjs && node tests/agent-skills-ui.cjs && node tests/task-schedule-ui.cjs && node tests/planning-regression.cjs && node tests/mobile-ui.cjs && node tests/assistant-actions-ui.cjs && node tests/widget-ui.cjs && node tests/postgres-ui.cjs && node tests/task-category-ui.cjs && node tests/settings-ui.cjs",
+    "test:local:ui": "node tests/ui.cjs && node tests/study-document-ui.cjs && node tests/overdue-ui.cjs && node tests/ai-planner-ui.cjs && node tests/agent-write-ui.cjs && node tests/onboarding-ui.cjs && node tests/agent-skills-ui.cjs && node tests/task-schedule-ui.cjs && node tests/planning-regression.cjs && node tests/backup-ui.cjs && node tests/mobile-ui.cjs && node tests/assistant-actions-ui.cjs && node tests/widget-ui.cjs && node tests/postgres-ui.cjs && node tests/task-category-ui.cjs && node tests/settings-ui.cjs",
     "build:android:local": "node scripts/build-android.cjs",
     "test:packaged": "electron tests/packaged.cjs",
     "test:live:focus": "electron tests/focus-live-e2e.cjs",

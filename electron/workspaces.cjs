@@ -13,6 +13,21 @@ const BACKUP_FORMAT='studyflow-backup-v1';
 const ALLOWED_REASON=new Set(['before-cloud-pull','before-import','before-guest-copy','manual']);
 const NAME=/^StudyFlow_[0-9TZ-]{16,25}_[a-f0-9]{6}\.json$/;
 
+// Writers and the renderer limit JSON by UTF-16 code units. Chinese text
+// takes up to three UTF-8 bytes per unit, so check both bounds on disk.
+const MAX_JSON_LENGTH=8_000_000;
+function readBoundedJSONText(file,fsImpl=fs){
+  if(fsImpl.statSync(file).size>MAX_JSON_LENGTH*3)throw new Error('文件超过容量限制');
+  const content=fsImpl.readFileSync(file,'utf8');
+  if(content.length>MAX_JSON_LENGTH)throw new Error('文件超过容量限制');
+  return content;
+}
+function checkpointLabel(name){
+  const iso=name.slice(10,29).replace(/T(\d+)-(\d+)-(\d+)$/,'T$1:$2:$3Z');
+  const date=new Date(iso);
+  return Number.isNaN(date.getTime())?name:date.toLocaleString('zh-CN',{hour12:false});
+}
+
 function identityKey(identity){
   if(!identity)return 'guest';
   const envId=String(identity.envId||'');
@@ -70,7 +85,7 @@ function createWorkspaceStore({baseDir,dbFactory=openStudyDatabase,fsImpl=fs}={}
     const {cloudConfig:_oldCloud,page:_page,focusDraft:_focus,...persisted}=snapshot;
     const content=JSON.stringify({format:BACKUP_FORMAT,createdAt:new Date().toISOString(),reason,
       state:{...persisted,page:'home',focusDraft:null}});
-    if(content.length>8_000_000)throw new Error('本地数据超过备份容量，请先手动导出');
+    if(content.length>MAX_JSON_LENGTH)throw new Error('本地数据超过备份容量，请先手动导出');
     const location=backupDirectory();
     fsImpl.mkdirSync(location,{recursive:true});
     const name=`StudyFlow_${new Date().toISOString().replace(/[:.]/g,'-')}_${randomBytes(3).toString('hex')}.json`;
@@ -79,14 +94,13 @@ function createWorkspaceStore({baseDir,dbFactory=openStudyDatabase,fsImpl=fs}={}
   }
   function listCheckpoints(){
     try{return fsImpl.readdirSync(backupDirectory()).filter(name=>NAME.test(name))
-      .sort().reverse().slice(0,60).map(name=>({name,label:name.slice(10,29).replace('T',' ')}));}
+      .sort().reverse().slice(0,60).map(name=>({name,label:checkpointLabel(name)}));}
     catch(error){if(error?.code==='ENOENT')return [];throw error;}
   }
   function readCheckpoint(name){
     if(typeof name!=='string'||!NAME.test(name))throw new Error('备份名称无效');
     const file=path.join(backupDirectory(),name);
-    if(fsImpl.statSync(file).size>8_000_000)throw new Error('备份超过容量限制');
-    return fsImpl.readFileSync(file,'utf8');
+    return readBoundedJSONText(file,fsImpl);
   }
   function guestData(){
     if(scope==='guest')return null;
@@ -99,8 +113,7 @@ function createWorkspaceStore({baseDir,dbFactory=openStudyDatabase,fsImpl=fs}={}
     const persisted=database.readSyncState?.().base;if(persisted)return persisted;
     try{
       const file=syncBasePath();
-      if(fsImpl.statSync(file).size>8_000_000)throw new Error('云同步基线体积超出限制');
-      const data=JSON.parse(fsImpl.readFileSync(file,'utf8'));
+      const data=JSON.parse(readBoundedJSONText(file,fsImpl));
       if(!data||typeof data.updatedAt!=='string'||!data.snapshot)return null;
       return data;
     }catch(error){if(error?.code==='ENOENT')return null;throw error;}
@@ -109,7 +122,7 @@ function createWorkspaceStore({baseDir,dbFactory=openStudyDatabase,fsImpl=fs}={}
     if(scope==='guest')throw new Error('访客区不支持云同步');
     if(!data||typeof data.updatedAt!=='string'||!data.snapshot)throw new Error('同步基线无效');
     const content=JSON.stringify(data);
-    if(content.length>8_000_000)throw new Error('同步基线超出容量');
+    if(content.length>MAX_JSON_LENGTH)throw new Error('同步基线超出容量');
     const target=syncBasePath(),temp=`${target}.tmp`;
     fsImpl.mkdirSync(path.dirname(target),{recursive:true});
     fsImpl.writeFileSync(temp,content,{encoding:'utf8',mode:0o600});
@@ -136,4 +149,4 @@ function createWorkspaceStore({baseDir,dbFactory=openStudyDatabase,fsImpl=fs}={}
     readSyncState,patchSyncState,saveSyncResult,readSyncBase,writeSyncBase,forgetSyncBase,purgeActiveAccount,close};
 }
 
-module.exports={createWorkspaceStore,identityKey};
+module.exports={createWorkspaceStore,identityKey,readBoundedJSONText,MAX_JSON_LENGTH};

@@ -18,7 +18,7 @@ const root=path.resolve(__dirname,'../dist');
   for(const mobile of [false,true])for(const scenario of ['requires-login','restore-success','restore-failure','save-failure','delete-busy']){
    const context=await browser.newContext({viewport:mobile?{width:390,height:844}:{width:1360,height:900},isMobile:mobile,hasTouch:mobile});
    await context.addInitScript({content:`(${require('./ui-fixture.cjs').toString()})();
-    const state=window.__ui.get();state.page='account';localStorage.setItem('studyflow-ui-fixture',JSON.stringify(state));
+    const state=window.__ui.get();state.page='account';state.settings.onboardingVersion=2;localStorage.setItem('studyflow-ui-fixture',JSON.stringify(state));
     window.studyflowDesktop.loadData=async()=>({ok:true,data:state,workspaceId:'ui-account'});
     ${mobile?"window.studyflowDesktop.platform='mobile';":''}
     const probe=window.__account={signouts:0,restores:0,deletions:0,statusReads:0};
@@ -33,11 +33,20 @@ const root=path.resolve(__dirname,'../dist');
    console.log(`CHECK ${mobile?'mobile':'desktop'} account UI: ${scenario}`);
    await page.goto(origin,{waitUntil:'domcontentloaded'});if(mobile){await page.getByRole('navigation',{name:'手机学习导航'}).getByRole('button',{name:'我的',exact:true}).click();await page.getByRole('button',{name:/账号与同步/}).click();}await page.getByRole('heading',{name:'账号中心',exact:true}).waitFor();
    await page.waitForFunction(()=>window.__account.statusReads>0);
+   async function expectSignedOut(){
+    await page.waitForFunction(()=>localStorage.getItem('account-signedout')==='true');
+    if(mobile){
+     await page.getByRole('heading',{name:'今日总览',exact:true}).waitFor();
+     await page.getByRole('navigation',{name:'手机学习导航'}).getByRole('button',{name:'我的',exact:true}).click();
+     await page.getByRole('button',{name:/账号与同步/}).click();
+    }
+    await page.getByRole('heading',{name:'登录 StudyFlow',exact:true}).waitFor();
+   }
    const signout=page.getByRole('button',{name:'退出登录',exact:true});
    await signout.waitFor({timeout:2500});
    assert(await signout.isEnabled(),`${scenario}: local identity can be signed out`);
    if(scenario==='requires-login'){
-    await signout.click();await page.getByRole('heading',{name:'登录 StudyFlow',exact:true}).waitFor();
+    await signout.click();await expectSignedOut();
     assert.equal(await signout.count(),0,'signed out account has no stale local identity');
    }else if(scenario.startsWith('restore-')){
     await page.evaluate(()=>window.__account.holdSignout=true);
@@ -52,7 +61,7 @@ const root=path.resolve(__dirname,'../dist');
     assert(await signout.isDisabled(),'late restore cannot release pending signout busy state');
     assert(!(await page.locator('body').innerText()).includes('fixture stale restore failure'),'obsolete restore error is suppressed');
     await page.evaluate(()=>window.__account.finishSignout());
-    await page.getByRole('heading',{name:'登录 StudyFlow',exact:true}).waitFor();assert.equal(await signout.count(),0);
+    await expectSignedOut();assert.equal(await signout.count(),0);
    }else if(scenario==='save-failure'){
     await page.evaluate(()=>{window.__account.holdSave=true;const before=window.__ui.get(),snapshot=structuredClone(before);snapshot.tasks[0].title+=' pending save';window.__ui.emit({workspaceId:'ui-account',before,snapshot});});
     await page.waitForFunction(()=>!!window.__account.finishSave);

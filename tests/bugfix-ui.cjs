@@ -17,7 +17,7 @@ const server=http.createServer((req,res)=>{
    if(isMobile)window.studyflowDesktop.platform='mobile';
    const load=window.studyflowDesktop.loadData;
    window.studyflowDesktop.loadData=async()=>{
-    const result=await load();if(localStorage.getItem('bugfix-seeded'))return result;
+    const result=await load();result.data.settings.onboardingVersion=2;result.data.settings.examToolsEnabled=true;if(localStorage.getItem('bugfix-seeded'))return result;
     localStorage.setItem('bugfix-seeded','1');
     const day=new Date().toLocaleDateString('sv-SE');
     result.data.page='focus';result.data.profile.examYear=2027;
@@ -29,7 +29,15 @@ const server=http.createServer((req,res)=>{
   },mobile);
   const page=await context.newPage(),errors=[];page.setDefaultTimeout(10000);page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept());
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
-  const select=page.getByLabel('选择当前学习任务');await select.waitFor();
+  const select=page.getByLabel('选择今天的任务');
+  async function openFocus(){
+   if(mobile){
+    await page.getByRole('navigation',{name:'手机学习导航'}).getByRole('button',{name:'学习',exact:true}).click();
+    await page.locator('.learning-hub').getByRole('button',{name:'专注计时'}).click();
+   }
+   await select.waitFor();
+  }
+  await openFocus();
   assert.equal(await select.inputValue(),'7');assert.equal(await select.locator('option[value="99"]').count(),0);
   await page.getByRole('button',{name:'删除当前任务',exact:true}).click();await page.getByRole('button',{name:'确定删除',exact:true}).click();
   await page.waitForFunction(()=>!window.__ui.get().tasks.some(t=>t.id===7));assert.equal(await select.inputValue(),'8');
@@ -43,13 +51,18 @@ const server=http.createServer((req,res)=>{
   await page.waitForFunction(()=>window.__ui.get().sessions.length===2);
   assert.equal(await page.evaluate(()=>window.__ui.get().tasks.find(t=>t.id===7).actual),15,'undo restores exact clamped actual minutes');
   await page.getByRole('button',{name:'删除专注记录：数学 已删除的任务',exact:true}).click();
-  await page.waitForFunction(()=>window.__ui.get().sessions.length===1);await page.reload();await select.waitFor();
+  await page.waitForFunction(()=>window.__ui.get().sessions.length===1);await page.reload();await openFocus();
   assert.equal(await page.evaluate(()=>window.__ui.get().sessions.length),1,'deletion survives restart');
   assert.equal(await page.getByRole('button',{name:'撤销删除',exact:true}).count(),0,'reload clears undo records');
   if(mobile)await page.getByRole('navigation',{name:'手机学习导航'}).getByRole('button',{name:'我的',exact:true}).click();
-  else await page.locator('.desktop-sidebar').getByRole('button',{name:'设置',exact:true}).click();
+  else{
+   await page.getByRole('button',{name:'个人菜单',exact:true}).click();
+   await page.getByRole('button',{name:'全部设置',exact:true}).click();
+  }
+  await page.locator('#settings-profile>summary').click();
+  await page.locator('.profile-basic>summary').click();
   const year=page.getByLabel('考研年份（招生年份）',{exact:true});await year.waitFor();
-  assert.equal(await page.locator('input[type=date]').count(),0,'manual exam date is removed');
+  assert.equal(await page.locator('.profile-basic input[type=date]').count(),0,'manual exam date is removed');
   await year.fill('2028');await page.getByRole('button',{name:'保存个人资料',exact:true}).click();await page.waitForFunction(()=>window.__ui.get().examDate==='2027-12-25'&&window.__ui.get().examDateEstimated===true);
   await page.getByText('预计 2027-12-25 至 2027-12-26',{exact:true}).waitFor();
   const tasksBeforeAnnouncement=await page.evaluate(()=>window.__ui.get().tasks);
@@ -66,7 +79,7 @@ const server=http.createServer((req,res)=>{
   await page.evaluate(()=>{window.studyflowDesktop.examCalendar=async()=>({ok:true,record:{year:2027,date:'2026-12-19',endDate:'2026-12-20',source:'https://yz.chsi.com.cn/yzwb/',checkedAt:'2026-10-28'}});});
   await page.getByRole('button',{name:'联网更新考试日期',exact:true}).click();await page.getByText('已联网核对官方公告。',{exact:true}).waitFor();
   await page.screenshot({path:path.resolve(__dirname,`../test-results/bugfix-${mobile?'mobile':'desktop'}.png`),fullPage:true});
-  if(mobile){let message='';page.once('dialog',d=>{message=d.message();});await page.getByRole('button',{name:'添加小组件',exact:true}).click();await page.waitForTimeout(100);assert.match(message,/系统弹窗/);}
+  if(mobile){await page.getByRole('button',{name:'添加小组件',exact:true}).click();await page.getByRole('status').filter({hasText:'系统弹窗'}).waitFor();}
   assert.deepEqual(errors,[]);await context.close();
  }
  console.log('PASS bugfix UI desktop/mobile: task and orphan-history deletion, exact undo, persistence, year-only official dates and refresh');

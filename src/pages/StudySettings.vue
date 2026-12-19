@@ -126,4 +126,24 @@ function saveProfile(){emit('profile',{nickname:nickname.value.slice(0,24).trim(
 <section id="settings-preferences" class="settings-section"><h2>日常使用</h2><label class="native-check"><input v-model="reminderEnabled" type="checkbox">每日任务提醒</label><label v-if="reminderEnabled" class="native-field">提醒时间<input v-model="reminderTime" type="time"></label><label v-if="!mobile" class="native-check"><input v-model="autoStart" type="checkbox">开机启动</label><div class="settings-actions"><button class="sf-button secondary" @click="saveReminder">保存提醒设置</button><button v-if="reminderEnabled" class="link-button" :disabled="!desktop" @click="emit('preview')">试发通知</button></div></section>
 
 
+<details class="settings-section backup-settings">
+  <summary>备份与恢复</summary>
+  <p class="setting-hint">JSON 文件包含个人学习资料，请妥善保管。导出不包含正在计时的专注，请先结束并保存。</p>
+  <div class="settings-actions">
+    <button class="sf-button secondary" :disabled="busy" @click="emit('export')">导出 JSON</button>
+    <button class="sf-button secondary" :disabled="busy" @click="emit('import')">从 JSON 恢复</button>
+    <button v-if="desktop" class="link-button" :disabled="busy" @click="emit('refresh-backups')">刷新历史备份</button>
+  </div>
+  <p class="setting-hint">恢复会替换当前工作区的学习记录。已登录时，更改可能同步到其他设备。建议先导出一份当前记录。</p>
+  <template v-if="backups.length">
+    <label class="native-field">本机历史备份
+      <select v-model="backupSelection" :disabled="busy">
+        <option value="">请选择备份</option>
+        <option v-for="item in backups" :key="item.name" :value="item.name">{{item.label||item.name}}</option>
+      </select>
+    </label>
+    <button class="sf-button secondary" :disabled="busy||!backups.some(item=>item.name===backupSelection)" @click="emit('restore-backup',backupSelection)">恢复选中备份</button>
+  </template>
+  <p v-else-if="desktop" class="setting-hint">暂无本机历史备份。</p>
+</details>
 </div></div></template>

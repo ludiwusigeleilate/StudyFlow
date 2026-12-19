@@ -38,3 +38,7 @@ for(const change of [
 }
 assert.throws(()=>parseBackup(createBackup({...source,checkins:['2026-13-01']})),/打卡/);
 assert.throws(()=>parseBackup(createBackup({...source,sessions:[{id:1,date:'2026-02-30'}]})),/专注/);
+
+// Numeric IDs are normalized on import, so aliases must not collide.
+assert.throws(()=>parseBackup(createBackup({...source,tasks:[source.tasks[0],{...source.tasks[0],id:'01'}]})),/重复/);
+assert.throws(()=>createBackup({...source,advice:'a'.repeat(8_000_001)}),/大小限制/);

@@ -49,7 +49,7 @@ import {suggestAdaptivePlan,reviewTaskCandidates} from './lib/learning.mjs';
 import {rebaseStudyState} from './lib/rebase.mjs';
 import { createTaskBatch, createTaskInstances, detectConflict, localDay, suggestSchedule, suggestRecovery, validateTaskFields } from './lib/planner.mjs';
 import { normalizeNoteInput, reviewNote } from './lib/notes.mjs';
-import { BACKUP_FORMAT, createBackup, parseBackup } from './lib/backup.mjs';
+import { BACKUP_FORMAT, BACKUP_TEXT_LIMIT, createBackup, parseBackup } from './lib/backup.mjs';
 import { checkpointFocus, emptyFocus, finishFocus, FOCUS_CHECKPOINT_MS, FOCUS_INTERRUPTION_MS, focusElapsedSeconds, focusTargetSeconds, normalizeFocus, pauseFocus, restoreFocus, startFocus } from './lib/focus-core.mjs';
 import { playFocusChime, prepareFocusAudio } from './lib/focus-sound.mjs';
 import { copyStudySnapshot, createSaveQueue } from './lib/save-queue.mjs';
@@ -255,7 +255,7 @@ function commit(updates,reason='更新学习安排') {
   if (!state.value || dataError.value) return;
   const previous=state.value;
   const next=applyExamDate({ ...state.value, ...copyStudySnapshot(updates) });
-  if(Array.isArray(updates.tasks)){
+  if(reason!==null&&Array.isArray(updates.tasks)){
     const beforeById=new Map(previous.tasks.map(task=>[task.id,task]));
     next.tasks=next.tasks.map(task=>{
       const before=beforeById.get(task.id);
@@ -957,7 +957,11 @@ async function exportBackup(allowUnsaved=false){
 async function applyBackup(content,source='文件'){
   let incoming;
   try{incoming=parseBackup(content);}catch(e){notify(`导入失败：${e.message}`);return false;}
-  const confirmed=window.confirm(`确定用${source}替换本机全部学习记录吗？\n\n当前：${state.value.tasks.length} 项任务、${state.value.notes.length} 条笔记、${state.value.sessions.length} 条专注记录。\n恢复前建议先导出本地备份。此操作无法直接撤销。`);
+  if(focusDraft.value.status==='running'||focusDraft.value.segments.length){
+    notify('请先结束并保存当前专注，再恢复备份。');return false;
+  }
+  const revision=stateRevision;
+  const confirmed=window.confirm(`确定用${source}替换本机全部学习记录吗？\n备份：${incoming.tasks.length} 项任务、${incoming.notes.length} 条笔记、${incoming.sessions.length} 条专注记录。\n\n当前：${state.value.tasks.length} 项任务、${state.value.notes.length} 条笔记、${state.value.sessions.length} 条专注记录。\n已登录时，恢复可能同步到其他设备。建议先导出本地备份。此操作无法直接撤销。`);
   if(!confirmed)return false;
   await saveQueue.flush();
   if(dataError.value)throw new Error('现有数据未能安全保存，已取消恢复');
@@ -966,9 +970,11 @@ async function applyBackup(content,source='文件'){
     const checkpoint=await window.studyflowDesktop.workspaceCheckpoint(kind);
     if(!checkpoint?.ok)throw new Error(`未能备份原有数据，已取消恢复：${checkpoint?.error||'未知错误'}`);
   }
-  // Keep local cloud project binding, which is not part of the study snapshot.
+  if(revision!==stateRevision||dataError.value)throw new Error('当前记录已变化或保存失败，请检查后重新恢复');
+  // Restored records can reuse old IDs. Never apply the previous undo stack to them.
+  undoEntries.value=[];
   plannerEpoch.value++;aiPlanHistory.value=[];adjustmentHistory.value=[];assistantHistory.value=[];overdueHistory.value=[];
-  commit({...incoming,cloudConfig:state.value.cloudConfig||null});
+  commit({...initialState(incoming),cloudConfig:state.value.cloudConfig||null},null);
   await saveQueue.flush();
   if(dataError.value)throw new Error(dataError.value);
   notify(`${source}恢复完成`);
@@ -976,8 +982,11 @@ async function applyBackup(content,source='文件'){
   return true;
 }
 async function refreshLocalBackups(){
-  const result=await window.studyflowDesktop?.workspaceListBackups?.();
-  if(result?.ok)localBackups.value=result.items||[];
+  try{
+    const result=await window.studyflowDesktop?.workspaceListBackups?.();
+    if(result?.ok)localBackups.value=Array.isArray(result.items)?result.items:[];
+    else if(result)notify('未能读取历史备份列表');
+  }catch{notify('未能读取历史备份列表');}
 }
 async function restoreLocalBackup(name){
   if(!name||externalBusy.value)return;
@@ -1009,8 +1018,10 @@ async function importBackup(){
 }
 async function onBackupFile(event){
   const file=event.target.files?.[0];event.target.value='';if(!file)return;
-  if(file.size>8_000_000){notify('备份超过 8 MB');return;}
-  try{await applyBackup(await file.text());}catch(e){notify(`文件读取失败：${e.message}`);}
+  if(file.size>BACKUP_TEXT_LIMIT*3){notify('备份超过容量限制');return;}
+  if(externalBusy.value)return;
+  externalBusy.value=true;
+  try{await applyBackup(await file.text());}catch(e){notify(`恢复失败：${e.message}`);}finally{externalBusy.value=false;}
 }
 
 async function refreshUpdateStatus(){

@@ -9,6 +9,7 @@ import {validAvatar} from './avatar.mjs';
 import {normalizeAppearance} from './appearance.mjs';
 import {cleanEvents} from './calendar-events.mjs';
 export const BACKUP_FORMAT='studyflow-backup-v1';
+export const BACKUP_TEXT_LIMIT=8_000_000;
 const DATE=/^\d{4}-\d{2}-\d{2}$/;
 const CLOCK=/^([01]\d|2[0-3]):[0-5]\d$/;
 const short=(input,limit)=>typeof input==='string'?input.slice(0,limit):'';
@@ -16,11 +17,15 @@ const positive=(value,max=100000)=>Math.max(0,Math.min(max,Number.isFinite(Numbe
 
 export function createBackup(state) {
   const { page:_page, focusDraft:_focusDraft, cloudConfig:_cloudConfig, ...rest }=state;
-  return JSON.stringify({format:BACKUP_FORMAT,createdAt:new Date().toISOString(),state:{...rest,page:'home',focusDraft:null}},null,2);
+  const envelope={format:BACKUP_FORMAT,createdAt:new Date().toISOString(),state:{...rest,page:'home',focusDraft:null}};
+  const formatted=JSON.stringify(envelope,null,2);
+  const content=formatted.length<=BACKUP_TEXT_LIMIT?formatted:JSON.stringify(envelope);
+  if(content.length>BACKUP_TEXT_LIMIT)throw new Error('备份文件超过大小限制（800 万字符）');
+  return content;
 }
 
 export function parseBackup(source) {
-  if (typeof source!=='string'||source.length>8_000_000)throw new Error('备份文件超过大小限制（8MB）');
+  if (typeof source!=='string'||source.length>BACKUP_TEXT_LIMIT)throw new Error('备份文件超过大小限制（800 万字符）');
   let parsed;
   try{parsed=JSON.parse(source);}catch{throw new Error('文件不是有效的 JSON');}
   if(parsed?.format!==BACKUP_FORMAT)throw new Error('备份格式不受支持，请使用 StudyFlow 导出的备份');
@@ -32,9 +37,9 @@ export function parseBackup(source) {
   if(!s.notes.every(n=>n&&Number.isSafeInteger(Number(n.id))&&Number(n.id)>0&&typeof n.title==='string'&&n.title.length<=120))throw new Error('备份笔记格式有误');
   if(!s.sessions.every(r=>r&&Number.isSafeInteger(Number(r.id))&&Number(r.id)>0&&typeof r.date==='string'&&canonicalDate(r.date)))throw new Error('备份专注记录格式有误');
   if(!s.checkins.every(d=>typeof d==='string'&&canonicalDate(d)))throw new Error('备份打卡日期有误');
-  if(s.tasks.length!==new Set(s.tasks.map(t=>String(t.id))).size ||
-    s.notes.length!==new Set(s.notes.map(n=>String(n.id))).size ||
-    s.sessions.length!==new Set(s.sessions.map(r=>String(r.id))).size)throw new Error('备份包含重复记录标识符');
+  if(s.tasks.length!==new Set(s.tasks.map(t=>Number(t.id))).size ||
+    s.notes.length!==new Set(s.notes.map(n=>Number(n.id))).size ||
+    s.sessions.length!==new Set(s.sessions.map(r=>Number(r.id))).size)throw new Error('备份包含重复记录标识符');
   for(const task of s.tasks){
     const error=scheduleError(task);
     if(error)throw new Error(error);
