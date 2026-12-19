@@ -14,10 +14,32 @@ export function taskConstraintError(task,tasks){
  return '';
 }
 export function dependencyError(task,tasks){
- const all=new Map(tasks.map(item=>[item.id,item]));all.set(task.id,task);
- const visiting=new Set(),done=new Set();
- function visit(id){if(visiting.has(id))return true;if(done.has(id))return false;const item=all.get(id);if(!item)return true;visiting.add(id);for(const before of item.dependsOn||[])if(visit(before))return true;visiting.delete(id);done.add(id);return false;}
- return visit(task.id)?'任务依赖存在循环或引用了不存在的任务':'';
+  if(task.dependsOn==null||Array.isArray(task.dependsOn)&&!task.dependsOn.length)return '';
+  const error='任务依赖存在循环或引用了不存在的任务';
+  const all=new Map(tasks.map(item=>[item.id,item]));
+  all.set(task.id,task);
+  // A valid imported plan can have 20,000 tasks in one dependency chain.
+  // Track the next edge per node instead of using the JavaScript call stack.
+  const visiting=new Set([task.id]),done=new Set();
+  const stack=[{item:task,index:0}];
+  while(stack.length){
+    const frame=stack.at(-1);
+    const required=frame.item.dependsOn??[];
+    if(!Array.isArray(required))return error;
+    if(frame.index===required.length){
+      visiting.delete(frame.item.id);
+      done.add(frame.item.id);
+      stack.pop();
+      continue;
+    }
+    const id=required[frame.index++];
+    if(done.has(id))continue;
+    const item=all.get(id);
+    if(!item||visiting.has(id))return error;
+    visiting.add(id);
+    stack.push({item,index:0});
+  }
+  return '';
 }
 
 // Only dependencies inside the selection affect traversal. The caller checks

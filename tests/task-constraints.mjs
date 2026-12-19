@@ -37,3 +37,14 @@ assert.equal(next.due,'2026-11-04');
 assert.equal(next.remainingMinutes,60);
 assert.equal(next.checklist[0].done,false);
 assert.notEqual(next.scheduleBlocks[0].id,'first');
+
+const chain=Array.from({length:20_000},(_,i)=>({id:i+1,dependsOn:i?[i]:[]}));
+assert.equal(dependencyError(chain.at(-1),chain),'');
+chain[0].dependsOn=[chain.length];
+assert.match(dependencyError(chain.at(-1),chain),/循环/);
+chain[0].dependsOn=[chain.length+1];
+assert.match(dependencyError(chain.at(-1),chain),/不存在/);
+const diamond=[{id:1},{id:2,dependsOn:[1]},{id:3,dependsOn:[1]},{id:4,dependsOn:[2,3]}];
+assert.equal(dependencyError(diamond.at(-1),diamond),'','shared ancestors do not create cycles');
+assert.match(dependencyError({...diamond[0],dependsOn:[4]},diamond),/循环/);
+console.log('PASS dependency validation: 20,000 tasks, deep cycle, missing reference, shared ancestor and unsaved edits');
