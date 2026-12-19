@@ -41,7 +41,7 @@ export async function installMobileRuntime(){
    const day=localDay(date),count=(input.taskSchedule||[]).filter(t=>t.due<=day).length;
    if(count)notifications.push({id:1000+i,title:'StudyFlow · 今日学习',body:`有 ${count} 项待办，打开查看学习计划。`,schedule:{at:date,allowWhileIdle:false},extra:{page:'home'}});
   }
-  if(input?.enabled)for(const item of scheduledTaskReminders(input))notifications.push({id:item.id,title:'StudyFlow · 任务提醒',body:item.title,schedule:{at:item.at,allowWhileIdle:false},extra:{page:'home',taskId:item.taskId}});
+  if(input?.enabled)for(const item of scheduledTaskReminders(input))notifications.push({id:item.id,title:'StudyFlow · 任务提醒',body:item.title,schedule:{at:item.at,allowWhileIdle:false},extra:{page:'task',taskId:item.taskId,workspaceId:input.workspaceId}});
   for(const [index,event] of (input?.events||[]).filter(event=>!event.done).slice(0,500).entries()){
    const at=new Date(`${event.date}T${event.time}:00`).getTime()-Number(event.minutesBefore||0)*60000;if(!Number.isFinite(at)||at<=Date.now())continue;
    const notification={id:4000+index,title:'StudyFlow · 日历事件',body:event.title,schedule:{at:new Date(at),allowWhileIdle:false},extra:{page:'calendar',eventId:event.id}};
@@ -62,7 +62,13 @@ export async function installMobileRuntime(){
    await LocalNotifications.schedule({notifications:[{id:2001,title:'StudyFlow · 专注完成',body:'计时已结束，打开应用查看学习记录。',schedule:{at:new Date(Date.now()+seconds*1000)},sound:null,extra:{page:'focus'}}]});
   }
  }
- const effects={reminder,
+ // Cancel and reschedule as a single ordered operation across rapid edits.
+ let notificationsReady=Promise.resolve();
+ const effects={reminder:input=>{
+   const run=notificationsReady.then(()=>reminder(input));
+   notificationsReady=run.catch(()=>{});
+   return run;
+ },
   focusNotify:async type=>{
    // Pomodoro already has a scheduled native notification (id 2001).
    if(type==='pomodoro-done')return {ok:true};
@@ -100,7 +106,12 @@ export async function installMobileRuntime(){
   await App.addListener('appStateChange',({isActive})=>bridge.lifecycle(isActive).catch(()=>{}));
   const openURL=url=>{try{const parsed=new URL(url);if(parsed.protocol!=='studyflow:')return;if(parsed.hostname==='auth'&&parsed.pathname==='/recovery'){const result=bridge.cloudOpenRecovery({url});if(!result.ok)bridge.widgetAction({type:'recovery',error:result.error});return;}const type=parsed.hostname==='task'?'task':parsed.hostname==='settings'?'settings':'open';bridge.widgetAction({type,id:Number(parsed.searchParams.get('id')),workspaceId:parsed.searchParams.get('workspaceId')||undefined});}catch{}};
   await App.addListener('appUrlOpen',event=>openURL(event.url));const launch=await App.getLaunchUrl();if(launch?.url)setTimeout(()=>openURL(launch.url),1000);
-  await LocalNotifications.addListener('localNotificationActionPerformed',event=>bridge.widgetAction({type:event.notification.extra?.page==='focus'?'focus':event.notification.extra?.page==='calendar'?'calendar':'open'}));
+  await LocalNotifications.addListener('localNotificationActionPerformed',event=>{
+   const extra=event.notification.extra||{};
+   if(extra.page==='task'&&Number.isSafeInteger(extra.taskId)&&extra.workspaceId){
+    bridge.widgetAction({type:'task',id:extra.taskId,workspaceId:extra.workspaceId});
+   }else bridge.widgetAction({type:['focus','calendar'].includes(extra.page)?extra.page:'open'});
+  });
   await Keyboard.addListener('keyboardWillShow',()=>document.documentElement.classList.add('keyboard-visible'));await Keyboard.addListener('keyboardWillHide',()=>document.documentElement.classList.remove('keyboard-visible'));
   await StatusBar.setStyle({style:Style.Light}).catch(()=>{});
   await App.addListener('backButton',()=>{if(document.querySelector('.modal-overlay'))window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));else bridge.widgetAction({type:'back'});});

@@ -43,3 +43,17 @@ export function removeTaskFocusMinutes(task, session) {
   }
   return next;
 }
+
+// Undo only the fields touched by removal. A later rename, category change or
+// replan must survive. Do not overwrite new focus progress or a manual status.
+export function restoreSessionProgress(current,before,after) {
+  if (!current || !before || !after || current.id!==before.id || current.id!==after.id) return null;
+  const fields=['actual','remainingMinutes','done','status','autoCompletedByFocus'];
+  if (fields.some(key=>current[key]!==after[key]) || current.minutes!==after.minutes) return null;
+  const restored={...current};
+  for (const key of fields) {
+    if (Object.hasOwn(before,key)) restored[key]=before[key];
+    else delete restored[key];
+  }
+  return restored;
+}

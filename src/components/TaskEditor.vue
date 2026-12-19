@@ -50,8 +50,8 @@ const count = ref(7);
 const editScope=ref('one');
 const editing = computed(() => props.task?.id!=null);
 const firstDay=computed(()=>blockSummary.value?.due||form.due);
-const repeatEnd=computed(()=>{
-  if(repeat.value==='none'||!form.due||!Number.isInteger(count.value)||count.value<2||count.value>365)return '';
+const repeatDays=computed(()=>{
+  if(repeat.value==='none'||!firstDay.value||!Number.isInteger(count.value)||count.value<2||count.value>365)return '';
   try{return repeatDates(firstDay.value,repeat.value,count.value);}catch{return '';}
 });
 
@@ -99,8 +99,8 @@ function save() {
           <label class="field">任务类别<select v-model="form.category" aria-label="任务类别"><option v-if="editing&&!form.category" value="">未分类（保留原样）</option><option value="learning">学习</option><option value="work">工作</option><option value="life">生活</option></select></label>
           <label v-if="form.category==='learning'" class="field">科目（可不选）<select v-model="form.subject"><option value="">不指定科目</option><option v-for="subject in subjects" :key="subject">{{ subject }}</option></select></label>
           <label class="field">优先级<select v-model="form.priority"><option>高</option><option>中</option><option>低</option></select></label>
-          <label class="field">计划日期<input v-model="form.due" type="date" :disabled="!!form.scheduleBlocks.length" required /></label>
-          <label class="field">预计时长（分钟）<input v-model.number="form.minutes" :disabled="!!form.scheduleBlocks.length" type="number" min="5" max="600" required @change="updateEndFromDuration" /></label>
+          <label class="field">计划日期<input v-if="form.scheduleBlocks.length" :value="firstDay" type="date" disabled /><input v-else v-model="form.due" type="date" required /></label>
+          <label class="field">预计时长（分钟）<input v-if="form.scheduleBlocks.length" :value="blockSummary?.minutes??''" type="number" disabled /><input v-else v-model.number="form.minutes" type="number" min="5" max="600" required @change="updateEndFromDuration" /></label>
         </div>
         <div v-if="!form.scheduleBlocks.length" class="duration-presets" role="group" aria-label="快捷选择任务时长"><span>常用时长</span><button v-for="minutes in [25,45,60,90,120]" :key="minutes" type="button" :aria-pressed="form.minutes===minutes" @click="form.minutes=minutes;updateEndFromDuration()">{{minutes}} 分钟</button></div><p v-if="form.scheduleBlocks.length" class="setting-hint" aria-live="polite">{{blockSummary?'首日 '+blockSummary.due+'，合计 '+blockSummary.minutes+' 分钟。':'请检查分段日期和时间。'}}在下方分段安排中修改，移除全部时段可改为灵活任务。</p>
         <label v-else class="native-check"><input type="checkbox" :checked="fixed" @change="setFixed($event.target.checked)">指定开始和结束时间</label>
@@ -113,11 +113,11 @@ function save() {
         <p v-if="blockError" class="form-error" role="alert">{{blockError}}</p>
         <div v-if="goals.length&&form.category==='learning'" class="form-grid"><label class="field">关联目标<select v-model="form.goalId" aria-label="任务关联目标"><option value="">不关联</option><option v-for="g in goals" :key="g.id" :value="g.id">{{g.title}}</option></select></label><label v-if="selectedGoal" class="field">关联章节<select v-model="form.chapterId" aria-label="任务关联章节"><option value="">整个目标</option><option v-for="c in selectedGoal.chapters" :key="c.id" :value="c.id">{{c.title}}</option></select></label></div>
         <details class="task-details-editor" :open="!!form.description||!!form.checklist.length"><summary>任务说明与步骤</summary><label class="field">任务说明<textarea v-model="form.description" rows="3" maxlength="4000" placeholder="学习范围、材料位置或需要注意的内容…"></textarea></label><div class="editor-step-list"><div v-for="(step,index) in form.checklist" :key="step.id" class="editor-step"><label><input v-model="step.done" type="checkbox" :aria-label="`完成步骤 ${step.title}`"><span>{{step.title}}</span></label><button class="tiny-action danger-hover" type="button" :aria-label="`移除步骤 ${step.title}`" @click="form.checklist.splice(index,1)">移除</button></div></div><div class="step-entry"><input v-model="stepTitle" aria-label="新步骤" maxlength="120" placeholder="添加一个学习步骤…" @keydown.enter.prevent="!$event.isComposing&&$event.keyCode!==229&&addStep()"><button class="sf-button secondary" type="button" :disabled="!stepTitle.trim()||form.checklist.length>=20" @click="addStep">添加步骤</button></div><p class="setting-hint">步骤勾选只记录进度，整项任务完成由你确认。</p></details>
-        <fieldset v-if="editing&&task.seriesId" class="repeat-panel"><legend>重复任务修改范围</legend><label class="native-check"><input v-model="editScope" type="radio" value="one">只修改这一次</label><label class="native-check"><input v-model="editScope" type="radio" value="future">修改这次及之后的任务</label></fieldset>
+        <fieldset v-if="editing&&task.seriesId" class="repeat-panel"><legend>重复任务修改范围</legend><label class="native-check"><input v-model="editScope" type="radio" value="one">只修改这一次</label><label class="native-check"><input v-model="editScope" type="radio" value="future">修改这次及之后的任务</label><p v-if="editScope==='future'" class="setting-hint">后续任务中，只修改未锁定、尚未开始的待办。任务状态和步骤完成进度只对本次生效。</p></fieldset>
         <div v-if="!editing" class="repeat-panel">
           <label class="field">重复方式<select v-model="repeat"><option value="none">不重复 · 仅一天</option><option value="daily">每天</option><option value="weekdays">每个工作日</option><option value="weekly">每周</option></select></label>
           <label v-if="repeat !== 'none'" class="field">生成次数（最多 365 次）<input v-model.number="count" type="number" min="2" max="365" required /></label>
-          <p v-if="repeatEnd" class="setting-hint">从 {{repeatEnd[0]}} 到 {{repeatEnd.at(-1)}}，共 {{count}} 项任务。</p>
+          <p v-if="repeatDays" class="setting-hint">从 {{repeatDays[0]}} 到 {{repeatDays.at(-1)}}，共 {{count}} 项任务。</p>
         </div>
         <details class="task-constraints-editor"><summary>截止、完成标准与前置任务</summary><div class="form-grid"><label class="field">任务截止日期<input v-model="form.deadline" type="date" :min="firstDay"></label><label class="field">预计剩余工作量（分钟）<input v-model="form.remainingMinutes" type="number" min="0" max="600" placeholder="可留空，或按实际进度修订"></label></div><label class="field">完成标准<textarea v-model="form.completionCriteria" maxlength="500" rows="2" placeholder="例如：独立完成本章练习并整理错题"></textarea></label><label class="field">前置任务<select v-model="form.dependsOn" multiple aria-label="前置任务"><option v-for="item in tasks.filter(item=>item.id!==task?.id)" :key="item.id" :value="item.id">{{item.done?'✓ ':''}}{{item.title}}</option></select></label><button type="button" class="link-button" @click="form.dependsOn=[]">清除前置任务</button><p class="setting-hint">前置任务必须先完成或先排好时间。专注计时会自动扣减剩余量；预计总时长和实际学习记录会保留，你也可以手动修订剩余量。</p></details><label class="native-check"><input v-model="form.locked" type="checkbox">锁定此安排，自动排程和助手不可移动</label><p class="setting-hint">如需改期，请先解除锁定；已有专注记录继续保留。</p><p v-if="error" class="form-error" role="alert">{{ error }}</p>
         <div class="dialog-actions"><button type="button" class="sf-button secondary" @click="emit('close')">取消</button><button class="sf-button primary" type="submit">{{ editing ? '保存修改' : repeat === 'none' ? '创建任务' : `创建 ${count} 项任务` }}</button></div>

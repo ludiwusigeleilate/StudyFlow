@@ -95,6 +95,7 @@ export function createTaskInstances(tasks, fields, rule = 'none', count = 1, edi
   const dates = repeatDates(fields.due, rule, rule === 'none' ? 1 : count);
   const highestId = tasks.reduce((max, t) => Math.max(max, Number(t.id) || 0), 0);
   let nextId = Math.max(Date.now(), highestId + 1);
+  if(!Number.isSafeInteger(nextId+dates.length-1))return {created:[],error:'任务标识已达上限。'};
   const seriesId=rule==='none'?undefined:`series-${nextId}-${Math.random().toString(36).slice(2,8)}`;
   const created = dates.map((due,index) => normalizeTaskSchedule({
     id: nextId++, ...(seriesId?{seriesId,seriesIndex:index,seriesRule:rule}:{}), ...(fields.status?{status:fields.status,done:fields.status==='done'}:{}), title: String(fields.title).trim(), subject: fields.subject||'',

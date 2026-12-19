@@ -59,6 +59,9 @@ export function undoOverdueRecovery(state,proposal){
   let tasks=[...state.tasks],restored=0,kept=0;
   const started=t=>t.actual>0||t.done||(state.sessions||[]).some(s=>s.taskId===t.id)||(state.focusDraft?.taskId===t.id&&state.focusDraft.status!=='idle');
   for(const change of proposal.changes){
+    const references=tasks.some(t=>t.dependsOn?.some(id=>change.addedIds.includes(id)))||
+      state.settings?.taskReminders?.some(r=>change.addedIds.includes(r.taskId));
+    if(references){kept++;continue;}
     const originals=[change.after,...proposal.added.filter(t=>change.addedIds.includes(t.id))];
     if(originals.some(expected=>{const current=tasks.find(t=>t.id===expected.id);return !current||started(current)||!sameRecord(current,expected);})){kept++;continue;}
     tasks=tasks.filter(t=>!change.addedIds.includes(t.id)).map(t=>t.id===change.id?change.before:t);restored++;

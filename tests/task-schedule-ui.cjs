@@ -59,7 +59,17 @@ const server=http.createServer((req,res)=>{
   await dialog.getByLabel('任务状态',{exact:true}).selectOption('pending');await dialog.getByRole('button',{name:'保存修改',exact:true}).click();await dialog.waitFor({state:'hidden'});
   await page.getByRole('button',{name:'待完成',exact:true}).click();await page.getByRole('button',{name:'跨天分段复习',exact:true}).waitFor();
   await page.locator('.plan-week-controls').getByLabel('选择日期',{exact:true}).fill(dates[1]);await page.getByRole('button',{name:'跨天分段复习',exact:true}).waitFor();
-  assert.equal(await page.getByRole('button',{name:'跨天分段复习',exact:true}).count(),1,'second-day task is shown once');
+  const secondDay=page.getByRole('button',{name:'跨天分段复习',exact:true});
+  assert.equal(await secondDay.count(),1,'second-day task is shown once');
+  const row=page.locator('.sf-task-row').filter({has:secondDay});
+  assert.equal(await row.locator('.task-slot').innerText(),'09:00—09:30');
+  assert.match(await row.locator('.task-subline').innerText(),/30 分钟/);
+  await secondDay.click();
+  dialog=page.getByRole('dialog',{name:'编辑任务',exact:true});
+  await dialog.getByRole('button',{name:'移除时段 2'}).click();
+  await dialog.getByRole('button',{name:'移除时段 1'}).click();
+  assert.equal(await dialog.getByLabel('指定开始和结束时间').isChecked(),false);
+  await dialog.getByRole('button',{name:'取消',exact:true}).click();
   await page.reload();if(width<600)await page.getByRole('navigation',{name:'手机学习导航'}).getByRole('button',{name:'计划',exact:true}).click();else await page.getByRole('navigation',{name:'学习空间'}).getByRole('button',{name:'计划与日历',exact:true}).click();await page.getByRole('heading',{name:'计划与日历',exact:true}).waitFor();
   const final=await page.evaluate(()=>({task:window.__ui.get().tasks.find(t=>t.title==='跨天分段复习'),sessions:window.__ui.get().sessions,historical:window.__ui.get().tasks.find(t=>t.id===901)}));
   assert.equal(final.task.status,'pending');assert.equal(final.task.done,false);assert.deepEqual(final.task.scheduleBlocks,created.scheduleBlocks);

@@ -84,12 +84,11 @@ try{
   await db.query("UPDATE public.studyflow_square_comments SET created_at=now()-interval '10 seconds'");
   await rpc(ids[1],'comment',{requestId:key(),postId:post.id,body:'测试加油',nickname:'调试乙',avatar:''},normalize);
   assert.equal((await rpc(ids[0],'comments',{postId:post.id},normalize)).items[0].userId,ids[1]);
-  assert.throws(()=>normalize('block',{userId:ids[1],blocked:true}),/不支持/,'current clients no longer expose block commands');
-  const legacyInput=(_action,input)=>input;
-  await rpc(ids[0],'block',{userId:ids[1],blocked:true},legacyInput);
+  assert.throws(()=>normalize('block',{userId:ids[1],blocked:true}),/不支持/,'reject block requests without explicit user confirmation');
+  await rpc(ids[0],'block',{userId:ids[1],blocked:true,confirmed:true},normalize);
   assert.equal((await rpc(ids[1],'feed',{},normalize)).items.length,0);
-  assert.equal((await rpc(ids[0],'blocked',{},legacyInput)).items[0].userId,ids[1]);
-  await rpc(ids[0],'block',{userId:ids[1],blocked:false},legacyInput);
+  assert.equal((await rpc(ids[0],'blocked',{},normalize)).items[0].userId,ids[1]);
+  await rpc(ids[0],'block',{userId:ids[1],blocked:false,confirmed:true},normalize);
  }
  await db.query("SELECT set_config('request.jwt.claims',$1,false)",[JSON.stringify({sub:ids[0],role:'anon'})]);
  await assert.rejects(db.query("SELECT public.studyflow_square('feed','{}')"),/请先登录/);

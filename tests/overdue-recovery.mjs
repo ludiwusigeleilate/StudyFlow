@@ -31,3 +31,7 @@ const occupied=Array.from({length:6},(_,i)=>task(10+i,{due:`2026-10-${22+i}`,min
 const tight={...state,tasks:[task(1),...occupied],settings:{dailyBudget:60,studyTimetable:{windows:[{id:'daily',label:'学习',kind:'study',weekdays:[0,1,2,3,4,5,6],start:'08:00',end:'09:00'}]}}};
 assert.equal(suggestOverdueRecovery(tight,{ids:[1],mode:'shrink',date:day,sessionMinutes:60},now).changes.length,0,'both split parts must fit the original seven-day horizon');
 console.log('PASS overdue recovery: preview, split retains work, protected records, stale rejection, defer and safe undo');
+
+const linked={...applied,tasks:[...applied.tasks,task(8,{dependsOn:[plan.added[0].id]})]};
+assert.equal(undoOverdueRecovery(linked,plan).kept,1,'later dependencies on a split task survive undo');
+assert.equal(undoOverdueRecovery({...applied,settings:{taskReminders:[{taskId:plan.added[0].id,minutesBefore:5}]}},plan).kept,1);

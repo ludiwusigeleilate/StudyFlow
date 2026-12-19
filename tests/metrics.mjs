@@ -34,3 +34,12 @@ assert.equal(year.months[11].percentage,null,'no denominator is not 100%');
 assert.equal(planProgress([], '2026-10-12').percentage,null);
 assert.equal(monthDates('2028-02').dates.length,29,'leap year');
 console.log('PASS METRICS: daily activity, plan completion for natural month/year, future-task exclusion');
+
+const crossMonth={...state,tasks:[{id:1,due:'2026-10-31',minutes:90,scheduleBlocks:[
+ {date:'2026-11-01',start:'09:00',end:'09:30'},
+ {date:'2026-10-31',start:'08:00',end:'09:00'}
+]}]};
+const progress=monthPlanProgress(crossMonth,'2026-10','2026-10-31');
+assert.equal(progress.upcoming,1);
+assert.equal(progress.dueMinutes,0,'multi-day work is due only after the final block date');
+assert.equal(monthPlanProgress(crossMonth,'2026-10','2026-11-01').dueMinutes,90);

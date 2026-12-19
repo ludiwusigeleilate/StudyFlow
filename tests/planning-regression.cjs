@@ -32,10 +32,15 @@ const {chromium} = require('playwright');
       await navigate();
       const date=page.getByLabel('选择日期',{exact:true});
       await date.fill('2035-04-02');
+      assert.equal(await page.evaluate(()=>performance.getEntriesByType('resource').some(r=>r.name.includes('/StudyAI-'))),false,
+        'planning should work before loading the agent bundle');
       await button('日历视图').click();
       await page.getByRole('heading',{name:'2035-04-02 日程'}).waitFor();
       await button('任务视图').click();
       assert.equal(await date.inputValue(),'2035-04-02');
+      await page.getByLabel('筛选当日任务').fill('不存在的任务');
+      await button('显示当日全部任务').click();
+      assert.equal(await page.locator('.sf-task-row').count(),3);
       await page.locator('.plan-tools>summary').click();
       await page.locator('.schedule-skipped summary').click();
       assert.match(await page.locator('.schedule-skipped').innerText(),/待补前置.*前置任务/);

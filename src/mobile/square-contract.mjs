@@ -6,6 +6,12 @@ function normalizeSquareCommand(action,input={}){
  const content=(value,max)=>{const result=text(value,max);if(!result||result.length>max)throw Error(`内容需为 1～${max} 字`);return result;};
  const nickname=value=>{const result=text(value,24);if(!result||result.length>24||/[\r\n\x00-\x1f]/.test(result))throw Error('公开昵称需为 1～24 字');return result;};
  const avatar=value=>{if(!value)return '';if(typeof value!=='string'||value.length>120000||!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(value))throw Error('公开头像无效或过大，请关闭头像分享后重试');return value;};
+ if(action==='blocked')return {};
+ if(action==='block'){
+  if(input.confirmed!==true)throw Error('不支持未确认的屏蔽操作');
+  if(typeof input.userId!=='string'||!/^[a-zA-Z0-9_-]{1,128}$/.test(input.userId)||typeof input.blocked!=='boolean')throw Error('屏蔽对象或状态无效');
+  return {userId:input.userId,blocked:input.blocked};
+ }
  if(action==='feed'){const filter=['all','checkin','mine'].includes(input.filter)?input.filter:'all';return {filter,...(input.before?{before:id(input.before)}:{})};}
  if(action==='publish'){
   const kind=input.kind==='checkin'?'checkin':input.kind==='progress'?'progress':null;if(!kind)throw Error('动态类型无效');

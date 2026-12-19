@@ -1,6 +1,7 @@
 import {validateScheduleCapacity} from './schedule-capacity.mjs';
-import {shiftTaskSchedule,isTaskActive,taskBlocks,taskScheduledDate} from './task-schedule.mjs';
-import {taskConstraintError} from './task-constraints.mjs';
+import {taskDetails} from './task-details.mjs';
+import {normalizeTaskSchedule,shiftTaskSchedule,isTaskActive,taskBlocks,taskScheduledDate} from './task-schedule.mjs';
+import {taskConstraintError,dependencyError} from './task-constraints.mjs';
 import {detectConflict,shiftDay,validateTaskFields} from './planner.mjs';
 // Date changes are atomic: preserve fixed time slots and reject collisions.
 export function rescheduleTasks(tasks,ids,date,state={}){
@@ -24,4 +25,71 @@ export function rescheduleTasks(tasks,ids,date,state={}){
    }
  }
  return {tasks:next,count:chosen.length,error:''};
+}
+
+// Validate the proposed final state once. A batch may complete an entire
+// chain together, but cannot reopen only the prerequisite of a completed task.
+export function taskChangeError(tasks, changedIds) {
+  const changed = new Set(changedIds);
+  const byId = new Map(tasks.map(t=>[t.id,t]));
+  for (const task of tasks) {
+    const affected = task.dependsOn?.some(id=>changed.has(id));
+    if (!affected && !changed.has(task.id)) continue;
+    if (task.done && task.dependsOn?.some(id=>!byId.get(id)?.done)) {
+      return affected ? '已有完成的后续任务，请先取消其完成状态。' : '请先完成前置任务。';
+    }
+    if (taskBlocks(task).length) {
+      const error = taskConstraintError(task,tasks);
+      if (error) return error;
+    }
+  }
+  return '';
+}
+
+export function restoreDeletedTasks(state, records) {
+  const ids = new Set(state.tasks.map(t=>t.id));
+  if (records.some(t=>ids.has(t.id))) return {error:'任务标识已被使用，未覆盖现有任务。'};
+  const tasks = [...state.tasks,...records];
+  const error = taskChangeError(tasks,records.map(t=>t.id));
+  if (error) return {error};
+  for (const task of records) {
+    if (dependencyError(task,tasks)) return {error:'前置任务已变化，暂时无法恢复。'};
+    const conflict = detectConflict(task,tasks,task.id);
+    if (conflict) return {error:`时段已被「${conflict.title}」占用，请先调整安排再撤销。`};
+  }
+  return {tasks};
+}
+
+// Later occurrences own their progress. A bulk edit must not copy the
+// selected occurrence's completed steps or overwrite historical work.
+export function editableSeries(state, original) {
+  const started = new Set((state.sessions || []).map(s=>s.taskId));
+  if (state.focusDraft?.status && state.focusDraft.status!=='idle') started.add(state.focusDraft.taskId);
+  return state.tasks.filter(task => task.id===original.id || (
+    original.seriesId && task.seriesId===original.seriesId && task.seriesIndex>original.seriesIndex &&
+    isTaskActive(task) && !task.locked && !task.actual && !started.has(task.id) &&
+    !task.checklist?.some(step=>step.done)
+  ));
+}
+
+export function seriesUpdate(task, original, fields) {
+  const current = task.id===original.id;
+  const delta = Math.round((Date.parse(task.due)-Date.parse(original.due))/86400000);
+  const due = shiftDay(fields.due,delta);
+  const blocks = fields.scheduleBlocks?.map((block,index)=>({
+    ...block, date:shiftDay(block.date,delta),
+    id:current ? block.id : (task.scheduleBlocks?.[index]?.id || globalThis.crypto.randomUUID())
+  }));
+  const result = {
+    ...task,...fields,...taskDetails(fields),due,
+    minutes:Number(fields.minutes),title:fields.title.trim(),
+    scheduleBlocks:blocks?.length ? blocks : undefined
+  };
+  if (!current) {
+    result.status=task.status;
+    result.done=task.done;
+    result.checklist=(fields.checklist||[]).map(step=>({...step,done:false}));
+    if (original.remainingMinutes===fields.remainingMinutes) result.remainingMinutes=task.remainingMinutes;
+  }
+  return normalizeTaskSchedule(result);
 }

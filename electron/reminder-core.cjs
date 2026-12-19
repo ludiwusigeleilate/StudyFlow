@@ -19,6 +19,12 @@ function validTime(time) {
   return hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59;
 }
 
+function validDate(value) {
+  if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value))return false;
+  const date=new Date(value+'T12:00:00Z');
+  return Number.isFinite(date.getTime())&&date.toISOString().slice(0,10)===value;
+}
+
 function normalizeReminder(input = {}, previous = DEFAULT) {
   const data = input && typeof input === 'object' ? input : {};
   const titles = Array.isArray(data.taskTitles) ? data.taskTitles : previous.taskTitles;
@@ -29,7 +35,9 @@ function normalizeReminder(input = {}, previous = DEFAULT) {
     autoStart: typeof data.autoStart === 'boolean' ? data.autoStart : previous.autoStart,
     taskTitles: titles.filter(t => typeof t === 'string').slice(0, 32).map(t => t.slice(0, 80)),
     taskSchedule: schedule.filter(t => t && typeof t === 'object' && typeof t.title === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(t.due))
-      .slice(0, 500).map(t => ({ id:Number.isSafeInteger(t.id)?t.id:null, due: t.due, start:validTime(t.start)?t.start:'', done:t.done===true, title: t.title.slice(0, 80) })),
+      .slice(0, 500).map(t => ({ id:Number.isSafeInteger(t.id)?t.id:null, due: t.due, start:validTime(t.start)?t.start:'', done:t.done===true, title: t.title.slice(0, 80),
+        ...(Array.isArray(t.slots)?{slots:t.slots.filter(b=>validDate(b?.due)&&validTime(b.start)).slice(0,30).map(b=>({due:b.due,start:b.start}))}:{})
+      })),
     taskReminders: (Array.isArray(data.taskReminders)?data.taskReminders:previous.taskReminders||[]).filter(r=>r&&Number.isSafeInteger(r.taskId)&&r.taskId>0&&Number.isInteger(r.minutesBefore)&&r.minutesBefore>=0&&r.minutesBefore<=1440).slice(0,100).map(r=>({taskId:r.taskId,minutesBefore:r.minutesBefore})),
     taskReminderFired: (Array.isArray(previous.taskReminderFired)?previous.taskReminderFired:[]).filter(key=>typeof key==='string').slice(-200),
     events: (Array.isArray(data.events)?data.events:previous.events||[]).filter(e=>e&&typeof e.id==='string'&&typeof e.title==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(e.date)&&validTime(e.time)&&Number.isInteger(e.minutesBefore)&&e.minutesBefore>=0&&e.minutesBefore<=120).slice(0,5000).map(e=>({id:e.id.slice(0,80),title:e.title.slice(0,120),date:e.date,time:e.time,minutesBefore:e.minutesBefore,sound:e.sound!==false,done:e.done===true})),
@@ -58,20 +66,31 @@ function reminderText(titles) {
 function dueTitles(settings, date) {
   // `taskTitles` is retained for compatibility with older prototype states.
   if (!Array.isArray(settings.taskSchedule)) return settings.taskTitles || [];
-  return settings.taskSchedule.filter(item => item.due === localDateKey(date)).map(item => item.title);
+  const today=localDateKey(date);
+  return settings.taskSchedule.filter(item => !item.done && (item.slots?.length
+    ? item.slots.some(slot=>slot.due===today) : item.due===today)).map(item => item.title);
 }
 
 module.exports = { DEFAULT, validTime, normalizeReminder, localDateKey, shouldFireReminder, reminderText, dueTitles };
 
 function dueTaskReminders(settings,now=new Date()){
  if(!settings.enabled)return [];
- return (settings.taskReminders||[]).flatMap(reminder=>{
-  const task=(settings.taskSchedule||[]).find(task=>task.id===reminder.taskId&&!task.done);
-  if(!task||!validTime(task.start))return [];
-  const start=new Date(`${task.due}T${task.start}:00`).getTime(),at=start-reminder.minutesBefore*60000,key=`${task.id}:${start}:${reminder.minutesBefore}`;
-  if(!Number.isFinite(at)||at>now.getTime()||now.getTime()-at>60000||(settings.taskReminderFired||[]).includes(key))return [];
-  return [{key,title:task.title}];
- });
+ const tasks=new Map((settings.taskSchedule||[]).map(task=>[task.id,task]));
+ const fired=new Set(settings.taskReminderFired||[]);
+ const alerts=[];
+ for(const reminder of settings.taskReminders||[]){
+  const task=tasks.get(reminder.taskId);
+  if(!task||task.done)continue;
+  for(const slot of task.slots?.length?task.slots:[task]){
+   if(!validDate(slot.due)||!validTime(slot.start))continue;
+   const start=new Date(`${slot.due}T${slot.start}:00`).getTime();
+   const at=start-reminder.minutesBefore*60000,key=`${task.id}:${start}:${reminder.minutesBefore}`;
+   if(!Number.isFinite(at)||at>now.getTime()||now.getTime()-at>60000||fired.has(key))continue;
+   fired.add(key);
+   alerts.push({key,title:task.title});
+  }
+ }
+ return alerts;
 }
 module.exports.dueTaskReminders=dueTaskReminders;
 function dueEventReminders(settings,now=new Date()){

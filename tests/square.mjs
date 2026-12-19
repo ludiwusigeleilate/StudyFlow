@@ -15,6 +15,10 @@ assert.deepEqual(share.metrics,{});assert.equal(share.avatar,'');assert(!JSON.st
 assert.deepEqual(publicShare(sample,{...share,shareMinutes:true,shareCompleted:true},'2026-10-15').metrics,{minutes:30,completed:1});
 assert.equal(squareDay(new Date('2026-10-14T16:00:00Z')),'2026-10-15');
 for(const fn of [normalizeSquareCommand,mobileNormalize]){
+ assert.deepEqual(fn('blocked',{snapshot:sample}),{});
+ assert.deepEqual(fn('block',{confirmed:true,userId:'peer_1',blocked:true,snapshot:sample}),{userId:'peer_1',blocked:true});
+ assert.throws(()=>fn('block',{confirmed:true,userId:'peer_1',blocked:'false'}));
+ assert.throws(()=>fn('block',{confirmed:true,userId:'',blocked:true}));
  assert.deepEqual(fn('publish',{...share,user_id:'spoof',email:'secret',snapshot:sample}),share);
  assert.throws(()=>fn('publish',{...share,metrics:{minutes:-1}}));assert.throws(()=>fn('publish',{...share,avatar:'https://tracking.example/avatar'}));
  assert.throws(()=>fn('like',{postId:'1',liked:'false'}));assert.throws(()=>fn('delete',{id:'0'}));assert.throws(()=>fn('admin',{}));

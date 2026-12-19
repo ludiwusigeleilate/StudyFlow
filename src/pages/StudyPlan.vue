@@ -23,6 +23,11 @@ const sortedTasks = computed(() => {
   return [...visibleTasks.value].sort((a,b)=>start(a).localeCompare(start(b)));
 });
 const dayBlocks=computed(()=>dayTasks.value.filter(t=>isTaskActive(t)||t.done).flatMap(task=>taskBlocks(task).filter(b=>b.date===day.value).map(b=>({...task,...b,id:`${task.id}-${b.id}`,minutes:(Number(b.end.slice(0,2))*60+Number(b.end.slice(3)))-(Number(b.start.slice(0,2))*60+Number(b.start.slice(3)))}))));
+function clearFilters(){
+  query.value='';
+  statusFilter.value='all';
+  emit('filter','全部');
+}
 const done = computed(() => dayTasks.value.filter(t => t.done).length);
 const planned = computed(()=>dayTasks.value.filter(t=>isTaskActive(t)||t.done).length);
 const progress = computed(() => planned.value ? Math.round(100 * done.value / planned.value) : 0);
@@ -69,7 +74,10 @@ function applyOrganization(){
     <div class="plan-control-panel"><div class="plan-week-controls"><button class="tiny-action" @click="chooseDate(shiftDay(day,-7))" aria-label="上一周">‹</button><input :value="day" type="date" aria-label="选择日期" @change="chooseDate($event.target.value)" /><button class="tiny-action" @click="chooseDate(shiftDay(day,7))" aria-label="下一周">›</button><button class="tiny-action" @click="chooseDate(today)">今天</button></div></div>
     <div class="date-strip"><button v-for="(date,index) in week" :key="date" class="date-cell" :class="{ selected: date === day, today: date === today }" @click="chooseDate(date)"><span>周{{ ['一','二','三','四','五','六','日'][index] }}</span><strong>{{ Number(date.slice(-2)) }}</strong><i v-if="state.tasks.some(t=>taskOccursOn(t,date))"></i></button></div>
     <div class="plan-columns"><div class="panel-stack">
-      <section class="sf-panel"><div class="panel-heading"><div><h3>{{ day }} · 任务安排</h3><p>{{ planned }} 项有效计划，已完成 {{ done }} 项</p></div><div class="progress-caption">{{ progress }}% <span>已完成</span></div></div><div class="plan-task-tools"><div class="plain-tabs"><button v-for="f in [{id:'pending',name:'待完成'},{id:'done',name:'已完成'},{id:'paused',name:'已暂停'},{id:'skipped',name:'已跳过'},{id:'all',name:'全部'}]" :key="f.id" :class="{active:statusFilter===f.id}" @click="statusFilter=f.id">{{f.name}}</button></div><input v-model="query" type="search" aria-label="筛选当日任务" placeholder="筛选任务"><select :value="state.filter" aria-label="计划科目" @change="emit('filter',$event.target.value)"><option v-for="subject in ['全部',...subjects]" :key="subject">{{subject}}</option></select></div><p v-if="!sortedTasks.length" class="empty-state">没有符合条件的任务。</p><TaskRows v-if="sortedTasks.length" @move="p=>emit('move',p)" @batch="payload=>emit('batch',payload)" :tasks="sortedTasks" :date="day" @toggle="id=>emit('toggle',id)" @edit="task=>emit('edit',task)" @duplicate="t=>emit('duplicate',t)" @step="p=>emit('step',p)" @delete="task=>emit('delete',task)" @focus="id=>emit('focus',id)" /></section>
+      <section class="sf-panel"><div class="panel-heading"><div><h3>{{ day }} · 任务安排</h3><p>{{ planned }} 项有效计划，已完成 {{ done }} 项</p></div><div class="progress-caption">{{ progress }}% <span>已完成</span></div></div><div class="plan-task-tools"><div class="plain-tabs" role="group" aria-label="按任务状态筛选"><button v-for="f in [{id:'pending',name:'待完成'},{id:'done',name:'已完成'},{id:'paused',name:'已暂停'},{id:'skipped',name:'已跳过'},{id:'all',name:'全部'}]" :key="f.id" :aria-pressed="statusFilter===f.id" :class="{active:statusFilter===f.id}" @click="statusFilter=f.id">{{f.name}}</button></div><input v-model="query" type="search" aria-label="筛选当日任务" placeholder="筛选任务"><select :value="state.filter" aria-label="计划科目" @change="emit('filter',$event.target.value)"><option v-for="subject in ['全部',...subjects]" :key="subject">{{subject}}</option></select></div><div v-if="!sortedTasks.length" class="empty-state">
+        <template v-if="dayTasks.length">没有符合条件的任务。<button type="button" class="link-button" @click="clearFilters">显示当日全部任务</button></template>
+        <template v-else>这天还没有安排。<button type="button" class="link-button" @click="emit('create')">添加第一项任务</button></template>
+      </div><TaskRows v-if="sortedTasks.length" @move="p=>emit('move',p)" @batch="payload=>emit('batch',payload)" :tasks="sortedTasks" :date="day" @toggle="id=>emit('toggle',id)" @edit="task=>emit('edit',task)" @duplicate="t=>emit('duplicate',t)" @step="p=>emit('step',p)" @delete="task=>emit('delete',task)" @focus="id=>emit('focus',id)" /></section>
       <section v-if="dayBlocks.length || state.mode === 'fixed'" class="sf-panel"><div class="panel-heading"><div><h3>{{day===today?'今日':day}}时间轴</h3><p>仅展示设置过开始和结束时间的任务</p></div></div><div v-if="!dayBlocks.length" class="empty-state">还没有固定时段，创建任务或试试智能排期。</div><div v-for="task in [...dayBlocks].sort((a,b)=>a.start.localeCompare(b.start))" :key="task.id" class="timeline-entry"><span>{{task.start}}<br />{{task.end}}</span><div><strong>{{task.title}}</strong><small>{{task.subject}} · {{task.minutes}} 分钟</small></div></div></section>
     </div><details class="plan-tools">
       <summary>整理计划</summary>
@@ -109,4 +117,16 @@ function applyOrganization(){
 .schedule-skipped { margin-top: 12px; overflow-wrap: anywhere; }
 .schedule-skipped summary { cursor: pointer; font-size: 13px; color: var(--muted); }
 .schedule-skipped p { margin: 8px 0; }
+@media (max-width: 767px) {
+  .plan-page .plan-week-controls { width: 100%; gap: 4px; }
+  .plan-week-controls .tiny-action { min-width: 40px; min-height: 42px; }
+  .plan-week-controls button[aria-label] { font-size: 20px; }
+  .plan-week-controls input { flex: 1; min-width: 0; min-height: 42px; font-size: 14px; }
+  .plan-task-tools .plain-tabs { width: 100%; display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 2px; }
+  .plan-page .plan-task-tools .plain-tabs button { min-height: 42px; padding: 6px 1px; white-space: nowrap; }
+  .plan-task-tools input[type="search"] { flex: 1; width: auto; min-height: 42px; font-size: 16px; }
+  .plan-task-tools select { max-width: 38%; min-height: 42px; }
+  .plan-page :deep(.task-subline) { font-size: 12px; }
+  .plan-page :deep(.task-slot) { white-space: normal; overflow-wrap: anywhere; }
+}
 </style>

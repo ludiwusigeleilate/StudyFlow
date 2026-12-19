@@ -1,4 +1,4 @@
-import {taskStatus,isTaskActive,taskBlocks} from './task-schedule.mjs';
+import {taskStatus,isTaskActive,taskScheduledDate} from './task-schedule.mjs';
 import {allSubjects} from './subjects.mjs';
 import { localDay, shiftDay } from './planner.mjs';
 
@@ -49,7 +49,7 @@ export function planProgress(tasks,today=localDay()) {
   const paused=tasks.filter(t=>taskStatus(t)==='paused').length,skipped=tasks.filter(t=>taskStatus(t)==='skipped').length;
   tasks=tasks.filter(t=>isTaskActive(t)||t.done);
   const scheduled=tasks.length;
-  const due=tasks.filter(task=>(taskBlocks(task).at(-1)?.date||task.due)<=today||task.done);
+  const due=tasks.filter(task=>taskScheduledDate(task)<=today||task.done);
   const completed=due.filter(task=>task.done).length;
   return {
     paused,skipped,scheduled,due:due.length,completed,pending:due.length-completed,
@@ -65,7 +65,7 @@ export function monthPlanProgress(state,yearMonth,today=localDay()) {
   const sessions=state.sessions.filter(s=>s.date?.slice(0,7)===yearMonth);
   const minutes=sessions.reduce((sum,s)=>sum+Math.max(0,Number(s.minutes)||0),0);
   const plannedMinutes=tasks.filter(task=>isTaskActive(task)||task.done).reduce((sum,task)=>sum+Math.max(0,Number(task.minutes)||0),0);
-  const dueMinutes=tasks.filter(task=>(isTaskActive(task)&&task.due<=today)||task.done).reduce((sum,task)=>sum+Math.max(0,Number(task.minutes)||0),0);
+  const dueMinutes=tasks.filter(task=>(isTaskActive(task)&&taskScheduledDate(task)<=today)||task.done).reduce((sum,task)=>sum+Math.max(0,Number(task.minutes)||0),0);
   const completedMinutes=tasks.filter(task=>task.done).reduce((sum,task)=>sum+Math.max(0,Number(task.minutes)||0),0);
   const days=monthDates(yearMonth).dates;
   return {...progress,month:yearMonth,minutes,plannedMinutes,dueMinutes,completedMinutes,

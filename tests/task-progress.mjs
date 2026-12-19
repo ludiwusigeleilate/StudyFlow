@@ -60,3 +60,10 @@ assert.equal(
   'manual completion must not be undone',
 );
 console.log('PASS task progress, focus completion and rollback');
+
+const {restoreSessionProgress}=await import('../src/lib/task-progress.mjs');
+const completedTaskForUndo={id:1,title:'数学',minutes:45,actual:45,remainingMinutes:0,done:true,status:'done',autoCompletedByFocus:true};
+const afterRemoval=removeTaskFocusMinutes(completedTaskForUndo,{minutes:15,taskProgressMinutes:15});
+assert.deepEqual(restoreSessionProgress({...afterRemoval,title:'数学第一章'},completedTaskForUndo,afterRemoval),{...completedTaskForUndo,title:'数学第一章'});
+assert.equal(restoreSessionProgress({...afterRemoval,actual:40},completedTaskForUndo,afterRemoval),null);
+assert.equal(restoreSessionProgress({...afterRemoval,status:'paused'},completedTaskForUndo,afterRemoval),null);

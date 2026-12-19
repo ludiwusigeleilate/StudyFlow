@@ -1,4 +1,5 @@
 <script setup>
+import '../square.css';
 import {ref,computed,watch,onBeforeUnmount,onMounted,nextTick} from 'vue';
 import UserAvatar from '../components/UserAvatar.vue';
 import AppIcon from '../components/AppIcon.vue';
@@ -10,6 +11,7 @@ const filter=ref('all'),items=ref([]),next=ref(null),hasMore=ref(false),loading=
 const requiresLogin=ref(false);
 const serverDay=ref(squareDay()),checked=ref(false),totalDays=ref(0),streak=ref(0);
 const composer=ref(null),body=ref(''),nickname=ref(''),shareAvatar=ref(false),shareMinutes=ref(false),shareCompleted=ref(false),requestId=ref('');
+const blockTarget=ref(null),blockList=ref(null);
 const report=ref(null),reason=ref('广告骚扰'),removeTarget=ref(null);
 const openPost=ref(null),comments=ref([]),commentNext=ref(null),moreComments=ref(false),commentText=ref(''),commentKey=ref(''),commentsLoading=ref(false);
 const editor=ref(null),panel=ref(null),returnFocus=ref(null);
@@ -44,7 +46,7 @@ async function act(action,input,success){
 }
 function captureFocus(){returnFocus.value=document.activeElement;}
 function closeDialog(){
- if(busy.value)return;composer.value=null;report.value=null;removeTarget.value=null;
+ if(busy.value)return;composer.value=null;report.value=null;removeTarget.value=null;blockTarget.value=null;blockList.value=null;
  nextTick(()=>returnFocus.value?.focus?.());
 }
 function showComposer(kind){
@@ -77,6 +79,28 @@ async function sendComment(post){
   commentText.value='';commentKey.value=crypto.randomUUID();notice.value='评论已发布。';post.comments++;
  });if(result)await loadComments(post);
 }
+function askBlock(post){
+ captureFocus();
+ blockTarget.value={userId:post.userId,nickname:post.nickname};
+}
+async function manageBlocks(){
+ captureFocus();
+ await act('blocked',{},response=>{blockList.value=response.items||[];});
+}
+async function changeBlock(id,blocked){
+ const result=await act('block',{userId:id,blocked,confirmed:true},()=>{
+  blockTarget.value=null;
+  if(blocked){
+   items.value=items.value.filter(item=>item.userId!==id);
+   openPost.value=null;
+   comments.value=[];
+  }else{
+   blockList.value=blockList.value.filter(item=>item.userId!==id);
+  }
+  notice.value=blocked?'已屏蔽该用户。':'已解除屏蔽。';
+ });
+ if(result)await load();
+}
 function askReport(target,record){captureFocus();reason.value='广告骚扰';report.value={target,id:record.id};}
 async function sendReport(){
  const target={...report.value};const result=await act('report',{...target,reason:reason.value},()=>{
@@ -94,14 +118,14 @@ async function deleteContent(){
 }
 function keys(event){
  if(event.isComposing||event.keyCode===229)return;
- if(!composer.value&&!report.value&&!removeTarget.value)return;
+ if(!composer.value&&!report.value&&!removeTarget.value&&!blockTarget.value&&!blockList.value)return;
  if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='k'){event.preventDefault();event.stopImmediatePropagation();return;}
  if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();closeDialog();return;}
  if(event.key==='Tab'&&panel.value){const list=[...panel.value.querySelectorAll('button,input,textarea,select,[tabindex="0"]')].filter(el=>!el.disabled&&el.offsetParent!==null);if(!list.length)return;const first=list[0],last=list.at(-1);if(event.shiftKey&&(document.activeElement===first||!panel.value.contains(document.activeElement))){event.preventDefault();last.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}}
 }
-watch([composer,report,removeTarget],()=>nextTick(()=>{if(!composer.value)panel.value?.querySelector('button,input,select')?.focus();}));
-watch([userId,filter],()=>{generation++;items.value=[];next.value=null;hasMore.value=false;error.value='';notice.value='';loading.value=false;busy.value=false;commentsLoading.value=false;composer.value=null;report.value=null;removeTarget.value=null;openPost.value=null;comments.value=[];checked.value=false;totalDays.value=0;streak.value=0;load();},{immediate:true});
-function visibleRefresh(){if(foreground&&!document.hidden&&!composer.value&&!report.value&&!removeTarget.value&&!openPost.value&&!busy.value&&!loading.value&&(document.querySelector('.content-container')?.scrollTop||0)<80)load();}
+watch([composer,report,removeTarget,blockTarget,blockList],()=>nextTick(()=>{if(!composer.value)panel.value?.querySelector('button,input,select')?.focus();}));
+watch([userId,filter],()=>{generation++;items.value=[];next.value=null;hasMore.value=false;error.value='';notice.value='';loading.value=false;busy.value=false;commentsLoading.value=false;composer.value=null;report.value=null;removeTarget.value=null;blockTarget.value=null;blockList.value=null;openPost.value=null;comments.value=[];checked.value=false;totalDays.value=0;streak.value=0;load();},{immediate:true});
+function visibleRefresh(){if(foreground&&!document.hidden&&!composer.value&&!report.value&&!removeTarget.value&&!blockTarget.value&&!blockList.value&&!openPost.value&&!busy.value&&!loading.value&&(document.querySelector('.content-container')?.scrollTop||0)<80)load();}
 onMounted(()=>{window.addEventListener('keydown',keys,true);document.addEventListener('visibilitychange',visibleRefresh);refreshTimer=setInterval(visibleRefresh,60000);removeLifecycle=window.studyflowDesktop?.onLifecycle?.(active=>{foreground=active;if(active)visibleRefresh();});});
 onBeforeUnmount(()=>{disposed=true;generation++;clearInterval(refreshTimer);removeLifecycle?.();window.removeEventListener('keydown',keys,true);document.removeEventListener('visibilitychange',visibleRefresh);});
 </script>
@@ -119,7 +143,7 @@ onBeforeUnmount(()=>{disposed=true;generation++;clearInterval(refreshTimer);remo
      <p class="square-empty" v-if="loading&&!items.length" role="status">正在加载学习动态…</p>
      <section v-if="!loading&&!items.length&&!error" class="sf-panel square-empty"><h2>{{filter==='mine'?'还没有发布动态':'这里还没有动态'}}</h2><p>{{filter==='mine'?'记录今天的一点进步吧。':'从你的第一条学习分享开始。'}}</p><button class="sf-button secondary" @click="showComposer('progress')">分享我的进度</button></section>
      <article v-for="post in items" :key="post.id" class="sf-panel square-post" :aria-label="`${post.nickname}的学习动态`">
-      <header class="square-post-header"><UserAvatar :src="post.avatar" :name="post.nickname" :size="40"/><div class="square-author"><strong>{{post.nickname}}</strong><time>{{formatTime(post.createdAt)}} · {{post.kind==='checkin'?'公开打卡':'学习分享'}}</time></div><span v-if="post.userId===userId" class="soft-pill">公开</span><span v-if="post.status==='hidden'" class="soft-pill">已被隐藏</span><details class="square-options"><summary aria-label="动态操作">•••</summary><div><button v-if="post.userId===userId" @click="askDelete('post',post)">删除动态</button><button v-else @click="askReport('post',post)">举报内容</button></div></details></header>
+      <header class="square-post-header"><UserAvatar :src="post.avatar" :name="post.nickname" :size="40"/><div class="square-author"><strong>{{post.nickname}}</strong><time>{{formatTime(post.createdAt)}} · {{post.kind==='checkin'?'公开打卡':'学习分享'}}</time></div><span v-if="post.userId===userId" class="soft-pill">公开</span><span v-if="post.status==='hidden'" class="soft-pill">已被隐藏</span><details class="square-options"><summary aria-label="动态操作">•••</summary><div><button v-if="post.userId===userId" @click="askDelete('post',post)">删除动态</button><template v-else><button @click="askReport('post',post)">举报内容</button><button :disabled="busy||loading" @click="askBlock(post)">屏蔽这位同学</button></template></div></details></header>
       <p class="square-body">{{post.body}}</p>
       <div class="square-metrics" v-if="post.metrics?.minutes!==undefined||post.metrics?.completed!==undefined"><span v-if="post.metrics.minutes!==undefined"><strong>{{post.metrics.minutes}}</strong> 分钟专注</span><span v-if="post.metrics.completed!==undefined"><strong>{{post.metrics.completed}}</strong> 项今日任务完成</span><small>用户分享的学习摘要</small></div>
       <footer class="square-post-actions"><button :class="{active:post.liked}" :aria-pressed="post.liked" :disabled="busy||post.status!=='published'" @click="encourage(post)"><AppIcon name="heart"/>{{post.liked?'已鼓励':'鼓励'}}<span>{{post.likes||0}}</span></button><button :aria-expanded="openPost===post.id" :disabled="post.status!=='published'" @click="toggleComments(post)"><AppIcon name="ai"/>评论<span>{{post.comments||0}}</span></button></footer>
@@ -127,13 +151,24 @@ onBeforeUnmount(()=>{disposed=true;generation++;clearInterval(refreshTimer);remo
      </article>
      <button v-if="hasMore" class="sf-button secondary square-load-more" :disabled="loading||busy" @click="load(true)">{{loading?'加载中…':'加载更多动态'}}</button>
     </section>
-     <aside class="square-aside"><section class="sf-panel square-checkin"><span class="eyebrow">我的公开打卡</span><h2>{{checked?'今天也向前了一步':'今天，继续向前'}}</h2><p class="subtle">{{serverDay}} · 北京时间</p><div class="square-checkin-numbers"><div><strong>{{streak}}</strong><span>连续打卡</span></div><div><strong>{{totalDays}}</strong><span>累计天数</span></div></div><button class="sf-button primary" :disabled="busy||checked||loading" @click="showComposer('checkin')">{{checked?'今日已公开打卡':'记录今日打卡'}}</button><p class="setting-hint">每天一次，发布前选择分享内容。删除动态保留当天的打卡记录。</p></section><section class="sf-panel square-about"><h3>按自己的节奏前进</h3><p>分享方法、复盘与小进步，不用比较学习时长。</p><p>公开范围仅包含发布预览中的内容。任务名称、笔记、账号邮箱和完整学习数据不会自动公开。</p><p>不发布广告、他人隐私或不当内容。举报后该内容对你隐藏，由运营者进一步处理。</p></section></aside>
+     <aside class="square-aside"><section class="sf-panel square-checkin"><span class="eyebrow">我的公开打卡</span><h2>{{checked?'今天也向前了一步':'今天，继续向前'}}</h2><p class="subtle">{{serverDay}} · 北京时间</p><div class="square-checkin-numbers"><div><strong>{{streak}}</strong><span>连续打卡</span></div><div><strong>{{totalDays}}</strong><span>累计天数</span></div></div><button class="sf-button primary" :disabled="busy||checked||loading" @click="showComposer('checkin')">{{checked?'今日已公开打卡':'记录今日打卡'}}</button><p class="setting-hint">每天一次，发布前选择分享内容。删除动态保留当天的打卡记录。</p></section><section class="sf-panel square-about"><h3>按自己的节奏前进</h3><button class="link-button" :disabled="busy||loading" @click="manageBlocks">管理屏蔽名单</button><p>分享方法、复盘与小进步，不用比较学习时长。</p><p>公开范围仅包含发布预览中的内容。任务名称、笔记、账号邮箱和完整学习数据不会自动公开。</p><p>不发布广告、他人隐私或不当内容。举报后该内容对你隐藏，由运营者进一步处理。</p></section></aside>
    </div>
   </template>
-  <Teleport to="body"><div v-if="composer||report||removeTarget" class="modal-overlay square-modal" :class="{'square-dark':state.theme==='dark'}" @click.self="closeDialog"><section ref="panel" class="square-dialog" role="dialog" aria-modal="true" aria-labelledby="square-dialog-title" :aria-busy="busy">
-   <header class="dialog-title"><h2 id="square-dialog-title">{{composer?(composer==='checkin'?'今日打卡':'分享学习进度'):report?'举报内容':'删除这条内容？'}}</h2><button class="icon-button" :disabled="busy" aria-label="关闭广场弹窗" @click="closeDialog">×</button></header>
+  <Teleport to="body"><div v-if="composer||report||removeTarget||blockTarget||blockList" class="modal-overlay square-modal" :class="{'square-dark':state.theme==='dark'}" @click.self="closeDialog"><section ref="panel" class="square-dialog" role="dialog" aria-modal="true" aria-labelledby="square-dialog-title" :aria-busy="busy">
+   <header class="dialog-title"><h2 id="square-dialog-title">{{composer?(composer==='checkin'?'公开今日打卡':'分享学习进度'):blockTarget?'屏蔽这位同学？':blockList?'屏蔽名单':report?'举报内容':'删除这条内容？'}}</h2><button class="icon-button" :disabled="busy" aria-label="关闭广场弹窗" @click="closeDialog">×</button></header>
    <p v-if="error" class="square-message error" role="alert">{{error}}</p>
-   <form v-if="composer" @submit.prevent="publish"><label class="native-field">公开昵称<input v-model="nickname" maxlength="24" required autocomplete="off"></label><label class="native-field">分享内容<textarea ref="editor" v-model="body" maxlength="600" rows="4" required placeholder="今天完成了什么，有什么新收获？"/></label><small class="square-count">{{body.length}} / 600</small><fieldset class="square-share-fields"><legend>选择附带的信息（可不选）</legend><label><input v-model="shareMinutes" type="checkbox">今日专注 {{todaySummary.minutes}} 分钟</label><label><input v-model="shareCompleted" type="checkbox">今日任务完成 {{todaySummary.completed}} 项</label><label v-if="state.profile?.avatar"><input v-model="shareAvatar" type="checkbox">公开我的头像</label></fieldset><section class="square-preview" aria-label="发布预览"><small>公开 · 发布预览</small><div class="square-preview-author"><UserAvatar :src="sharePreview.avatar" :name="nickname" :size="32"/><strong>{{nickname||'公开昵称'}}</strong><span v-if="composer==='checkin'" class="soft-pill">今日打卡</span></div><p class="square-body">{{body||'填写后在这里预览'}}</p><div class="square-metrics"><span v-if="shareMinutes">{{todaySummary.minutes}} 分钟专注</span><span v-if="shareCompleted">{{todaySummary.completed}} 项今日任务完成</span></div></section><p class="setting-hint">发布后可自行删除。不会附带任务详情、笔记、邮箱或完整学习记录。</p><div class="dialog-actions"><button type="button" class="sf-button secondary" :disabled="busy" @click="closeDialog">取消</button><button class="sf-button primary" :disabled="busy||!body.trim()||!nickname.trim()">{{busy?'正在发布…':composer==='checkin'?'确认打卡':'确认发布'}}</button></div></form>
+   <form v-if="composer" @submit.prevent="publish"><label class="native-field">公开昵称<input v-model="nickname" maxlength="24" required autocomplete="off"></label><label class="native-field">分享内容<textarea ref="editor" v-model="body" maxlength="600" rows="4" required placeholder="今天完成了什么，有什么新收获？"/></label><small class="square-count">{{body.length}} / 600</small><fieldset class="square-share-fields"><legend>选择附带的信息（可不选）</legend><label><input v-model="shareMinutes" type="checkbox">今日专注 {{todaySummary.minutes}} 分钟</label><label><input v-model="shareCompleted" type="checkbox">今日任务完成 {{todaySummary.completed}} 项</label><label v-if="state.profile?.avatar"><input v-model="shareAvatar" type="checkbox">公开我的头像</label></fieldset><section class="square-preview" aria-label="发布预览"><small>公开 · 发布预览</small><div class="square-preview-author"><UserAvatar :src="sharePreview.avatar" :name="nickname" :size="32"/><strong>{{nickname||'公开昵称'}}</strong><span v-if="composer==='checkin'" class="soft-pill">今日打卡</span></div><p class="square-body">{{body||'填写后在这里预览'}}</p><div class="square-metrics"><span v-if="shareMinutes">{{todaySummary.minutes}} 分钟专注</span><span v-if="shareCompleted">{{todaySummary.completed}} 项今日任务完成</span></div></section><p class="setting-hint">发布后可自行删除。不会附带任务详情、笔记、邮箱或完整学习记录。</p><div class="dialog-actions"><button type="button" class="sf-button secondary" :disabled="busy" @click="closeDialog">取消</button><button class="sf-button primary" :disabled="busy||!body.trim()||!nickname.trim()">{{busy?'正在发布…':composer==='checkin'?'确认公开打卡':'确认发布'}}</button></div></form>
+   <template v-else-if="blockTarget">
+    <p>屏蔽「{{blockTarget.nickname}}」后，双方将看不到彼此的动态和评论。已有好友关系会解除，解除屏蔽后需重新添加。</p>
+    <div class="dialog-actions"><button class="sf-button secondary" :disabled="busy" @click="closeDialog">取消</button>
+    <button class="sf-button danger" :disabled="busy" @click="changeBlock(blockTarget.userId,true)">确认屏蔽</button></div>
+   </template>
+   <template v-else-if="blockList">
+    <p v-if="!blockList.length">暂时没有屏蔽的用户。</p>
+    <div class="settings-row" v-for="person in blockList" :key="person.userId">
+     <span>{{person.nickname}}</span><button class="sf-button secondary" :disabled="busy||loading" @click="changeBlock(person.userId,false)">解除屏蔽</button>
+    </div>
+   </template>
    <template v-else-if="report"><p>举报后，这条内容会从你的视图隐藏，并进入运营者的待处理列表。</p><label class="native-field">举报原因<select v-model="reason"><option v-for="option in ['广告骚扰','不当内容','泄露隐私','其他']" :key="option">{{option}}</option></select></label><div class="dialog-actions"><button class="sf-button secondary" :disabled="busy" @click="closeDialog">取消</button><button class="sf-button primary" :disabled="busy" @click="sendReport">提交举报</button></div></template>
    <template v-else-if="removeTarget"><p>删除后不可恢复。{{removeTarget.target==='post'?'这条动态下的评论会一并删除；公开打卡天数仍然保留。':''}}</p><div class="dialog-actions"><button class="sf-button secondary" :disabled="busy" @click="closeDialog">取消</button><button class="sf-button danger" :disabled="busy" @click="deleteContent">确认删除</button></div></template>
   </section></div></Teleport>

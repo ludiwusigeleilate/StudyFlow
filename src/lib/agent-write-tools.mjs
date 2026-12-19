@@ -50,6 +50,20 @@ function validateTasks(state,tasks,candidate,now){
  const day=dayCapacity(state,candidate.due,{excludeTaskIds:[candidate.id]},now);if(day.remaining<candidate.minutes)throw Error('超过每日学习容量');
  const slots=freeSlots(day,{breakMinutes:0,minMinutes:candidate.minutes});if(candidate.start? !slots.some(([a,b])=>a<=toMinute(candidate.start)&&b>=toMinute(candidate.end)):!slots.length)throw Error('任务无法排入可用时段');
 }
+// Stable across preview and confirmation, even when a deleted task's ID
+// is still used by history, reminders or a textbook chapter.
+function nextTaskId(state){
+ let max=0;
+ const reserve=id=>{if(Number.isSafeInteger(id))max=Math.max(max,id);};
+ for(const task of state.tasks)reserve(task.id);
+ for(const session of state.sessions||[])reserve(session.taskId);
+ for(const reminder of state.settings?.taskReminders||[])reserve(reminder.taskId);
+ for(const course of state.settings?.learningProfile?.courses||[]){
+  for(const book of course.books||[])for(const link of book.chapterTasks||[])reserve(link.taskId);
+ }
+ reserve(state.focusDraft?.taskId);
+ return max+1;
+}
 function previewSeries(state,request,now){
  const {args}=request;
  whitelist(args,['values','items','count','rule']);
@@ -57,7 +71,7 @@ function previewSeries(state,request,now){
  if(Object.hasOwn(args,'items')&&Object.hasOwn(args,'values')||!Array.isArray(items)||!items.length||items.length>30)throw Error('请提供 1–30 组重复任务');
  if(!['daily','weekdays','weekly'].includes(args.rule)||!Number.isInteger(args.count)||args.count<2||items.length*args.count>365)throw Error('重复规则或次数无效，每批最多 365 项任务');
  const tasks=[...state.tasks],created=[];
- let id=tasks.reduce((max,task)=>Math.max(max,Number(task.id)||0),0)+1;
+ let id=nextTaskId(state);
  if(!Number.isSafeInteger(id+items.length*args.count-1))throw Error('任务标识已达上限');
  for(const [index,values] of items.entries()){
   whitelist(values,fields);
@@ -86,7 +100,7 @@ export function previewWriteTool(state,request,options={}){
   const values={...args.values};if(Array.isArray(values.scheduleBlocks))values.scheduleBlocks=values.scheduleBlocks.map((block,index)=>{whitelist(block,['id','date','start','end']);return {...block,id:block.id||blockId(request,index)};});
   let candidate;if(before){if(before.scheduleBlocks?.length&&values.scheduleBlocks===undefined&&['due','start','end','minutes'].some(key=>values[key]!==undefined))throw Error('分段任务请明确修改全部学习时段');const cleared=Array.isArray(values.scheduleBlocks)&&!values.scheduleBlocks.length;
     candidate=normalizeTaskSchedule({...before,...(cleared?{start:'',end:''}:{}),...values});}
-  else{const id=state.tasks.reduce((max,task)=>Math.max(max,Number(task.id)||0),0)+1;if(!Number.isSafeInteger(id)||id<=0)throw Error('任务标识已达上限');const result=createTaskInstances(state.tasks,normalizeTaskSchedule(values));if(result.error)throw Error(result.error);candidate=normalizeTaskSchedule({...result.created[0],id,...(values.scheduleBlocks!==undefined?{scheduleBlocks:values.scheduleBlocks}:{})});}
+  else{const id=nextTaskId(state);if(!Number.isSafeInteger(id)||id<=0)throw Error('任务标识已达上限');const result=createTaskInstances(state.tasks,normalizeTaskSchedule(values));if(result.error)throw Error(result.error);candidate=normalizeTaskSchedule({...result.created[0],id,...(values.scheduleBlocks!==undefined?{scheduleBlocks:values.scheduleBlocks}:{})});}
   const tasks=before?state.tasks.map(task=>task.id===before.id?candidate:task):[...state.tasks,candidate];validateTasks(state,tasks,candidate,now);updates={tasks};
  }else if(request.name==='update_task_status'){
   whitelist(args,['taskId','done','status']);if(Object.hasOwn(args,'done')===Object.hasOwn(args,'status')||Object.hasOwn(args,'done')&&typeof args.done!=='boolean'||Object.hasOwn(args,'status')&&!['pending','paused','skipped','done'].includes(args.status))throw Error('完成状态无效');const status=args.status||(args.done?'done':'pending'),done=status==='done';const task=taskFor(state,args.taskId);if(task.locked||state.focusDraft?.taskId===task.id&&state.focusDraft.status!=='idle')throw Error('任务已锁定或正在专注');

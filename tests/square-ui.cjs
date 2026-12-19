@@ -25,7 +25,7 @@ const root=path.resolve(__dirname,'../dist'),shots=path.resolve(__dirname,'../te
   });
   await new Promise(r=>server.listen(0,'127.0.0.1',r));fs.mkdirSync(shots,{recursive:true});browser=await chromium.launch({headless:true,args:['--no-sandbox'],executablePath:process.env.PLAYWRIGHT_EXECUTABLE_PATH||undefined});
   const context=await browser.newContext({viewport:{width:1360,height:900},timezoneId:'Asia/Shanghai'});
-  await context.addInitScript({content:`(${require('./ui-fixture.cjs').toString()})();window.studyflowDesktop.square=async packet=>{if(window.__squareOffline)throw Error('模拟离线');const result=await (await fetch('/__square',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(packet)})).json();if(window.__loseSquareResponse&&packet.action==='publish'){window.__loseSquareResponse=false;throw Error('发布响应暂时丢失，请重试');}return result;};`});
+  await context.addInitScript({content:`(${require('./ui-fixture.cjs').toString()})();const snapshot=window.__ui.get();snapshot.settings.onboardingDismissed=true;window.studyflowDesktop.saveData(snapshot);window.studyflowDesktop.square=async packet=>{if(window.__squareOffline)throw Error('模拟离线');const result=await (await fetch('/__square',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(packet)})).json();if(window.__loseSquareResponse&&packet.action==='publish'){window.__loseSquareResponse=false;throw Error('发布响应暂时丢失，请重试');}return result;};`});
   const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto(`http://127.0.0.1:${server.address().port}`);
   await page.locator('.desktop-nav').getByRole('button',{name:'学习广场',exact:true}).click();await page.getByRole('heading',{name:'学习广场',exact:true}).waitFor();
   const peer=page.getByRole('article',{name:'同行同学的学习动态'});await peer.waitFor();
@@ -46,7 +46,7 @@ const root=path.resolve(__dirname,'../dist'),shots=path.resolve(__dirname,'../te
   await page.getByRole('button',{name:'管理屏蔽名单',exact:true}).click();await page.getByRole('dialog').getByRole('button',{name:'解除屏蔽',exact:true}).click();await page.getByRole('button',{name:'关闭广场弹窗',exact:true}).click();await peer.waitFor();
   for(const dark of [false,true]){
    await page.setViewportSize({width:1360,height:900});
-   if(dark){await page.locator('.sidebar-footer').getByRole('button',{name:'设置',exact:true}).click();await page.locator('.theme-control').click();await page.locator('.desktop-nav').getByRole('button',{name:'学习广场',exact:true}).click();await peer.waitFor();}
+   if(dark){await page.getByRole('button',{name:'个人菜单',exact:true}).click();await page.getByRole('button',{name:'外观与主题',exact:true}).click();await page.locator('.theme-control').click();await page.locator('.desktop-nav').getByRole('button',{name:'学习广场',exact:true}).click();await peer.waitFor();}
    for(const width of [1360,880,390,360,667]){
     const mobile=width<768;await page.setViewportSize({width,height:width===667?375:900});
     assert(await page.locator('.content-container').evaluate(el=>el.scrollWidth<=el.clientWidth+1),`feed no clipping ${dark}-${width}`);
@@ -56,9 +56,13 @@ const root=path.resolve(__dirname,'../dist'),shots=path.resolve(__dirname,'../te
     assert(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1),`dialog no clipping ${dark}-${width}`);await page.screenshot({path:path.join(shots,`${dark?'dark':'light'}-${width}-composer.png`)});
     if(mobile)await page.evaluate(()=>window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'})));else await page.keyboard.press('Escape');
     await dialog.waitFor({state:'hidden'});
-    if(mobile){assert(await page.getByRole('navigation',{name:'手机学习导航'}).getByRole('button',{name:'广场',exact:true}).isVisible());assert(await page.getByRole('navigation',{name:'手机学习导航'}).getByRole('button',{name:'智能体',exact:true}).isVisible());}
+    if(mobile){assert(await page.getByRole('navigation',{name:'手机学习导航'}).getByRole('button',{name:'学习',exact:true}).isVisible());assert(await page.getByRole('navigation',{name:'手机学习导航'}).getByRole('button',{name:'小砚',exact:true}).isVisible());}
    }
   }
+  await page.setViewportSize({width:390,height:900});
+  await page.getByRole('navigation',{name:'手机学习导航'}).getByRole('button',{name:'学习',exact:true}).click();
+  await page.getByRole('button',{name:'学习广场',exact:true}).click();
+  await peer.waitFor();
   await page.setViewportSize({width:1360,height:900});await peer.getByLabel('动态操作').click();await peer.getByRole('button',{name:'举报内容',exact:true}).click();await page.getByRole('dialog').getByRole('button',{name:'提交举报',exact:true}).click();await peer.waitFor({state:'hidden'});
   await page.getByRole('button',{name:'我的发布',exact:true}).click();assert.equal(await page.getByRole('article',{name:'同行同学的学习动态'}).count(),0);
   await page.getByRole('button',{name:'分享进度',exact:true}).click();await page.getByLabel('分享内容',{exact:true}).fill('切换页面时取消的草稿');

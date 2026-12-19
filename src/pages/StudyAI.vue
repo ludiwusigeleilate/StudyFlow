@@ -321,7 +321,11 @@ async function refreshStatus(initial=false){
     }
     providerStates.value=result.providers;}
 }
-onMounted(()=>{refreshStatus(true).catch(()=>{});restorePendingApproval();});
+onMounted(()=>{
+  if(props.entry?.prompt)prepare(props.entry.prompt);
+  refreshStatus(true).catch(()=>{});
+  restorePendingApproval();
+});
 watch(()=>props.active,value=>{if(value){refreshStatus(true).catch(()=>{});restorePendingApproval();}});
 async function addImages(event){
   const files=Array.from(event.target.files||[]);event.target.value='';

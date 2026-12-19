@@ -117,3 +117,7 @@ assert.equal(undoWriteTool({...state,...applied.updates},multi).restored,42);
 assert.throws(()=>previewWriteTool(state,{...batch,args:{...batch.args,items:seriesItems.map(t=>({...t,minutes:30,start:'09:00',end:'09:30'}))}},options),/冲突/);
 assert.throws(()=>previewWriteTool(state,{...batch,args:{...batch.args,count:150}},options),/365/);
 assert.equal(state.tasks.length,0);
+
+const retained={...state,sessions:[{taskId:51,date:'2026-10-10',minutes:5}],settings:{taskReminders:[{taskId:52,minutesBefore:10}]}};
+assert.equal(previewWriteTool(retained,request,options).updates.tasks[0].id,53);
+assert.equal(previewWriteTool(retained,seriesRequest,options).updates.tasks[0].id,53);

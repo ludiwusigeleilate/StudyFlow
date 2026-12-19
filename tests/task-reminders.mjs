@@ -20,3 +20,21 @@ assert.deepEqual(cleanAgentToolRuns([readRun,computeRun]),[
  {requestId:'compute1',status:'failed',workspaceId:'w',name:'generate_review',at:at.toISOString()}
 ]);
 assert.equal(cleanAgentToolRuns([{...readRun,status:'invented'},{...readRun,name:'arbitrary_tool'},{...readRun,idempotencyKey:'bad key'}]).length,0);
+
+const {reminderSchedule}=await import('../src/lib/task-reminders.mjs');
+const {dueTitles}=require('../electron/reminder-core.cjs');
+const split={...input.taskSchedule[0],description:'私有笔记',scheduleBlocks:[
+ {date:'2026-11-04',start:'08:00'},{date:'2026-11-05',start:'00:05'},{date:'2026-11-05',start:'19:00'}
+]};
+const payload={...input,taskSchedule:reminderSchedule([split,{...split,id:2,status:'paused'},{...split,id:3,done:true}])};
+assert.equal(payload.taskSchedule.length,1);
+assert(!JSON.stringify(payload).includes('私有笔记'));
+const reminders=scheduledTaskReminders(payload,early);
+assert.deepEqual(reminders.map(item=>item.id),[3000,3001,3002]);
+const desktop=normalizeReminder(payload);
+assert.deepEqual(dueTitles(desktop,new Date('2026-11-05T10:00:00')),['复习']);
+assert.equal(reminders[1].at.getDate(),4);
+assert.equal(reminders[1].at.getHours(),23);
+for(const item of reminders)assert.deepEqual(dueTaskReminders(desktop,item.at),[{key:item.key,title:'复习'}]);
+assert.equal(scheduledTaskReminders(payload,at).length,2);
+assert.equal(scheduledTaskReminders({...payload,enabled:false},early).length,0);
