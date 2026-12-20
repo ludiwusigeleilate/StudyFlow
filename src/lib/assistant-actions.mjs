@@ -10,33 +10,16 @@ import {dayCapacity,findFreeSlot,timetableOccursOn,validateScheduleCapacity} fro
 import {sameRecord} from './growth.mjs';
 import {buildAssistantContext,compactAssistantHistory} from './assistant-context.mjs';
 import {subjectsInLearningRequest} from './learning-profile.mjs';
-export {buildAssistantContextSummary} from './assistant-context.mjs';
+export {buildAssistantContextSummary,describeAssistantContext} from './assistant-context.mjs';
 
 const copy=value=>JSON.parse(JSON.stringify(value));
 const progressed=(state,t)=>t.locked||t.done||t.actual>0||t.checklist?.some(s=>s.done)||(state.sessions||[]).some(s=>s.taskId===t.id)||(state.focusDraft?.taskId===t.id&&state.focusDraft.status!=='idle');
 const clockMinute=value=>Number(value.slice(0,2))*60+Number(value.slice(3));
 
-function inheritedRangeText(request,history,now){
-  if(!/(这些|那些|这两个|这几个|刚才|上面|按这个|就先|就按|继续|最近空档)/.test(request)||/\d{1,2}\s*(?:月|[./-])\s*\d{1,2}[^\n]{0,40}(?:到|至|—|~|～)\s*\d{1,2}/.test(request))return request;
-  const recent=(history||[]).filter(message=>message&&message.role==='user').slice(-10),today=localDay(now),year=today.slice(0,4);
-  for(const message of [...recent].reverse()){
-    const match=message.content.match(/(?:(20\d{2})年?)?(\d{1,2})月(\d{1,2})(?:日|号)?\s*(?:到|至|—|~|～)\s*(?:(20\d{2})年?)?(?:(\d{1,2})月)?(\d{1,2})(?:日|号)?/);
-    let start='',end='';
-    if(match){const startYear=match[1]||year,endYear=match[4]||startYear,startMonth=match[2],endMonth=match[5]||startMonth;start=`${startYear}-${startMonth.padStart(2,'0')}-${match[3].padStart(2,'0')}`;end=`${endYear}-${endMonth.padStart(2,'0')}-${match[6].padStart(2,'0')}`;}
-    if(canonicalDate(start)&&canonicalDate(end)&&start<=end){
-      const followUps=recent.slice(recent.indexOf(message)).map(item=>item.content).join(' ');
-      if(requestsNearestSlotSearch(followUps))return request+'\n沿用最近空档，原任务范围：'+start+' 到 '+end;
-      return `${request}\n本轮沿用的任务日期范围：${start} 到 ${end}`;
-    }
-  }
-  return request;
-}
-
 export function buildAssistantQuestion(state,request,{includeContext=true,history=[],hasImages=false}={},now=new Date()){
   if(typeof request!=='string'||!request.trim()||request.length>8000)throw Error('问题或文字课表需在 1–8000 字之间');
   const messages=includeContext?compactAssistantHistory(history,request.trim()):[];
-  const scopedRequest=includeContext?inheritedRangeText(request.trim(),messages,now):request.trim();
-  const learning=buildAssistantContext(state,scopedRequest,{includeContext,history,hasImages},now);
+  const learning=buildAssistantContext(state,request.trim(),{includeContext,history:messages,hasImages},now);
   const question=JSON.stringify({request:request.trim(),today:localDay(now),learning,history:messages});
   if(question.length>250000)throw Error('本次学习资料与聊天历史超过单次模型容量，完整内容没有发送。请按任务、笔记、专注记录、习惯等类别分次读取；不会用不完整内容冒充全部资料。');
   return question;

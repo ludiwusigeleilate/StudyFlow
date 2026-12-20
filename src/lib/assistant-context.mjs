@@ -1,4 +1,4 @@
-import {isTaskActive,taskOccursOn,taskTimingState,taskScheduledDate} from './task-schedule.mjs';
+import {taskBlocks,isTaskActive,taskOccursOn,taskTimingState,taskScheduledDate} from './task-schedule.mjs';
 import {recentStudyEvidence,subjectsInLearningRequest} from './learning-profile.mjs';
 import {buildExamPreparation} from './kaoyan-guide.mjs';
 import {canonicalDate} from './growth-contract.mjs';
@@ -6,11 +6,48 @@ import {localDay,shiftDay,toClock} from './planner.mjs';
 import {dayCapacity,freeSlots} from './schedule-capacity.mjs';
 import {getSubjects} from './subjects.mjs';
 import {weeklyReview} from './growth.mjs';
-import {taskBlocks} from './task-schedule.mjs';
+import {agentDate,dateWord} from './agent-language.mjs';
 
 const pick=(record,fields)=>Object.fromEntries(fields.filter(key=>record?.[key]!==undefined).map(key=>[key,record[key]]));
 const clip=(value,limit)=>String(value||'').slice(0,limit);
-const dateRange=text=>/重排|重新安排|分散|分配|移到|挪到|改到|安排|从|到|至|—|~|～/.test(text);
+
+
+const moveTarget=/(?:移到|挪到|改到|放到|安排到|顺延到|推到|调到|移至|改为)/;
+const interval=new RegExp('('+dateWord+')\\s*(?:到|至|—|~|～)\\s*('+dateWord+'|\\d{1,2}(?:号|日)?)(?!\\d|点|时|[:：])');
+function sourceRange(text,today){
+  const source=text.split(moveTarget,1)[0];
+  const pair=source.match(interval);
+  if(!pair){
+    const single=source.match(new RegExp(dateWord,'g'))||[];
+    const day=single.length===1&&agentDate(single[0],today);
+    return day&&{start:day,end:day};
+  }
+  const start=agentDate(pair[1],today);
+  if(!start)return null;
+  const short=pair[2].match(/^(\d{1,2})(?:号|日)?$/);
+  let end=short?start.slice(0,8)+short[1].padStart(2,'0'):agentDate(pair[2],/^\d/.test(pair[2])?start:today);
+  if(end&&end<start&&!short&&/^\d{1,2}[-月/.]/.test(pair[2])&&start.slice(5,7)>end.slice(5,7))
+    end=String(Number(start.slice(0,4))+1)+end.slice(4);
+  return canonicalDate(end)&&start<=end?{start,end}:null;
+}
+function taskDates(request,history,today){
+  const [draft,current]=request.includes('待确认草稿。')?request.split('\n本轮消息：'):[null,request];
+  const text=current||request;
+  const target=text.match(moveTarget);
+  const targetDay=target&&text.slice(target.index+target[0].length).match(new RegExp(dateWord));
+  const destination=targetDay&&agentDate(targetDay[0],today);
+  let range=sourceRange(text,today),nearestText=text;
+  if(!range&&(target||/这些|那些|这两个|这几个|刚才|上面|按这个|就先|就按|继续|最近空档/.test(text))){
+    const previous=history.filter(m=>m.role==='user').map(m=>m.content);
+    if(draft)previous.push(draft);
+    for(const item of previous.reverse()){
+      nearestText+= ' '+item;
+      range=sourceRange(item,today);
+      if(range)break;
+    }
+  }
+  return {range:range||null,destination,nearestText};
+}
 function independentQuestion(request){
   const knowledge=/(什么是|是什么|解释|讲解|如何计算|怎么计算|证明|原理|定义|推导|怎样制定|如何制定|怎么制定|如何安排|怎样安排|怎么安排)/.test(request);
   const personal=/(我的|我.*(笔记|任务|课表)|结合|根据|这份|这些|记录中|笔记中|错题中|移到|改到|重排|调整|识别|导入)/.test(request);
@@ -80,7 +117,7 @@ export function assistantDayCapacity(state,date,now){
  return {date,load:day.load,budget:day.budget,remaining,enabled:day.enabled,freeWindows:slots.map(([a,b])=>[toClock(a),toClock(b)])};
 }
 
-function allLearningData(state,request='',now=new Date()){
+function allLearningData(state,request,now,history){
  const notes=(state.notes||[]).map(note=>({id:note.id,type:note.type,subject:note.subject,title:note.title,content:note.content||'',reason:note.reason||'',tags:note.tags||'',knowledgePoint:note.knowledgePoint||'',reviewed:!!note.reviewed,reviewCount:note.reviewCount||0,intervalDays:note.intervalDays||0,nextReview:note.nextReview||'',reviewHistory:note.reviewHistory||[],attachments:(note.attachments||[]).map(({name,width,height})=>({name,width,height}))}));
  const sessions=(state.sessions||[]).map(session=>pick(session,['id','taskId','subject','date','minutes']));
  const habits=(state.habits||[]).map(habit=>pick(habit,['id','name','icon','active','createdAt','weekdays','goal','unit','archivedAt']));
@@ -88,18 +125,15 @@ function allLearningData(state,request='',now=new Date()){
  const events=(state.events||[]).map(event=>pick(event,['id','title','date','time','minutesBefore','sound','done','createdAt']));
  const subjects=getSubjects(state),examEnabled=state.settings?.examToolsEnabled===true,preparation=examEnabled?buildExamPreparation(state,now,subjects):null;
  const today=localDay(now);
- const expanded=request.replace(/(\d{1,2})(月|[./])(\d{1,2})(?:号|日)?\s*(到|至|—|~|～)\s*(\d{1,2})(?!\d|[月./-])/g,'$1$2$3$4$1$2$5');
- const dates=datesIn(expanded,today);
- const singleMove=/(?:移到|挪到|改到)/.test(request)&&dates.length>0;
- const widePlanRange=/重排|重新规划|制定计划|生成计划|安排任务/.test(request)&&!singleMove&&dates.length>=2&&
-  (Date.parse(`${dates.at(-1)}T00:00:00Z`)-Date.parse(`${dates[0]}T00:00:00Z`))/86400000>=14;
- const taskRange=dateRange(request)&&dates.length>1&&dates[0]<=dates[1]?{start:dates[0],end:dates[1]}:null;
+ const {range:taskRange,destination,nearestText}=taskDates(request,history,today);
+ const dates=datesIn(request,today);
+ const span=taskRange?(Date.parse(taskRange.end)-Date.parse(taskRange.start))/86400000+1:0;
+ const widePlanRange=/重排|重新规划|制定计划|生成计划|安排任务/.test(request)&&!destination&&span>14;
  const allTasks=(state.tasks||[]).map(task=>taskRecord(state,task,today));
  const rangeTasks=taskRange?allTasks.filter(task=>taskBlocks(task).some(block=>block.date>=taskRange.start&&block.date<=taskRange.end)||(!taskBlocks(task).length&&task.due>=taskRange.start&&task.due<=taskRange.end)):allTasks;
  const temporalCounts=Object.fromEntries(['overdue','today','upcoming','undated','paused','skipped','completed'].map(status=>[`${status}Tasks`,allTasks.filter(task=>task.timingState===status).length]));
- const nearestMove=(!!taskRange||/逾期/.test(request))&&/最近(?:的|有|可用的?)?(?:空闲|空档|有空|空余|可用时段|空)/.test(request)&&!/(?:移到|挪到|改到|放到|安排到|顺延到)\s*(?:今天|明天|后天|下周|周[一二三四五六日天]|(?:20\d{2}年)?\d{1,2}[月./-]\d{1,2})/.test(request)&&!/(?:全放在|都放在|放到)同一天|一天内|一起放|待确认草稿/.test(request);
- const span=taskRange?(Date.parse(taskRange.end)-Date.parse(taskRange.start))/86400000+1:0;
- const capacityDates=widePlanRange?[]:singleMove?[dates.at(-1)]:nearestMove||!dates.length?Array.from({length:14},(_,i)=>shiftDay(today,i)):
+ const nearestMove=!destination&&(!!taskRange||/逾期/.test(request))&&/最近(?:的|有|可用的?)?(?:空闲|空档|有空|空余|可用时段|空)/.test(nearestText)&&!/(?:全放在|都放在|放到)同一天|一天内|一起放|待确认草稿/.test(request);
+ const capacityDates=widePlanRange?[]:destination?[destination]:nearestMove||!dates.length&&!span?Array.from({length:14},(_,i)=>shiftDay(today,i)):
    span&&span<=14?Array.from({length:span},(_,i)=>shiftDay(taskRange.start,i)):dates.slice(-14);
  return {scope:{kind:'all',complete:true,nearestMove,recordsComplete:true,capacityComplete:!widePlanRange,counts:{tasks:allTasks.length,totalTasks:allTasks.length,...temporalCounts,notes:notes.length,sessions:sessions.length,goals:(state.goals||[]).length,events:events.length,habits:habits.length,habitLogs:habitLogs.length,checkins:(state.checkins||[]).length},...(taskRange?{taskRange:{...taskRange,matched:rangeTasks.length,total:allTasks.length}}:{}),omitted:{mockExams:true,attachmentImages:true,accountCredentials:true,modelKeys:true},clarification:widePlanRange?'日期范围超过 14 天。本次已读取全部学习资料，但没有生成不完整的逐日容量表；请缩小计划日期范围后再安排。':''},
   tasks:allTasks,notes,sessions,studyHistory:sessions,recentStudyBySubject:recentStudyEvidence(state,subjects,now),
@@ -128,9 +162,9 @@ export function matchDatedMove(state,text,now=new Date()){
   return {ids,source,date:target,period:({上午:'morning',下午:'afternoon',晚上:'evening'})[period]||''};
 }
 
-export function buildAssistantContext(state,request,{includeContext=true}={},now=new Date()){
+export function buildAssistantContext(state,request,{includeContext=true,history=[]}={},now=new Date()){
   if(!includeContext)return null;
-  return allLearningData(state,request,now);
+  return allLearningData(state,request,now,relevantHistory(history,request).slice(-60));
 }
 
 export function compactAssistantHistory(history=[],request=''){
@@ -152,8 +186,12 @@ export function compactAssistantHistory(history=[],request=''){
 export function buildAssistantContextSummary(state,request,options={},now=new Date()){
   const learning=buildAssistantContext(state,String(request||''),options,now);
   const history=options.includeContext===false?[]:compactAssistantHistory(options.history||[],String(request||''));
+  return describeAssistantContext(learning,history,options.includeContext);
+}
+
+export function describeAssistantContext(learning,history,includeContext=true){
   const historySummary=history.length?`；已附当前对话最近 ${history.length} 条消息（最多30轮）`:'';
-  if(!learning)return (options.includeContext===false?'本次不读取学习资料':history.length?'本次不读取学习记录':'本次仅发送问题，不读取学习记录')+historySummary;
+  if(!learning)return (includeContext===false?'本次不读取学习资料':history.length?'本次不读取学习记录':'本次仅发送问题，不读取学习记录')+historySummary;
   const {scope}=learning,labels={all:'全部学习资料',tasks:'任务与日期',timetable:'课表与近期安排',notes:'相关笔记片段',overview:'近期学习概况',preparation:'备考阶段与近期容量',creation:'新计划目标与可用容量'};
   const profileSummary=learning.learningProfile?' · 相关学习档案':'';
   if(learning.review)return `本次发送 ${learning.review.start} 至 ${learning.review.until} 的复盘摘要${profileSummary}${historySummary}`;

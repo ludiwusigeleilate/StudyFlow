@@ -26,7 +26,7 @@ import {getSubjects} from '../lib/subjects.mjs';
 import {subjectsInLearningRequest} from '../lib/learning-profile.mjs';
 import {shiftDay} from '../lib/planner.mjs';
 import {prepareNoteImage} from '../lib/note-images.mjs';
-import {buildAssistantQuestion,buildAssistantContextSummary,parseAssistantAnswer,previewAssistantActions,previewAgentSchedule} from '../lib/assistant-actions.mjs';
+import {buildAssistantQuestion,describeAssistantContext,parseAssistantAnswer,previewAssistantActions,previewAgentSchedule} from '../lib/assistant-actions.mjs';
 import {taskRemainingMinutes} from '../lib/task-progress.mjs';
 import {documentText} from '../lib/study-document.mjs';
 const props=defineProps({state:{type:Object,required:true},desktop:{type:Boolean,default:false},workspaceKey:{type:Number,default:0},agentWorkspaceId:{type:String,default:'guest'},canUndo:Boolean,canUndoPlan:Boolean,entry:Object,active:{type:Boolean,default:true}});
@@ -350,18 +350,19 @@ async function ask(text=question.value,retry=null){
   const scopedRequest=prior?('当前有一份待确认草稿。请判断本轮是修改草稿还是提出新问题；修改时只改变明确指定的内容并重新列出完整预览，提出新问题时直接回答并保留原草稿。原需求：'+(prior.original||prior.message.question||'').slice(0,500)+'\n本轮消息：'+routed.request).slice(0,8000):routed.request;
   const skill=routed.skill||(revising?prior.skill:null);
   const history=consent?(retry?.history||assistantHistory()):[],attachments=images.value.slice(),hasImages=attachments.length>0;
-  const sentScope=buildAssistantContextSummary(props.state,scopedRequest,{includeContext:consent,history,hasImages},new Date());
-  let payload;
+  let payload,questionData;
   try{
+    questionData=JSON.parse(buildAssistantQuestion(props.state,scopedRequest,{includeContext:consent,history,hasImages}));
+    if(prior)questionData.pendingDraft=pendingDraftContext(prior);
     payload={provider:selectedProvider,purpose:'assistant',answerTemplate:'auto',includeContext:consent,
       actionRequest:true,
-      question:JSON.stringify({...JSON.parse(buildAssistantQuestion(props.state,scopedRequest,{includeContext:consent,history,hasImages},new Date())),...(prior?{pendingDraft:pendingDraftContext(prior)}:{})}),images:attachments.map(image=>image.data)};
+      question:JSON.stringify(questionData),images:attachments.map(image=>image.data)};
   }catch(e){error.value=e.message;return;}
   loading.value=true;committed.value=false;const token=++request,scope=props.workspaceKey;
   const requestId=crypto.randomUUID();activeRequestId=requestId;
   const currentRequest=()=>alive&&request===token&&scope===props.workspaceKey;
   const askModel=input=>window.studyflowDesktop.askAI({...input,requestId});
-  if(!retry)appendMessage({role:'you',content:prompt,contextRequest:routed.request,contextSummary:sentScope});
+  if(!retry)appendMessage({role:'you',content:prompt,contextRequest:routed.request,contextSummary:describeAssistantContext(questionData.learning,questionData.history,consent)});
   let activeTools=[];
   const resume=retry?.payloadKey===payload.question&&retry?.provider===selectedProvider?retry.resume:null;
   let results=[...(resume?.results||[])];
@@ -370,9 +371,9 @@ async function ask(text=question.value,retry=null){
   try{
     const graph=getStudyAgentGraph();
     graph.setQueryResults(requestId,results);
-    const turn={id:requestId,payload,askModel,current:currentRequest,learning:JSON.parse(payload.question).learning,prompt:scopedRequest};
+    const turn={id:requestId,payload,askModel,current:currentRequest,learning:questionData.learning,prompt:scopedRequest};
     graphTurnRuntime=turn;
-    const graphResult=await graph.invoke({runId:requestId,request:scopedRequest,history,skill:skill?.id||'',baselineVersion:scheduleVersion(props.state),profileVersion:profileVersion(props.state.settings?.learningProfile),...(parsed?{parsed}: {})},graph.configFor(requestId));
+    const graphResult=await graph.invoke({runId:requestId,request:scopedRequest,history:questionData.history,skill:skill?.id||'',baselineVersion:scheduleVersion(props.state),profileVersion:profileVersion(props.state.settings?.learningProfile),...(parsed?{parsed}: {})},graph.configFor(requestId));
     if(!currentRequest()){await graph.clear(requestId);return;}
     if(graphResult.error)throw Error(graphResult.error);
     parsed=graphResult.phase==='awaiting_confirmation'?graphResult.proposal:graphResult.result;
@@ -413,7 +414,7 @@ async function ask(text=question.value,retry=null){
     const planAction=parsed.actions.find(action=>action.type==='create_plan');
     if(planAction){
       if(!consent)throw Error('本轮未能读取学习资料，暂时无法核对计划容量');
-      const sentLearning=JSON.parse(payload.question).learning;
+      const sentLearning=questionData.learning;
       if(planAction.goalId&&!sentLearning?.goals?.some(goal=>goal.id===planAction.goalId))throw Error('关联目标未在本次读取范围中，请补充目标名称后重试');
       const input=agentPlanInput(planAction,props.state,new Date(),prompt),prepared=planningPrompt(input,props.state);
       if(!prepared.capacity.some(day=>day.remainingMinutes>=15))throw Error('这段日期没有能安排至少 15 分钟的学习时段。请换个日期或调整可用时间。');

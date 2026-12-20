@@ -55,7 +55,7 @@ assert.equal(bounded.learning.scope.clarification,'');
 assert.equal(bounded.learning.capacity.find(day=>day.date==='2026-10-25').load,60,'target capacity includes all scheduled records');
 const dated=JSON.parse(buildAssistantQuestion({...state,tasks:[...state.tasks,{id:66,title:'其他旧任务',due:'2026-09-01',minutes:15,done:false}]},'把10.15未完成任务移到10.25',{},now));
 assert(dated.learning.tasks.some(t=>t.id===66),'an explicit task date range still sends the complete task set');
-assert.equal(dated.learning.scope.taskRange.matched,2,'the requested range remains identified for focused reasoning');
+assert.deepEqual(dated.learning.scope.taskRange,{start:'2026-10-15',end:'2026-10-15',matched:1,total:3},'a destination is not part of the source interval');
 assert.equal(dated.learning.scope.counts.tasks,3,'the task count reports all sent tasks');
 assert.equal(dated.learning.scope.counts.totalTasks,3,'the complete task count remains explicit');
 const todayOnly=JSON.parse(buildAssistantQuestion(state,'安排今天尚未完成任务',{},now));
@@ -172,3 +172,23 @@ assert(!JSON.parse(buildAssistantQuestion(state,'把昨天没做完的任务改�
 
 const backlog=JSON.parse(buildAssistantQuestion(state,'把没完成的逾期任务顺延到最近空档，给我预览。',{},now));
 assert.equal(backlog.learning.scope.nearestMove,true);
+
+const readScope=(text,history=[])=>JSON.parse(buildAssistantQuestion(historyRangeState,text,{history},now)).learning;
+const original={start:'2026-10-20',end:'2026-10-24',matched:4,total:5};
+for(const content of ['10.20到24号的任务','2026-10-20 至 2026-10-24 没做完','10月20日到24日的任务']){
+ const history=[{role:'user',content}];
+ assert.deepEqual(readScope('就先这两个，找最近空档',history).scope.taskRange,original);
+ assert.match(buildAssistantContextSummary(historyRangeState,'就先这两个，找最近空档',{history},now),/命中 4 项任务/);
+ assert.deepEqual(readScope('改到明天下午',history).scope.taskRange,original);
+ assert.equal(readScope('改到明天下午',history).capacity[0].date,'2026-10-25');
+ assert.equal(readScope('把今天的任务挪到明天',history).scope.taskRange.matched,1);
+}
+assert.equal(readScope('把今天的任务放到明天').scope.taskRange.end,'2026-10-24');
+assert.equal(readScope('把今天的任务放到明天').capacity.length,1);
+assert.equal(readScope('把昨天的任务放到今天').scope.taskRange.matched,0);
+assert.equal(readScope('12月30号到1月2号的任务').scope.taskRange.end,'2027-01-02');
+assert.equal(readScope('把10.20到24号的任务改到10.25').scope.taskRange.matched,4);
+assert.equal(readScope('把10.20到24号的任务改到10.20').scope.taskRange.matched,4);
+assert.equal(readScope('当前有一份待确认草稿。原需求：10月20号到24号的任务\n本轮消息：今天有几项任务').scope.taskRange.matched,1);
+assert.equal(readScope('昨天到明天的任务').scope.taskRange.end,'2026-10-25');
+assert.equal(readScope('把今天的任务移到下周一').capacity[0].date,'2026-10-26');
