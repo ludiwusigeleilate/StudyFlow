@@ -91,7 +91,27 @@ const server=http.createServer((req,res)=>{
   };});
   await page.getByLabel('学习问题',{exact:true}).fill('今天408学得怎么样？');await page.getByRole('button',{name:'发送',exact:true}).click();
   await page.getByRole('heading',{name:/学习复盘 ·/}).waitFor();
-  assert.match(await page.locator('.ai-chat-item').last().innerText(),/计划 60 分钟/);
+  const review=page.locator('.agent-review').last();
+  assert.equal(await review.count(),1);
+  assert.match(await review.locator('h3').innerText(),/408/);
+  assert.doesNotMatch(await review.locator('h3').innerText(),/ 至 /);
+  assert.match(await review.textContent(),/计划 60 分钟/);
+  const scope=page.locator('.ai-chat-item.you .agent-read-scope').last();
+  assert.equal(await scope.evaluate(el=>el.open),false);
+  await scope.locator('summary').click();
+  assert.match(await scope.innerText(),/项任务/);
+  await scope.locator('summary').click();
+  await review.scrollIntoViewIfNeeded();
+  assert(await review.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await page.screenshot({path:path.join(shots,width+'-'+appearance+'-'+theme+'-review.png')});
+  const beforeReview=await page.evaluate(()=>window.__ui.get().tasks.length);
+  await review.getByRole('button',{name:/^安排：/}).first().click();
+  const dialog=page.getByRole('dialog',{name:'待确认任务清单'});
+  await dialog.waitFor({timeout:3000});
+  assert.match(await dialog.innerText(),/25 分钟/);
+  await dialog.getByRole('button',{name:'取消计划'}).click();
+  assert.equal(await page.evaluate(()=>window.__ui.get().tasks.length),beforeReview);
+
   await page.evaluate(()=>{window.studyflowDesktop.askAI=async()=>new Promise(resolve=>window.__ui.finishHeld=resolve);});
   await page.getByLabel('学习问题',{exact:true}).fill('解释一下链表');await page.getByRole('button',{name:'发送',exact:true}).click();await page.waitForFunction(()=>!!window.__ui.finishHeld);
   if(mobile)await page.getByRole('navigation',{name:'手机学习导航'}).getByRole('button',{name:'计划',exact:true}).click();

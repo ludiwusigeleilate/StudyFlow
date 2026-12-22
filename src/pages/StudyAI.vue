@@ -461,8 +461,8 @@ function planReview(report,key){
   if(busy.value)return;
   try{
     const start=report.nextStart<today.value?today.value:report.nextStart;
-    const recommendations=report.recommendations.filter(item=>item.key===key&&!props.state.tasks.some(task=>task.subject===item.subject&&task.title===item.title&&task.description===item.description));
-    if(!recommendations.length)throw Error('没有需要加入日程的复盘建议。');
+    const recommendations=report.recommendations.filter(item=>item.key===key);
+    if(!recommendations.length)throw Error('这条复盘建议已失效，请重新复盘。');
     const input=agentPlanInput({type:'create_plan',goal:'落实复盘建议',startDate:start,endDate:shiftDay(start,6)},props.state);
     const answer=JSON.stringify({summary:'将本次复盘建议转成可执行任务，每项 25 分钟。',tasks:recommendations.map((item,index)=>({...item,minutes:25,dayOffset:index*2}))});
     const preview=scheduleAIPlan(answer,input,props.state);
@@ -573,14 +573,20 @@ function windowText(window){return `${window.label} · ${window.kind==='busy'?'�
             <button type="button" :disabled="busy" @click="prepare('复盘上周的学习情况')">复盘上周的学习 <span aria-hidden="true">↗</span></button>
           </div>
          <div v-if="messages.length" class="ai-chat-log agent-chat" aria-live="polite">
-          <article v-for="(msg,index) in messages" :key="index" class="ai-chat-item" :class="msg.role"><div class="ai-message-meta"><strong>{{msg.role==='you'?'我':'小砚'}}</strong><span v-if="msg.role==='ai'">{{msg.service}}</span></div><StudyDocument v-if="msg.role==='ai'" class="ai-answer-document" :content="msg.content" :clean-decorations="true"/><p v-else>{{msg.content}}</p><details v-if="msg.sources?.length" class="agent-web-sources"><summary>联网参考 · {{msg.sources.length}} 条来源</summary><p class="setting-hint">检索词：{{msg.searchQuery}}</p><section v-for="kind in ['官方信息','公开备考参考']" :key="kind"><h4 v-if="msg.sources.some(source=>source.kind===kind)">{{kind}}</h4><a v-for="entry in msg.sources.map((source,index)=>({source,number:index+1})).filter(entry=>entry.source.kind===kind)" :key="entry.source.url" :href="entry.source.url" target="_blank" rel="noopener noreferrer"><span>来源 {{entry.number}}</span><strong>{{entry.source.title}}</strong><small>{{entry.source.date?.slice(0,10)}} · {{entry.source.url}}</small></a></section></details><p v-if="msg.contextSummary" class="setting-hint">{{msg.contextSummary}}</p><p v-if="msg.toolSummary" class="setting-hint">{{msg.toolSummary}}</p><p v-if="msg.actionStatus" class="agent-action-status">{{msg.actionStatus}}</p>
+          <article v-for="(msg,index) in messages" :key="index" class="ai-chat-item" :class="msg.role"><div class="ai-message-meta"><strong>{{msg.role==='you'?'我':'小砚'}}</strong><span v-if="msg.role==='ai'">{{msg.service}}</span></div><StudyDocument v-if="msg.role==='ai'" class="ai-answer-document" :content="msg.content" :clean-decorations="true"/><p v-else>{{msg.content}}</p><details v-if="msg.sources?.length" class="agent-web-sources"><summary>联网参考 · {{msg.sources.length}} 条来源</summary><p class="setting-hint">检索词：{{msg.searchQuery}}</p><section v-for="kind in ['官方信息','公开备考参考']" :key="kind"><h4 v-if="msg.sources.some(source=>source.kind===kind)">{{kind}}</h4><a v-for="entry in msg.sources.map((source,index)=>({source,number:index+1})).filter(entry=>entry.source.kind===kind)" :key="entry.source.url" :href="entry.source.url" target="_blank" rel="noopener noreferrer"><span>来源 {{entry.number}}</span><strong>{{entry.source.title}}</strong><small>{{entry.source.date?.slice(0,10)}} · {{entry.source.url}}</small></a></section></details><details v-if="msg.role==='you'&&msg.contextSummary" class="agent-read-scope"><summary>本次读取：全部学习资料</summary><p>{{msg.contextSummary.replace(/^本次读取：全部学习资料 · /,'')}}</p></details><p v-else-if="msg.contextSummary" class="setting-hint">{{msg.contextSummary}}</p><p v-if="msg.toolSummary" class="setting-hint">{{msg.toolSummary}}</p><p v-if="msg.actionStatus" class="agent-action-status">{{msg.actionStatus}}</p>
             <p v-if="msg.sourceMode" class="setting-hint">计划依据 · {{msg.sourceMode}}</p>
-            <section v-if="msg.review" class="assistant-preview">
-              <h3>学习复盘 · {{msg.review.start}} 至 {{msg.review.until}}</h3>
-              <p>计划 {{msg.review.planned}} 分钟 · 实际记录 {{msg.review.actual}} 分钟 · 完成 {{msg.review.done}} / {{msg.review.due}} 项<span v-if="msg.review.completion!==null">（{{msg.review.completion}}%）</span></p>
+            <section v-if="msg.review" class="agent-review">
+              <h3>学习复盘 · {{msg.review.scopeSubjects?.join('、')||'全部科目'}}</h3>
+              <time>{{msg.review.start}}<template v-if="msg.review.start!==msg.review.until"> 至 {{msg.review.until}}</template></time>
+              <div class="agent-review-metrics">
+                <span>计划 <strong>{{msg.review.planned}}</strong> 分钟</span>
+                <span>专注 <strong>{{msg.review.actual}}</strong> 分钟</span>
+                <span>完成 <strong>{{msg.review.done}}/{{msg.review.due}}</strong> 项</span>
+              </div>
+              <progress v-if="msg.review.due" aria-label="任务完成进度" :value="msg.review.done" :max="msg.review.due"></progress>
               <p v-if="!msg.review.actual" class="setting-hint">这段时间没有记录到专注时长。</p>
               <p v-if="msg.review.freeMinutes" class="setting-hint">包含自由专注 {{msg.review.freeMinutes}} 分钟。</p>
-              <ul v-if="msg.review.recommendations.length" class="plan-capacity-list"><li v-for="item in msg.review.recommendations" :key="item.key">{{item.title}} <button class="link-button" :aria-label="`安排：${item.title}`" :disabled="busy||!includeContext" @click="planReview(msg.review,item.key)">排成任务</button></li></ul>
+              <ul v-if="msg.review.recommendations.length"><li v-for="item in msg.review.recommendations" :key="item.key"><span>{{item.title}}</span> <button class="link-button" :aria-label="`安排：${item.title}`" :disabled="busy||!includeContext" @click="planReview(msg.review,item.key)">排成任务</button></li></ul>
               <div class="assistant-actions"><button class="link-button" @click="emit('review-stats',msg.review)">查看同区间统计</button><button v-if="configured&&includeContext" class="link-button" :disabled="busy" @click="prepare('/复盘 解读 '+msg.review.start+' 至 '+msg.review.until+' 的'+msg.review.subjects.map(item=>item.subject).join('、')+'学习统计，结合我的学习档案给出建议。')">请小砚解读</button></div>
             </section>
             <button v-if="msg.organization" class="link-button answer-save" :disabled="!!noteDraft||msg.organization.saving" @click="openOrganization(msg.organization)"><AppIcon name="notes"/> {{msg.organization.saved&&state.notes.some(note=>note.id===msg.organization.noteId)?'查看已保存':'校对并保存'}}</button>
