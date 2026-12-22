@@ -119,7 +119,35 @@ const server=http.createServer((req,res)=>{
   await page.locator('.agent-context-entry').click();await page.evaluate(()=>window.__ui.finishHeld({ok:true,answer:JSON.stringify({reply:'边界已经说明。',actions:[]})}));
   await page.waitForFunction(()=>document.querySelector('.agent-composer textarea').value.includes('学习计划'));
   const revisionId=await page.evaluate(()=>window.__ui.get().settings.planHistory?.[0]?.id);assert(revisionId,'confirmed plan changes have persisted records');
-  assert.deepEqual(errors,[]);await page.screenshot({path:path.join(shots,`${width}-${appearance}-${theme}-conversation.png`),fullPage:true});await context.close();
+  await page.screenshot({path:path.join(shots,`${width}-${appearance}-${theme}-conversation.png`),fullPage:true});
+  await page.evaluate(()=>{
+    window.studyflowDesktop.askAI=async input=>{
+      const q=JSON.parse(input.question);
+      window.__ui.last=q;
+      return {ok:true,answer:JSON.stringify({reply:'偏好预览',actions:['查看','数学任务先别动'].includes(q.request)?[]:[{type:'save_user_preference',values:{studyPreference:q.request==='清除'?'':q.request}}]})};
+    };
+  });
+  const send=async text=>{await page.getByLabel('学习问题',{exact:true}).fill(text);await page.getByRole('button',{name:'发送',exact:true}).click()};
+  const saved=()=>page.evaluate(()=>window.__ui.get().settings.learningProfile?.preferences||'');
+  await send('数学任务先别动');
+  await page.locator('.ai-chat-item.ai').last().waitFor();
+  for(const [text,cancel] of [['偏好早上',true],['偏好早上',false],['改成晚间',false],['清除',false]]){
+    const old=await saved();
+    await send(text);
+    await page.locator('.assistant-preferences').waitFor();
+    assert.equal(await page.evaluate(()=>window.__ui.last.learning.learningProfile?.preferences||''),old);
+    assert.equal(await saved(),old);
+    await page.getByRole('button',{name:cancel?'取消调整':'确认应用调整'}).click();
+    await page.locator('.assistant-preferences').waitFor({state:'hidden'});
+    await page.waitForFunction(expected=>(window.__ui.get().settings.learningProfile?.preferences||'')===expected,cancel?old:text==='清除'?'':text);
+  }
+  await send('查看');
+  await page.waitForFunction(()=>window.__ui.last?.request==='查看');
+  const last=await page.evaluate(()=>window.__ui.last);
+  assert(last.history.some(m=>m.content.includes('数学任务先别动')));
+  assert(!/改成晚间|偏好早上/.test(JSON.stringify(last)),'cleared preferences leaked through learning data');
+  assert(!last.history.some(m=>/改成晚间|偏好早上/.test(m.content)));
+  assert.deepEqual(errors,[]);await context.close();
  }
  console.log('PASS agent UI: desktop/mobile themes, no idle calls, plan preview/restore/apply/undo, read tool loop, contextual entry, navigation and overflow');
 }finally{await browser?.close();await new Promise(r=>server.close(r));}})().catch(e=>{console.error(e);process.exitCode=1;});

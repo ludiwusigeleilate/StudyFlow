@@ -140,9 +140,9 @@ function allLearningData(state,request,now,history){
   goals:state.goals||[],events,habits,habitLogs,checkins:state.checkins||[],subjects,preparation,
   profile:pick(state.profile,examEnabled?['nickname','examYear']:['nickname']),examDate:examEnabled?(state.examDate||''):'',
   focus:state.focusDraft?pick(state.focusDraft,['taskId','status','mode','startedAt','elapsedSeconds']):null,
-  learningProfile:state.settings?.learningProfile||null,settings:pick(state.settings,['examToolsEnabled','planningBufferPercent','studyPreference','studyTimetable']),
+  learningProfile:state.settings?.learningProfile||null,settings:pick(state.settings,['examToolsEnabled','planningBufferPercent','studyTimetable']),
   capacity:capacityDates.map(date=>assistantDayCapacity(state,date,now)),
-  planHistory:state.settings?.planHistory||[]};
+  planHistory:(state.settings?.planHistory||[]).map(({preferenceChanges=[],...record})=>({...record,preferenceChanges:preferenceChanges.filter(change=>change.key!=='studyPreference')}))};
 }
 
 export function matchDatedMove(state,text,now=new Date()){

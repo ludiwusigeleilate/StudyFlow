@@ -119,7 +119,7 @@ const repeatRuleLabels={daily:'每天',weekdays:'每个工作日',weekly:'每周
 function toolValue(key,value){if(key==='scheduleBlocks')return value?.map(b=>`${b.date} ${b.start}–${b.end}`).join('；')||'未安排分段';if(key==='status')return ({pending:'待完成',paused:'暂停',skipped:'跳过',done:'已完成'})[value]||'待完成';if(key==='dependsOn')return value?.map(id=>props.state.tasks.find(task=>task.id===id)?.title||'范围外任务').join('、')||'无';if(key==='done')return value?'已完成':'待完成';return value===undefined||value===null||value===''?'未设置':String(value);}
 const toolFieldChanges=computed(()=>{if(!toolDraft.value)return [];const args=toolDraft.value.proposal.request.args,before=props.state.tasks.find(task=>task.id===args.taskId)||{};return Object.entries(args.values||(typeof args.done==='boolean'?{done:args.done}:args.status?{status:args.status}:{})).filter(([key,value])=>JSON.stringify(before[key])!==JSON.stringify(value)).map(([key,value])=>({key,label:toolFieldLabels[key]||key,before:toolValue(key,before[key]),after:toolValue(key,value)}));});
 watch(busy,value=>{if(!value&&pendingEntry.value){const entry=pendingEntry.value;pendingEntry.value=null;prepare(entry.prompt);}});
-const assistantHistory=()=>messages.value.map(m=>({role:m.role==='you'?'user':'assistant',content:(m.contextRequest||m.content)+(m.actionStatus?`\n[调整状态：${m.actionStatus}]`:'')}));
+const assistantHistory=()=>messages.value.filter(m=>!m.preferenceTurn).map(m=>({role:m.role==='you'?'user':'assistant',content:(m.contextRequest||m.content)+(m.actionStatus?`\n[调整状态：${m.actionStatus}]`:'')}));
 const memoryAgentCheckpoints=new Map();
 function checkpointStorage(workspaceId){
   const bridge=window.studyflowDesktop;
@@ -402,6 +402,13 @@ async function ask(text=question.value,retry=null){
     else{
       appendMessage({role:'ai',content:parsed.reply,service,question:prompt,toolSummary});
       message=messages.value.at(-1);
+    }
+    // The confirmed profile or pending preview is the source of truth for preferences.
+    if(parsed.actions[0]?.type==='save_user_preference'){
+      message.preferenceTurn=true;
+      const index=messages.value.indexOf(message);
+      const question=messages.value[index-1];
+      if(question?.role==='you')question.preferenceTurn=true;
     }
     const reviews=results.filter(item=>item.tool==='generate_review'&&item.ok&&!item.args?.taskId);
     if(!parsed.actions.length&&reviews.length===1)message.review=reviews[0].data;
