@@ -126,7 +126,9 @@ export function previewWriteTool(state,request,options={}){
  const changes=reversible?(updates.tasks||[]).filter(task=>!same(task,state.tasks.find(before=>before.id===task.id))).map(after=>({id:after.id,before:state.tasks.find(task=>task.id===after.id)||null,after})):[];
  const sessionBaseline=(state.sessions||[]).filter(session=>changes.some(change=>change.id===session.taskId));
  const reminderChanges=request.name==='create_reminder'?{before:state.settings?.taskReminders||[],after:updates.settings.taskReminders}:null;
- return clone({request,baseScheduleVersion:scheduleVersion(state),updates,focusAction,changes,sessionBaseline,reminderChanges});
+ const counted=!['apply_schedule_changes','save_user_preference'].includes(request.name);
+ const counts={matched:request.name==='create_task_series'?changes.length:counted?1:0,changed:request.name==='create_task_series'?changes.length:counted?changes.length||(['create_reminder','start_study_session','finish_study_session'].includes(request.name)?1:0):0,unchanged:0,skipped:0,conflicts:0};
+ return clone({request,baseScheduleVersion:scheduleVersion(state),updates,focusAction,changes,sessionBaseline,reminderChanges,counts});
 }
 export function undoWriteTool(state,proposal,{now=new Date()}={}){
  const name=proposal?.request?.name;

@@ -13,8 +13,8 @@
 | 1 上下文与范围 | 已实施，核心与桌面 UI 验证通过 | 见下方阶段 1 |
 | 2 冲突解释与替代方案 | 已实施，核心与桌面/390 手机 UI 验证通过 | 见下方阶段 2 |
 | 3 组合操作与部分接受 | 已实施，核心与桌面/390 手机 UI 验证通过 | 见下方阶段 3 |
-| 4 结果自检与纠错 | 待实施 | |
-| 5 个性化滚动规划 | 并行开发中 | 纯模块与集成待完成 |
+| 4 结果自检与纠错 | 已实施，核心与桌面/390 手机 UI 验证通过 | 见下方阶段 4 |
+| 5 个性化滚动规划 | 纯模块与单元/口语回归通过；尚未接入小砚与写入流程 | 见下方阶段 5 |
 
 > 本文件只记录实际运行过的验证。真实模型选工具准确率、Android 真机和安装包均未在本轮验证。
 
@@ -173,8 +173,70 @@
 
 ## 阶段 4：结果自检与纠错
 
-待实施与记录。
+### 改动范围
+
+- `src/lib/assistant-actions.mjs`
+  - 预览 `counts` 由真实 `order/changes/conflicts` 计算：`matched/changed/unchanged/skipped/conflicts`；42 项创建等写入工具预览也附带 `counts`。
+  - `describeScheduleStateChange(before, after)`：比较任务字段、增删任务、课表与日历事件，生成等待期外部变化摘要。
+  - 草稿续改范围保护：显式 `ids` 只能引用当前 `pendingDraft.changes` 内的任务；若用户改口要加入新对象，模型须使用结构化 `selector` 或省略 `draft` 的完整替换预览。结构化 selector 仍可合法扩展科目/日期范围（口语回归 p1-03、p3-04 覆盖）。
+  - `undoAssistantActions` 增加事件占用检查：撤销不把任务恢复到后来新增的未完成提醒事件时段；既有的后续手动修改、学习进度保留逻辑继续生效。
+- `src/lib/agent-write-tools.mjs`
+  - `previewWriteTool` 增加实际计数；42 项系列预览 `matched=42/changed=42`。
+- `src/pages/StudyAI.vue` / `src/agent.css`
+  - 预览显示程序统计条：`本次匹配 X 项 · 变更 X 项 · 未变化 X 项 · 跳过 X 项 · 冲突 X 项`，与对话区查询结果摘要分开。
+  - 等待确认期间检测到外部任务/课表/事件变化时：展示具体差异（任务名、变化字段、新增/删除、课表/事件更新），按最新数据自动重算预览；重算仍不写入，并更新检查点 `proposal` 与 `baselineVersion`，用户必须再次确认。
+  - 若无法重算（原任务被删除/状态改变等），旧预览作废且保留最新数据，明确提示重新提出需求。
+  - 确认进行中（备份/保存未完成）检测到外部变化时立即作废旧预览，阻止旧快照覆盖新数据。
+  - 模型校验失败重试一次；仍失败时旧草稿保留在页面中，显示具体错误；断网失败显示“重试这条请求”，不会生成预览或写入。
+- `shared/assistant-routing.json`
+  - 增加草稿续改显式 ID 边界、校验失败反馈处理、按真实结果说明数量、查询数量与变更数量分开的提示。
+- 新增测试：`tests/agent-intelligence-phase4.mjs`、`tests/agent-intelligence-phase4-ui.cjs`。
+- 口语回归：`tests/agent-speech-regressions.mjs` 实际运行 **39 条通过 / 1 条待集成 / 0 失败**（40 条，模拟模型回答 54 次，真实模型 0 次）。待集成项 `p4-08-sync-diff-repreview` 是确定性运行器尚未模拟 StudyAI watcher 自动刷新；UI 层已由 phase4-ui 实测，runner 侧不冒充通过（见 fixture pendingReason）。
+
+### 验收覆盖（模拟模型选工具，程序真实执行）
+
+- 14 天 × 3 科 = 42 项：`create_task_series` 真实展开 42 项，首日 11-04、末日 11-17，每天 3 项；`counts.matched=42/changed=42`；确认前零写入；确认后 42 项；撤销 42 项。
+- 计数：两项目标中一项已在目标时间 → `matched=2/changed=1/unchanged=1`；读取范围仍为全局 3 项，写入范围 2 项；冲突无候选 → `matched=1/changed=0/conflicts=1` 并附缺口原因。
+- 模型纠错：缺少 `mode`、不存在 ID、非法时间首次失败 → 图把原因作为 feedback 回传 → 模型修正一次 → 预览成功；连续两次错误 → failed，commit 0，错误说明具体原因。UI 中旧草稿在两次续改失败后仍保留。
+- 范围保护：草稿续改显式 IDs 加入草稿外任务被拒绝并提示 selector/replace；合法的“改口只保留英语”“补充英语范围”通过口语回归。
+- 确认前变化：任务状态/完成、已学分钟、事件、课表、删除任务均使旧预览不能按旧结果写入；失败零写入。
+- 撤销保护：撤销不覆盖后续 `actual` 进度、手动改名、课表/任务占用变化，也不恢复到后来新增的事件时段。
+- 同步差异重预览（UI）：后天原定 08:00–09:00 空闲，预览把数学挪到后天；确认前同步新增任务占用 08:00–09:00 → 提示差异并点名“外部加入·数学模考” → 自动重算为 09:10–10:10 → 用户确认后写入且不覆盖外部任务 → 撤销保留外部任务。
+- UI 还验证：预览计数条、校验重试、连续失败保留旧草稿、断网后“重试这条请求”成功且不创建草稿；1360×900 浅色与 390×844 深色。
+
+### 运行命令与结果（2026-12-23）
+
+- `node tests/agent-intelligence-phase4.mjs`：通过（42 项、计数、范围保护、模型纠错、确认前状态变化、撤销保护、差异摘要）。
+- `node tests/agent-intelligence-phase4-ui.cjs`：通过（1360 浅色 + 390 深色；同步差异重预览、确认/撤销、计数、纠错重试、失败保留草稿、断网重试）。
+- `node tests/agent-speech-regressions.mjs`：通过（39/40；1 项为 runner 待补步骤；退出码 0）。
+- `node tests/assistant-actions-ui.cjs`、`agent-ui.cjs`、`agent-write-ui.cjs`、phase1–3 UI：通过（其中既有“过期预览直接作废”断言已按新行为改为“重算预览并仍需确认”；确认进行中的变化仍作废并零写入）。
+- `node tests/assistant-actions.mjs`、`agent-core.mjs`、`agent-graph.mjs`、`agent-tools.mjs`、`agent-write-tools.mjs`、`agent-checkpoint.mjs`、`plan-history.mjs` 及 phase1–4 单测：通过。
+- `npm run verify`：阶段 4 提交前执行并记录（结果见最终交接报告/提交）。
+
+### 未验证 / 已知边界
+
+- 真实模型选择工具、真实同步服务/多端并发、Android 真机、Electron 打包程序仍未验证；测试使用模拟模型回答与本地事件回放。
+- `p4-08` 在口语回归运行器里仍为 pending；UI watcher 已实测，但 runner 的 confirm 步未模拟刷新。
+- 草稿续改“扩大范围”的自动判定只约束显式 IDs；若模型用结构化 selector 选错范围，仍需模型自身理解用户意图，程序按 selector 交集执行并展示清单。
+- 账号切换保护复用账号/工作区隔离与检查点隔离测试；本轮未新增真实账号切换 UI 场景。
+
+### 下一步
+
+- 阶段 5：把已完成的滚动规划纯模块接入小砚工具/预览/确认/撤销与“复盘并安排未来七天”入口，并补真实 UI 回归。
 
 ## 阶段 5：个性化滚动规划
 
-待实施与记录。
+### 已完成（纯模块与测试，尚未接入小砚）
+
+- 新增 `src/lib/agent-rolling-plan.mjs` 与 `tests/agent-rolling-plan.mjs`（由子代理完成，lead 复核并运行）。
+- API：`buildRollingPlan(state,{startDate,days=7,now})`、`applyRollingPlan(state,plan,{now})`、`undoRollingPlan(state,plan)`；纯函数，无模型/网络/存储副作用。
+- 150 分钟已学 40 分钟：保留 `minutes=150/actual=40/sessions`，用现有 `remainingMinutes=110` 约束，真实空档 110 分钟放在 `change.slot`，不把 `start/end` 与 `minutes` 冲突；次日重复实例仍 150。
+- 复用 `weeklyReview`、`learningForecast`、`recentStudyEvidence`、`learningProfileForPlanning`/`bookTaskProgress`、`remainingWork`、`dayCapacity/freeSlots`；样本不足明确沿用原时长；通用任务不套考研；固定/锁定/专注中任务不被移动；覆盖依赖、截止、事件、单双周、缓冲、专注历史保留与安全撤销。
+- 验证：`node tests/agent-rolling-plan.mjs` 通过；口语回归 phase 5 的 6 条真实纯函数场景通过（runner 0 次模型调用）。
+
+### 尚未完成（Codex 接手重点）
+
+- 尚未注册小砚工具/动作、接入 `StudyAI.vue` 预览/确认/撤销、`App.vue` apply/undo、checkpoint 恢复及账号同步；当前只能通过模块 API 调用，不能说“小砚已支持复盘并安排未来七天”。
+- 尚未新增滚动规划 UI 回归；`tests/agent-speech-regressions.mjs` 的 phase5 只是纯函数链路验证。
+- 需要决定已开始任务的 110 分钟是否要固定 `start/end`；当前方案只写日期/`remainingMinutes` 并在建议中展示真实空档，保留现有任务校验契约。若要固定 110 分钟块，需要同步调整 `validateTaskFields/normalizeTaskSchedule/taskDayView/dayCapacity` 等共享契约并补回归。
+- 需为滚动规划入口明确“默认不后台调用模型、不自动改任务”；模型只负责判断是否调用规划工具，预览由程序生成，确认后走一次保存与整批撤销。

@@ -24,7 +24,7 @@ import {getSubjects} from '../lib/subjects.mjs';
 import {subjectsInLearningRequest} from '../lib/learning-profile.mjs';
 import {shiftDay} from '../lib/planner.mjs';
 import {prepareNoteImage} from '../lib/note-images.mjs';
-import {buildAssistantQuestion,describeAssistantContext,parseAssistantAnswer,previewAssistantActions,previewAgentSchedule,revalidateAssistantProposal,selectScheduleConflictCandidate,refineScheduleSelection,overrideScheduleChange} from '../lib/assistant-actions.mjs';
+import {buildAssistantQuestion,describeAssistantContext,parseAssistantAnswer,previewAssistantActions,previewAgentSchedule,revalidateAssistantProposal,selectScheduleConflictCandidate,refineScheduleSelection,overrideScheduleChange,describeScheduleStateChange} from '../lib/assistant-actions.mjs';
 import {taskRemainingMinutes} from '../lib/task-progress.mjs';
 import {documentText} from '../lib/study-document.mjs';
 const props=defineProps({state:{type:Object,required:true},desktop:{type:Boolean,default:false},workspaceKey:{type:Number,default:0},agentWorkspaceId:{type:String,default:'guest'},canUndo:Boolean,canUndoPlan:Boolean,entry:Object,active:{type:Boolean,default:true}});
@@ -159,6 +159,9 @@ function internalPendingDraft(pending){
   if(planDraft.value===pending)return {kind:'plan',goal:pending.input.goal,startDate:pending.input.startDate,endDate:pending.input.endDate,tasks:pending.preview.created};
   if(toolDraft.value===pending)return {kind:'tool',name:pending.proposal.request.name,args:pending.proposal.request.args,changes:pending.proposal.changes||[]};
   return {kind:'schedule',actions:pending.proposal.actions||[],changes:pending.proposal.changes||[],timetable:pending.proposal.timetable||null};
+}
+function draftBaseline(state){
+  return {tasks:JSON.parse(JSON.stringify(state.tasks||[])),settings:{studyTimetable:state.settings?.studyTimetable?JSON.parse(JSON.stringify(state.settings.studyTimetable)):null},events:JSON.parse(JSON.stringify(state.events||[]))};
 }
 function queryReference(results,requestText){
   const slim=item=>item&&typeof item==='object'?Object.fromEntries(['id','taskId','title','subject','due','start','end','minutes','date','timingState','status','done'].filter(key=>item[key]!==undefined).map(key=>[key,item[key]])):item;
@@ -316,7 +319,7 @@ async function restorePendingApproval(){
     }else{
       const fresh=freeze(revalidateAssistantProposal(props.state,proposal,new Date()));
       if(!fresh.changes.length&&!fresh.timetable&&!fresh.preferences&&!fresh.conflicts?.length){await graph.clear(entry.threadId);restoredWorkspace=workspaceId;return;}
-      draft.value={proposal:fresh,fullProposal:fresh,scope:props.workspaceKey,threadId:entry.threadId,message,skill:null};
+      draft.value={proposal:fresh,fullProposal:fresh,baselineState:draftBaseline(props.state),scope:props.workspaceKey,threadId:entry.threadId,message,skill:null};
     }
     appendMessage(message);restoredWorkspace=workspaceId;
   }catch(cause){
@@ -371,8 +374,8 @@ function recalculateMove(edit=moveEdit.value){
     if(edit.original){
       clearDrafts('已被新预览替换');
       appendMessage({role:'ai',content:'已在本机核对课表和学习容量，请确认下面的改期预览。',service:'本机核对',question:edit.original,actionStatus:'尚未应用'});
-      draft.value={proposal,fullProposal:proposal,message:messages.value.at(-1),scope:props.workspaceKey,original:edit.original};
-    }else draft.value={...pending,proposal,fullProposal:proposal};
+      draft.value={proposal,fullProposal:proposal,baselineState:draftBaseline(props.state),message:messages.value.at(-1),scope:props.workspaceKey,original:edit.original};
+    }else draft.value={...pending,proposal,fullProposal:proposal,baselineState:draftBaseline(props.state)};
     moveEdit.value=null;retryTurn.value=null;error.value='';
     return true;
   }catch(e){error.value=e.message;return false;}
@@ -439,14 +442,52 @@ function freeze(value){if(value&&typeof value==='object'){Object.values(value).f
 watch(()=>props.workspaceKey,()=>{pendingEntry.value=null;invalidate();messages.value=[];images.value=[];noteDraft.value=null;question.value='';conversationRefs.value={lastQuery:null,lastExecuted:null};});
 watch(()=>props.agentWorkspaceId,()=>{pendingEntry.value=null;invalidate();messages.value=[];images.value=[];noteDraft.value=null;question.value='';conversationRefs.value={lastQuery:null,lastExecuted:null};agentGraph=null;agentGraphWorkspace='';restoredWorkspace='';nextTick(()=>restorePendingApproval());});
 watch(()=>props.state.settings,settings=>{webSearch.value=settings?.agentWebSearch!==false;},{deep:true});
+async function refreshDraftAfterExternalChange(pending,summary){
+  if(draft.value!==pending)return;
+  const full=pending.fullProposal||pending.proposal;
+  let freshFull=null,freshProposal=null;
+  try{
+    try{freshFull=freeze(revalidateAssistantProposal(props.state,full,new Date()));}catch{ if(full===pending.proposal)throw Error('refresh failed'); }
+    if(freshFull){
+      if(!pending.fullProposal||full===pending.proposal)freshProposal=freshFull;
+      else{
+        const selected=(pending.proposal.changes||[]).map(change=>change.id).filter(id=>freshFull.changes.some(change=>change.id===id));
+        freshProposal=selected.length?freeze(refineScheduleSelection(props.state,freshFull,selected,new Date())):freshFull;
+      }
+    }
+    if(!freshProposal)throw Error('refresh failed');
+  }catch{
+    if(draft.value===pending)invalidate(`等待确认期间日程发生变化：${summary}。旧预览已作废，已保留最新数据；请重新提出需求。`);
+    return;
+  }
+  if(draft.value!==pending)return;
+  error.value=`等待确认期间日程发生变化：${summary}。已按最新日程重新计算预览，请重新核对后再确认。`;
+  moveEdit.value=null;editingChangeId.value=null;changeEditError.value='';
+  draft.value={...pending,proposal:freshProposal,fullProposal:freshFull,baselineState:draftBaseline(props.state)};
+  if(pending.threadId){
+    try{
+      const graph=await getStudyAgentGraph(),config=graph.configFor(pending.threadId),snapshot=await graph.getState(config);
+      if(snapshot.values?.proposal)await graph.updateState(config,{proposal:freshFull,baselineVersion:scheduleVersion(props.state)});
+    }catch{}
+  }
+}
 watch(()=>props.state,()=>{
   if(!draft.value||committed.value)return;
-  try{
-    const {autoShifted,...expected}=draft.value.proposal;
-    const fresh=revalidateAssistantProposal(props.state,expected);
-    if(JSON.stringify(fresh)===JSON.stringify(expected))return;
-  }catch{}
-  invalidate('任务、课表或可用时间已经变化，请重新提问查看预览');
+  const pending=draft.value;
+  const delta=pending.baselineState?describeScheduleStateChange(pending.baselineState,props.state):{items:[],summary:'日程已更新'};
+  const versionChanged=pending.proposal.baseScheduleVersion!==scheduleVersion(props.state);
+  if(!delta.items.length&&!versionChanged){
+    try{
+      const {autoShifted,...expected}=pending.proposal;
+      const fresh=revalidateAssistantProposal(props.state,expected);
+      if(JSON.stringify(fresh)===JSON.stringify(expected))return;
+    }catch{}
+    invalidate('任务、课表或可用时间已经变化，请重新提问查看预览');
+    return;
+  }
+  const summary=delta.items.length?delta.summary:'课表、偏好或可用容量已更新';
+  if(applying.value){invalidate(`等待确认期间日程发生变化：${summary}。旧预览已作废，请重新核对。`);return;}
+  refreshDraftAfterExternalChange(pending,summary);
 },{deep:true,flush:'sync'});
 onBeforeUnmount(()=>{alive=false;request++;abortRequest();});
 const current=computed(()=>providerOptions.find(item=>item.id===provider.value));
@@ -604,7 +645,7 @@ async function ask(text=question.value,retry=null){
         await graph.clear(requestId);message.actionStatus='无需调整';resultMessage.value='当前安排已符合这次建议，无需修改。';return;
       }
       clearDrafts('已被新预览替换');
-      draft.value={proposal,fullProposal:proposal,scope,token,threadId:requestId,message,skill,original:prior&&revising?prior.original:prompt};
+      draft.value={proposal,fullProposal:proposal,baselineState:draftBaseline(props.state),scope,token,threadId:requestId,message,skill,original:prior&&revising?prior.original:prompt};
     }
     question.value='';
     if(parsed.actions.length||draftRevision||(routed.skill?.id!=='timetable'&&JSON.parse(payload.question).learning?.scope.kind!=='timetable'))images.value=[];
@@ -815,6 +856,7 @@ function windowText(window){return `${window.label} · ${window.kind==='busy'?'�
               <p v-else class="setting-hint">在允许的范围内没有可用候选。可以补充其他日期或缩短时长，也可以取消后调整课表与已有任务。</p>
             </article>
           </section>
+          <p v-if="draft.proposal.counts" class="assistant-counts" aria-label="清单统计">本次匹配 {{draft.proposal.counts.matched}} 项 · 变更 {{draft.proposal.counts.changed}} 项 · 未变化 {{draft.proposal.counts.unchanged}} 项 · 跳过 {{draft.proposal.counts.skipped}} 项 · 冲突 {{draft.proposal.counts.conflicts}} 项</p>
           <section v-if="draft.proposal.preferences" class="assistant-preferences"><h4>学习偏好修改</h4><p v-for="(value,key) in draft.proposal.preferences.after" :key="key"><strong>{{PREFERENCE_LABELS[key]}}</strong><br>{{draft.proposal.preferences.before[key]??'使用默认设置'}} → {{key==='studyPreference'&&value===''?'清空备注':value}}</p><p class="setting-hint">仅修改列出的偏好；现有任务和课表不会自动移动。</p></section>
           <div v-if="displayChanges.length" class="assistant-change-list">
             <p class="setting-hint assistant-selection-hint">共 {{displayChanges.length}} 项，已勾选 {{draft.proposal.changes.length}} 项将保存；取消勾选会重新检查依赖，未勾选项保持原安排。</p>

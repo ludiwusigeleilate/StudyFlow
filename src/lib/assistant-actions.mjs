@@ -23,6 +23,24 @@ const RETAIN_SELECTOR_KEYS=[...BASE_SELECTOR_KEYS,'ids','all'];
 const weekdayOf=date=>new Date(`${date}T12:00:00Z`).getUTCDay();
 const stringList=value=>Array.isArray(value)&&value.every(item=>typeof item==='string'&&item.trim())&&new Set(value).size===value.length;
 
+// Human-readable external changes for a waiting preview. Only compares data
+// that affects scheduling; secrets/account data never enter this diff.
+export function describeScheduleStateChange(beforeState,afterState,limit=4){
+  const items=[],fields={title:'标题',subject:'科目',due:'日期',start:'开始',end:'结束',minutes:'时长',priority:'优先级',done:'完成',status:'状态',actual:'已学分钟',locked:'锁定',dependsOn:'前置任务',deadline:'截止',remainingMinutes:'剩余分钟',scheduleBlocks:'分段安排'};
+  const before=new Map((beforeState.tasks||[]).map(task=>[task.id,task])),after=new Map((afterState.tasks||[]).map(task=>[task.id,task]));
+  for(const id of new Set([...before.keys(),...after.keys()])){
+    const oldTask=before.get(id),newTask=after.get(id);
+    if(!oldTask){items.push(`新增任务「${newTask.title}」`);continue;}
+    if(!newTask){items.push(`删除任务「${oldTask.title}」`);continue;}
+    const changed=Object.keys(fields).filter(key=>!sameRecord(oldTask[key],newTask[key]));
+    if(changed.length)items.push(`「${newTask.title||oldTask.title}」${changed.slice(0,3).map(key=>fields[key]).join('、')}变化`);
+  }
+  if(!sameRecord(beforeState.settings?.studyTimetable||null,afterState.settings?.studyTimetable||null))items.push('课表已更新');
+  if(!sameRecord(beforeState.events||[],afterState.events||[]))items.push('日历事件已更新');
+  const summary=items.length?`${items.slice(0,limit).join('；')}${items.length>limit?` 等 ${items.length} 项`:''}`:'其他学习资料已更新';
+  return {items,summary};
+}
+
 function validateSelector(selector,{editing=false,retain=false,learning=null}={}){
  if(!selector||typeof selector!=='object'||Array.isArray(selector))throw Error('任务范围需使用结构化筛选条件');
  const allowed=retain?RETAIN_SELECTOR_KEYS:editing?[...BASE_SELECTOR_KEYS,'all']:[...BASE_SELECTOR_KEYS,'timingState'];
@@ -394,6 +412,12 @@ export function previewAgentSchedule(state,parsed,learning,now=new Date(),option
     const scope=revisionResolutionLearning(learning,overlay.state);
     const actions=resolveScheduleActions(normalized,scope,{tasks:scope.tasks});
     if(actions.some(item=>item.ids?.some(id=>!scope.tasks.some(task=>task.id===id))))throw Error('任务不在当前草稿或本轮资料范围');
+    const draftIds=new Set((pending.changes||[]).map(change=>change.id));
+    // Explicit IDs may only narrow the existing draft. A structured selector is
+    // the model's declared, reviewable scope and may intentionally add a new
+    // subject/day range after the user changes their mind.
+    const explicitOutside=actions.flatMap((action,index)=>normalized.actions[index]?.selector===undefined&&Array.isArray(action.ids)?action.ids:[]).filter(id=>!draftIds.has(id));
+    if(explicitOutside.length)throw Error('草稿续改用显式 ID 不能加入当前草稿之外的任务；如需加入其他任务，请使用结构化 selector，或省略 draft 用完整替换预览');
     const result=previewAssistantActions(overlay.state,{reply:normalized.reply,actions},now,{choices:options.choices||{},originalTasks:new Map(state.tasks.map(task=>[task.id,task]))});
     if(result.conflicts?.length)result.reply=conflictReply(result);
     return revisionProposal(state,pending,normalized,overlay,result);
@@ -593,6 +617,7 @@ export function undoAssistantActions(state,proposal){
   const blocked=(t,table)=>{
     if(t.scheduleBlocks?.length)return taskBlocks(t).some(b=>blocked({...t,scheduleBlocks:undefined,due:b.date,start:b.start,end:b.end},table));
     if(!t.start||!t.end)return false;
+    if((state.events||[]).some(event=>!event.done&&event.date===t.due&&event.time>=t.start&&event.time<t.end))return true;
     const windows=table?.windows||[];
     if(windows.some(w=>w.kind==='busy'&&timetableOccursOn(w,t.due)&&t.start<w.end&&t.end>w.start))return true;
     const study=windows.filter(w=>w.kind==='study'&&(!w.weekPattern||(w.termStart<=t.due&&t.due<=w.termEnd)));

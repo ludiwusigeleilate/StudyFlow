@@ -73,7 +73,7 @@ const server=http.createServer((req,res)=>{
   // Pending previews become invalid when a synchronized task changes.
   await ask();await resolve({...move,actions:[{type:'move_tasks',ids:[1],date:dates[2]}]});await preview.waitFor();
   await page.evaluate(()=>{const before=window.__ui.get(),snapshot=JSON.parse(JSON.stringify(before));snapshot.tasks[0].minutes=75;window.__ui.emit({workspaceId:'ui-account',before,snapshot});});
-  await page.getByRole('alert').filter({hasText:'变化'}).waitFor();assert.equal(await confirm.count(),0);assert.equal((await task()).due,dates[1]);
+  await page.getByRole('alert').filter({hasText:'变化'}).waitFor();assert.equal(await confirm.count(),1,'a waiting preview is re-previewed against the new schedule instead of being silently applied');assert((await preview.innerText()).includes('75 分钟'),'the refreshed preview shows the synchronized duration');assert.equal((await task()).due,dates[1],'the refreshed preview still does not write');await page.getByRole('button',{name:'取消调整',exact:true}).click();
   // A changed plan while the backup is pending cannot be committed after backup completes.
   await ask();await resolve({...move,actions:[{type:'move_tasks',ids:[1],date:dates[2]}]});await preview.waitFor();
   await page.evaluate(()=>window.__ui.holdCheckpoint=true);await confirm.click();await page.waitForFunction(()=>!!window.__ui.resolveCheckpoint);
