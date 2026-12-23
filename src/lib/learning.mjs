@@ -1,6 +1,6 @@
 import {isTaskActive,taskTimingState} from './task-schedule.mjs';
 import {allSubjects} from './subjects.mjs';
-import {localDay,shiftDay,PRIORITIES} from './planner.mjs';
+import {localDay,shiftDay,PRIORITIES,toClock} from './planner.mjs';
 import {noteIsDue} from './notes.mjs';
 import {dayCapacity,findFreeSlot,isTaskProtected} from './schedule-capacity.mjs';
 const clamp=(n,low,high)=>Math.max(low,Math.min(high,n));
@@ -55,15 +55,17 @@ export function suggestAdaptivePlan(state,today=localDay(),{horizon=7,now}={}){
     const capacities=new Map(days.map(date=>[date,dayCapacity(state,date,{excludeTaskIds:ids},clock)]));
     const assignments=[];let restart=false;
     for(const task of candidates.filter(t=>!blocked.has(t.id))){
-      const duration=Math.max(task.minutes,task.remaining);
+      const explicit=Number.isInteger(task.remainingMinutes);
+      const duration=explicit?task.remaining:Math.max(task.minutes,task.remaining);
+      if(duration<5||duration>600){blocked.add(task.id);restart=true;continue;}
       const examDate=state.settings?.examToolsEnabled?state.examDate:'';
       const goalDate=state.goals?.find(goal=>goal.id===task.goalId)?.deadline;
       const date=days.find(date=>(!examDate||date<=examDate)&&(!goalDate||date<=goalDate)&&(!task.deadline||date<=task.deadline)&&findFreeSlot(capacities.get(date),duration));
       if(!date){blocked.add(task.id);restart=true;continue;}
       const capacity=capacities.get(date),slot=findFreeSlot(capacity,duration);
       capacity.busy.push([slot.start,slot.end]);capacity.remaining-=duration;
-      if(date!==task.due)assignments.push({id:task.id,title:task.title,subject:task.subject,from:task.due,due:date,minutes:task.remaining,
-        reason:`${task.priority}优先级；剩余约 ${task.remaining} 分钟；${task.calibration.samples>=3?`按 ${task.calibration.samples} 项已完成同科任务校准`:'同科样本不足，采用原预计时长'}`});
+      assignments.push({id:task.id,title:task.title,subject:task.subject,from:task.due,due:date,start:toClock(slot.start),end:toClock(slot.end),minutes:duration,
+        reason:explicit?'采用已登记的剩余时长':task.calibration.samples>=3?'同科 '+task.calibration.samples+' 项实际用时中位比例 '+Math.round(task.calibration.factor*100)+'%，原计划 '+task.minutes+' 分钟，保留至少原时长':'同科样本不足，采用原预计时长'});
     }
     if(restart)continue;
     const skipped=candidates.filter(t=>blocked.has(t.id)).map(t=>({...t,reason:t.dependsOn?.some(id=>!state.tasks.find(task=>task.id===id)?.done)?'前置任务尚未完成，原任务保留':'可用课表空档或截止日期以内的时间不足，原任务保留'}));

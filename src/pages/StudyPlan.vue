@@ -98,7 +98,7 @@ function applyOrganization(){
           <div v-if="organizePreviewOpen" class="schedule-preview">
             <h4>待确认 · {{organizeResult.assignments.length}} 项</h4>
             <div v-for="item in organizeResult.assignments" :key="item.id" class="preview-row">
-              <span>{{weeklyOrganize?item.from+' → '+item.due:item.start+'–'+item.end}}</span>
+              <span>{{weeklyOrganize?item.from+' → '+item.due+' '+item.start+'–'+item.end:item.start+'–'+item.end}}</span>
               <strong>{{item.title}}<template v-if="weeklyOrganize"> · {{item.minutes}} 分<small class="adaptive-reason">{{item.reason}}</small></template></strong>
             </div>
 

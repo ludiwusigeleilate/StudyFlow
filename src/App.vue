@@ -835,11 +835,10 @@ function applySchedule(assignments) {
 function applyRecovery(assignments){
   if(!state.value||!assignments?.length)return;
   const latest=suggestAdaptivePlan(state.value,localDay());
-  const agreed=latest.assignments.filter(item=>assignments.some(a=>a.id===item.id&&a.from===item.from&&a.due===item.due));
   if(!sameRecord(latest.assignments,assignments)){notify('任务或可用时间已变更，请重新预览重排方案');return;}
-  const destinations=new Map(agreed.map(item=>[item.id,item.due]));
-  commit({tasks:state.value.tasks.map(task=>destinations.has(task.id)?{...task,due:destinations.get(task.id)}:task)});
-  notify(`已调整 ${agreed.length} 项学习任务`);
+  const slots=new Map(latest.assignments.map(({id,due,start,end,minutes})=>[id,{due,start,end,minutes}]));
+  commit({tasks:state.value.tasks.map(task=>slots.has(task.id)?{...task,...slots.get(task.id)}:task)},'重排未来七天');
+  notify('已调整 '+slots.size+' 项学习任务');
 }
 function changeAppearance(id){if(APPEARANCES.some(item=>item.id===id))commit({settings:{...state.value.settings,appearance:id}});}
 function switchTheme() { commit({ theme: isDark.value ? 'light' : 'dark' }); }

@@ -23,11 +23,16 @@ assert.equal(suggestSchedule({...state,tasks:[task(1),task(2)],settings:{dailyBu
 const overdue={...state,tasks:[task(2,{due:'2026-10-21'}),task(3,{due:'2026-10-21',actual:10})]};
 const recovery=suggestAdaptivePlan(overdue,day,{now});
 assert.equal(recovery.assignments[0].due,day);
+assert.equal(recovery.assignments[0].start,'20:10');
+const adjusted=suggestAdaptivePlan({...state,tasks:[task(10,{due:'2026-10-21',minutes:150,remainingMinutes:110})]},day,{now});
+assert.deepEqual(adjusted.assignments.map(a=>[a.minutes,a.start,a.end]),[[110,'20:10','22:00']]);
+const slower=suggestAdaptivePlan({...state,tasks:[...Array.from({length:3},(_,i)=>task(20+i,{due:'2026-10-20',done:true,actual:45})),task(23,{due:'2026-10-21'})]},day,{now});
+assert.equal(slower.assignments[0].minutes,45);
 assert(!recovery.assignments.some(a=>a.id===3),'partially studied tasks are protected');
 assert.equal(dayCapacity({...state,sessions:[{taskId:1,date:day,minutes:15},{taskId:99,date:day,minutes:20}]},day,{},now).load,50,'task-linked sessions are counted once and orphaned history still consumes capacity');
 assert(isTaskProtected(state,task(9,{checklist:[{id:'step',title:'已完成部分',done:true}]})),'completed checklist steps also mean a task has started');
 const alreadyOverloaded={tasks:[task(5,{minutes:120,priority:'高'}),task(6,{minutes:30,due:'2026-10-21'})],sessions:[],settings:{dailyBudget:60}};
-assert.equal(suggestAdaptivePlan(alreadyOverloaded,day,{now,horizon:1}).assignments.length,1,'legacy dailyBudget does not restrict adaptive scheduling');
+assert.equal(suggestAdaptivePlan(alreadyOverloaded,day,{now,horizon:1}).assignments.length,2,'legacy dailyBudget does not restrict adaptive scheduling');
 const fastHistory=Array.from({length:3},(_,i)=>task(20+i,{due:'2026-10-20',done:true,minutes:120,actual:60}));
 const calibrated={tasks:[...fastHistory,task(30,{due:'2026-10-21',minutes:90}),task(31,{due:'2026-10-21',minutes:90})],sessions:[],settings:{dailyBudget:100}};
 assert.equal(suggestAdaptivePlan(calibrated,day,{now}).assignments.filter(t=>t.due===day).length,1,'calibration must not reserve less than the unchanged saved task duration');
