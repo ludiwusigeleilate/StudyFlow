@@ -34,6 +34,28 @@ const {chromium} = require('playwright');
       assert.match(await next.innerText(),/数学练习.*20 分钟/);
       await next.click();
       await page.getByRole('heading',{name:'专注计时'}).first().waitFor();
+      await page.evaluate(()=>{
+        const key='studyflow-demo-v2',state=JSON.parse(localStorage.getItem(key));
+        const due=new Date().toLocaleDateString('sv-SE');
+        const task={title:'背单词',due,subject:'英语',id:5,priority:'中',minutes:15,done:false,actual:0,seriesId:'series-a',seriesIndex:0};
+        state.tasks=[task,{...task,id:6,title:'默写',seriesId:undefined},{...task,id:7,seriesIndex:1,due:due.slice(0,8)+(due.endsWith('01')?'02':'01')}];
+        localStorage.setItem(key,JSON.stringify(state));
+      });
+      await page.reload();
+      await nav.getByRole('button',{name:width<600?'计划':'计划与日历',exact:true}).click();
+      await page.getByRole('button',{name:'日历视图'}).click();
+      await page.locator('.calendar-series summary').click();
+      assert.equal(await page.locator('.calendar-series button:visible').count(),2);
+      const boxes=page.locator('.calendar-task-row input');
+      await boxes.first().check();await boxes.last().check();
+      const day=page.locator('.calendar-month-day:not(.today)').last(),date=await day.getAttribute('data-date');
+      if(width>600)await page.locator('.calendar-task-row').first().dragTo(day);
+      else await page.locator('.calendar-move input').fill(date);
+      assert.equal(await boxes.count(),2);
+      await page.getByRole('button',{name:'确认改期'}).click();
+      await boxes.first().waitFor({state:'hidden'});
+      await day.click();
+      assert.equal(await boxes.count(),2);
       assert.deepEqual(errors,[]);
       await context.close();
     }
