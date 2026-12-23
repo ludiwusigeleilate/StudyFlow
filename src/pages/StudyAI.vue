@@ -13,8 +13,6 @@ import {runAgentTool,agentToolForAction} from '../lib/agent-tools.mjs';
 import {previewWriteTool} from '../lib/agent-write-tools.mjs';
 import {validateWriteToolScope} from '../lib/agent-tool-scope.mjs';
 import {agentPlanInput} from '../lib/agent-core.mjs';
-import {createStudyAgentGraph} from '../lib/agent-graph.mjs';
-import {createAgentCheckpointSaver} from '../lib/agent-checkpoint.mjs';
 import {planningPrompt,scheduleAIPlan} from '../lib/ai-planner.mjs';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import {useToday} from '../lib/day-clock.mjs';
@@ -88,7 +86,7 @@ async function recalculatePlan(){
     const answer=JSON.stringify({summary:'已按勾选和修改重新排程，请核对实际时段。',tasks});
     const plannedAt=Date.now(),preview=scheduleAIPlan(answer,input,props.state,new Date(plannedAt));
     if(pending.threadId){
-      const graph=getStudyAgentGraph(),config=graph.configFor(pending.threadId);
+      const graph=await getStudyAgentGraph(),config=graph.configFor(pending.threadId);
       const snapshot=await graph.getState(config);
       if(planDraft.value!==pending||!snapshot.values?.proposal)throw Error('预览已失效，请重新生成');
       await graph.updateState(config,{proposal:{...snapshot.values.proposal,planAnswer:answer}});
@@ -192,8 +190,13 @@ function currentTurn(runId){
   if(!turn||turn.id!==runId||!turn.current())throw Error('账号、页面或输入已变化，本轮没有应用');
   return turn;
 }
-function getStudyAgentGraph(){
+async function getStudyAgentGraph(){
   const workspaceId=props.agentWorkspaceId||'guest';
+  if(agentGraph&&agentGraphWorkspace===workspaceId)return agentGraph;
+  const [{createStudyAgentGraph},{createAgentCheckpointSaver}]=await Promise.all([
+    import('../lib/agent-graph.mjs'),import('../lib/agent-checkpoint.mjs')
+  ]);
+  if(!alive||workspaceId!==(props.agentWorkspaceId||'guest'))throw Error('账号已切换');
   if(agentGraph&&agentGraphWorkspace===workspaceId)return agentGraph;
   const checkpointSaver=createAgentCheckpointSaver({storage:checkpointStorage(workspaceId),workspaceId});
   agentGraph=createStudyAgentGraph({
@@ -232,7 +235,10 @@ async function restorePendingApproval(){
   if(restoringPending||!props.active||restoredWorkspace===workspaceId||activeDraft.value)return;
   restoringPending=true;
   try{
-    const graph=getStudyAgentGraph(),entries=(await graph.listPending()).sort((a,b)=>String(b.updatedAt).localeCompare(String(a.updatedAt)));
+    const saved=await checkpointStorage(workspaceId).list();
+    if(!alive||workspaceId!==(props.agentWorkspaceId||'guest'))return;
+    if(!saved.length){restoredWorkspace=workspaceId;return;}
+    const graph=await getStudyAgentGraph(),entries=(await graph.listPending()).sort((a,b)=>String(b.updatedAt).localeCompare(String(a.updatedAt)));
     if(workspaceId!==(props.agentWorkspaceId||'guest'))return;
     const entry=entries[0];
     if(!entry){restoredWorkspace=workspaceId;return;}
@@ -266,8 +272,11 @@ async function restorePendingApproval(){
     }
     appendMessage(message);restoredWorkspace=workspaceId;
   }catch(cause){
-    if(alive)error.value='恢复待确认操作失败：'+cause.message;
-  }finally{restoringPending=false;}
+    if(alive&&workspaceId===(props.agentWorkspaceId||'guest'))error.value='恢复待确认操作失败：'+cause.message;
+  }finally{
+    restoringPending=false;
+    if(alive&&workspaceId!==(props.agentWorkspaceId||'guest'))restorePendingApproval();
+  }
 }
 watch([question,()=>images.value.map(image=>image.id).join('|')],()=>{retryTurn.value=null;},{flush:'sync'});
 function invalidate(message=''){
@@ -399,7 +408,8 @@ async function ask(text=question.value,retry=null){
   let parsed=resume?.parsed||null;
   let canUseBuiltIn=false,message=null;
   try{
-    const graph=getStudyAgentGraph();
+    const graph=await getStudyAgentGraph();
+    if(!currentRequest())return;
     graph.setQueryResults(requestId,results);
     const turn={id:requestId,payload,askModel,current:currentRequest,learning:questionData.learning,prompt:scopedRequest};
     graphTurnRuntime=turn;
@@ -531,7 +541,7 @@ function openOrganization(organization){
 async function runConfirmedAgentWrite(pending,apply){
   const threadId=pending?.threadId;
   if(!threadId)return apply();
-  const graph=getStudyAgentGraph();graphCommitCallbacks.set(threadId,apply);
+  const graph=await getStudyAgentGraph();graphCommitCallbacks.set(threadId,apply);
   try{
     const state=await graph.approve(threadId);
     if(state.error)throw Error(state.error);

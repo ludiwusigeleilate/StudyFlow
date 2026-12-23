@@ -14,7 +14,7 @@ const server=http.createServer((req,res)=>{
   await context.addInitScript(require('./ui-fixture.cjs'));
   await context.addInitScript(({appearance,theme,mobile})=>{
    const initial=window.__ui.get();initial.page='home';initial.compactSidebar=false;initial.settings.appearance=appearance;initial.theme=theme;
-   if(appearance==='ghibli'){initial.settings.examToolsEnabled=true;initial.examDate='2030-12-20';}
+  if(appearance==='ghibli'){initial.settings.examToolsEnabled=true;initial.examDate='2030-12-20';}
    window.studyflowDesktop.loadData=async()=>({ok:true,data:initial,workspaceId:'ui-account'});if(mobile)window.studyflowDesktop.platform='mobile';
    window.__ui.freeConfigured=true;window.__ui.calls=[];
    window.studyflowDesktop.askAI=async input=>{
@@ -28,10 +28,14 @@ const server=http.createServer((req,res)=>{
     return {ok:true,answer:JSON.stringify({reply:'先明确边界条件，再用例题验证。',actions:[]})};
    };
   },{appearance,theme,mobile});
-  const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));await page.route('**/*',route=>new URL(route.request().url()).hostname==='127.0.0.1'?route.continue():route.abort());
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);
   const guide=page.getByRole('dialog',{name:'互动使用指引'});if(await guide.isVisible().catch(()=>false))await guide.getByRole('button',{name:'不再提示'}).click();
   const agentHeading=page.locator('.agent-conversation-heading h1');if(mobile&&!await agentHeading.isVisible().catch(()=>false))await page.getByRole('navigation',{name:'手机学习导航'}).getByRole('button',{name:'小砚',exact:true}).click();
-  await agentHeading.waitFor();await page.locator('.agent-composer textarea').waitFor();
+  await agentHeading.waitFor();
+   const graphLoaded=()=>page.evaluate(()=>performance.getEntriesByType('resource').some(r=>r.name.includes('/agent-graph-')));
+  assert.equal(await graphLoaded(),false,'idle agent skips the graph bundle');
+  await page.locator('.agent-composer textarea').waitFor();
   if(appearance==='ghibli'){
    await page.getByRole('button',{name:'安排下周复习'}).click();
    assert.match(await page.getByLabel('学习问题',{exact:true}).inputValue(),/章节进度/);
@@ -42,7 +46,7 @@ const server=http.createServer((req,res)=>{
   assert(await page.locator('.content-container').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'no horizontal overflow');
   await page.screenshot({path:path.join(shots,`${width}-${appearance}-${theme}-home.png`),fullPage:true});
   await page.getByLabel('学习问题',{exact:true}).fill('帮我生成明天的数学复习计划');await page.getByRole('button',{name:'发送',exact:true}).click();
-  const preview=page.getByRole('region',{name:'智能体计划预览'});await preview.waitFor();
+  const preview=page.getByRole('region',{name:'智能体计划预览'});await preview.waitFor();assert(await graphLoaded());
   const before=await page.evaluate(()=>window.__ui.get().tasks.length);assert.equal(await page.evaluate(()=>JSON.parse(window.__ui.calls[1].question).existingTasks),undefined);
   assert.equal(await page.evaluate(()=>window.__ui.calls.length),2,'one assistant turn plus one bounded plan tool call');
   assert.equal(await page.evaluate(()=>window.__ui.get().tasks.some(t=>t.title==='智能体数学极限练习')),false,'preview never writes');
