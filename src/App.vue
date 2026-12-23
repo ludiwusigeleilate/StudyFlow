@@ -685,8 +685,8 @@ function reviewStudyNote(note,level='ok') {
   if(!reviewCandidate.value)notify('复习完成，下次日期已更新');
 }
 function createReviewTasks(){
- const candidates=reviewTaskCandidates(state.value);if(!candidates.length)return;
- if(!window.confirm(`将 ${candidates.length} 道到期错题加入今日计划，每项 15 分钟；不会重复添加已有复习任务。`))return;
+ const candidates=reviewTaskCandidates(state.value,localDay(),7);if(!candidates.length)return;
+ if(!window.confirm(`确认加入以下复习任务？每项 15 分钟\n${candidates.map(t=>t.due+' '+t.title).join('\n')}`))return;
  let id=state.value.tasks.reduce((max,t)=>Math.max(max,Math.ceil(t.id)+1),Date.now());
  const tasks=candidates.map(c=>({id:id++,title:c.title.slice(0,60),subject:c.subject,minutes:c.minutes,done:false,actual:0,priority:'高',due:c.due,start:'',end:'',reviewNoteId:c.noteId}));
  commit({tasks:[...state.value.tasks,...tasks]});notify(`已安排 ${tasks.length} 项错题复习`);

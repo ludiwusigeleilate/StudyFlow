@@ -88,7 +88,15 @@ export function weakPoints(state,today=localDay()){
     .sort((a,b)=>b.score-a.score||a.key.localeCompare(b.key));
 }
 
-export function reviewTaskCandidates(state,today=localDay()){
-  return state.notes.filter(n=>noteIsDue(n,today)&&!state.tasks.some(t=>isTaskActive(t)&&t.reviewNoteId===n.id)).slice(0,10)
-    .map(n=>({noteId:n.id,title:`复习：${n.knowledgePoint||n.title}`,subject:n.subject,minutes:15,due:today,priority:'高',start:'',end:''}));
+export function reviewTaskCandidates(state,today=localDay(),days=1){
+  const until=shiftDay(today,days-1);
+  const rank={again:0,hard:1,ok:3,easy:4};
+  const candidates=new Map();
+  for(const n of state.notes){
+    if(!noteIsDue(n,until)||candidates.has(n.id))continue;
+    const due=n.nextReview>today?n.nextReview:today;
+    if(state.tasks.some(t=>t.reviewNoteId===n.id&&(isTaskActive(t)||t.status==='paused'||t.due>=due)))continue;
+    candidates.set(n.id,{noteId:n.id,title:'复习：'+(n.knowledgePoint||n.title),subject:n.subject,minutes:15,due,priority:'高',start:'',end:'',rank:rank[n.reviewLevel]??2});
+  }
+  return [...candidates.values()].sort((a,b)=>a.due.localeCompare(b.due)||a.rank-b.rank).slice(0,10).map(({rank,...task})=>task);
 }

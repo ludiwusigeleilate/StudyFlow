@@ -56,6 +56,18 @@ const {chromium} = require('playwright');
       await boxes.first().waitFor({state:'hidden'});
       await day.click();
       assert.equal(await boxes.count(),2);
+      await page.evaluate(()=>{
+        const key='studyflow-demo-v2',state=JSON.parse(localStorage.getItem(key));
+        state.notes=[{id:81,type:'mistake',title:'链表',subject:'408',content:'空指针',reviewLevel:'hard',nextReview:new Date(Date.now()+86400000).toLocaleDateString('sv-SE')}];
+        localStorage.setItem(key,JSON.stringify(state));
+      });
+      await page.reload();
+      if(width<600)await nav.getByRole('button',{name:'学习',exact:true}).click();
+      await page.getByRole('button',{name:/错题与笔记/}).first().click();
+      await page.locator('.notes-insights summary').click();
+      page.once('dialog',d=>d.accept());
+      await page.getByRole('button',{name:'预览 1 项复习'}).click();
+      await page.getByRole('button',{name:'预览 0 项复习'}).waitFor();
       assert.deepEqual(errors,[]);
       await context.close();
     }
