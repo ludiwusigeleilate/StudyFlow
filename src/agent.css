@@ -172,6 +172,10 @@
 .agent-move-edit{display:grid;gap:12px;}
 .agent-move-edit label{display:flex;align-items:center;flex-wrap:wrap;gap:8px;font-size:13px;}
 .agent-move-edit :is(input[type=date],select){max-width:100%;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:7px;}
+.plan-pick{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:9px;min-width:0;margin:10px 0;border:1px solid var(--line);border-radius:12px;padding:12px}
+.plan-pick>label:first-child,.plan-pick>input:first-of-type{grid-column:1/-1}
+.plan-pick input:not([type=checkbox]){min-width:0;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px}
+.plan-pick input[type=number]{width:64px}
 .agent-plan-day{border-top:1px solid var(--line);padding:8px 0;}
 .agent-plan-day summary{cursor:pointer;padding:5px 0;font-size:13px;}
 .plan-capacity-list{margin:8px 0;padding-inline-start:20px;font-size:12px;line-height:1.65}

@@ -66,6 +66,36 @@ const expiredDraft=computed(()=>{
 const moveEdit=ref(null);
 const noteDraft=shallowRef(null);
 let activeRequestId=null;
+const editingPlan=ref(null),planEditError=ref('');
+watch(planDraft,()=>{editingPlan.value=null;planEditError.value='';});
+function editPlan(){
+  editingPlan.value=planDays.value.flatMap(([,tasks])=>tasks.map(t=>({
+    selected:true,title:t.title,subject:t.subject,description:t.description,minutes:t.minutes,date:t.due,
+    ...(t.chapterLink?{chapterLink:{book:t.chapterLink.book,chapter:t.chapterLink.chapter}}:{})
+  })));
+}
+async function recalculatePlan(){
+  const pending=planDraft.value;
+  if(!pending||expiredDraft.value||busy.value)return;
+  applying.value=true;
+  try{
+    const {input}=pending;
+    const tasks=editingPlan.value.filter(t=>t.selected).map(({date,selected,...t})=>{
+      if(!date||date<input.startDate||date>input.endDate)throw Error('请选择计划范围内的日期');
+      return {...t,dayOffset:(Date.parse(date)-Date.parse(input.startDate))/86400000};
+    }).sort((a,b)=>a.dayOffset-b.dayOffset);
+    if(!tasks.length)throw Error('请至少选一项任务');
+    const answer=JSON.stringify({summary:'已按勾选和修改重新排程，请核对实际时段。',tasks});
+    const plannedAt=Date.now(),preview=scheduleAIPlan(answer,input,props.state,new Date(plannedAt));
+    if(pending.threadId){
+      const graph=getStudyAgentGraph(),config=graph.configFor(pending.threadId);
+      const snapshot=await graph.getState(config);
+      if(planDraft.value!==pending||!snapshot.values?.proposal)throw Error('预览已失效，请重新生成');
+      await graph.updateState(config,{proposal:{...snapshot.values.proposal,planAnswer:answer}});
+    }
+    if(planDraft.value===pending)planDraft.value={...pending,answer,preview,plannedAt};
+  }catch(e){planEditError.value=e.message;}finally{applying.value=false;}
+}
 const planDays=computed(()=>{
   const days=new Map();
   for(const [index,task] of (planDraft.value?.preview.created||[]).entries()){
@@ -652,6 +682,19 @@ function windowText(window){return `${window.label} · ${window.kind==='busy'?'�
         </section>
 
         <section v-if="planDraft" class="assistant-preview agent-plan-preview" aria-label="智能体计划预览"><div class="agent-section-label">规划工具 · 待确认</div><h3>把目标拆成 {{planDraft.preview.created.length}} 项任务</h3><p>{{planDraft.preview.summary}}</p><p class="setting-hint">{{planDraft.input.startDate}} — {{planDraft.input.endDate}} · 按课表空档与已有任务安排</p>
+          <button v-if="!editingPlan" type="button" class="link-button" :disabled="busy||expiredDraft" @click="editPlan">勾选与编辑任务</button>
+          <form v-if="editingPlan" @submit.prevent="recalculatePlan">
+            <p>仅重新安排勾选项，原来未排入的任务不会加入。核对新预览后再确认。</p>
+            <fieldset v-for="(item,index) in editingPlan" :key="index" class="plan-pick" :disabled="busy">
+              <label><input v-model="item.selected" type="checkbox"/> {{item.subject}} · 第 {{index+1}} 项</label>
+              <input v-model.trim="item.title" aria-label="任务标题" :disabled="!item.selected" required maxlength="60"/>
+              <input v-model="item.date" aria-label="计划日期" type="date" :min="planDraft.input.startDate" :max="planDraft.input.endDate" :disabled="!item.selected" required/>
+              <label>分钟 <input v-model.number="item.minutes" aria-label="计划分钟" type="number" min="15" max="90" step="5" :disabled="!item.selected" required/></label>
+            </fieldset>
+            <p v-if="planEditError" role="alert">{{planEditError}}</p>
+            <div class="assistant-actions"><button class="sf-button primary" :disabled="busy||expiredDraft">重新预览（{{editingPlan.filter(t=>t.selected).length}}）</button><button type="button" class="sf-button secondary" :disabled="busy" @click="editingPlan=null;planEditError=''">放弃编辑</button></div>
+          </form>
+          <template v-else>
           <details v-if="planConditions" class="agent-plan-day"><summary>查看采用的规划条件与课表空档</summary>
             <p>科目：{{planConditions.subjects.join('、')}}</p>
             <p>学习日：{{planConditions.weekdays.map(day=>'周'+'日一二三四五六'[day]).join('、')}}</p>
@@ -665,7 +708,7 @@ function windowText(window){return `${window.label} · ${window.kind==='busy'?'�
             <div v-for="course in planConditions.courses" :key="course.subject"><p>{{course.subject}}<span v-if="course.targetScore"> · 目标 {{course.targetScore}} 分</span></p><p v-for="(book,index) in course.books.filter(book=>book.title||book.chapter)" :key="index">{{book.title}} {{book.chapter}}<span v-if="book.completedChapters?.length"> · 已完成：{{book.completedChapters.join('、')}}</span><span v-if="book.pendingChapters?.length"> · 已有待办：{{book.pendingChapters.join('、')}}</span></p></div>
           </details><details v-for="([date,tasks],index) in planDays" :key="date" :open="index===0" class="agent-plan-day"><summary>{{date}} · {{tasks.length}} 项 · {{tasks.reduce((total,task)=>total+task.minutes,0)}} 分钟</summary><article v-for="task in tasks" :key="task.id" class="agent-plan-row"><time>{{task.start}}–{{task.end}}</time><span><strong>{{task.title}}</strong><small>{{task.subject||taskCategoryLabel(task)}} · {{task.minutes}} 分钟</small><small v-if="task.chapterLink">完成后更新教材：{{task.chapterLink.book}} · {{task.chapterLink.chapter}}</small><small v-if="task.description">{{task.description}}</small></span></article></details>
           <details v-if="planDraft.preview.unscheduled?.length" open class="agent-plan-day"><summary>未排入 {{planDraft.preview.unscheduled.length}} 项 · 确认后只保存已排入的任务</summary><ul class="plan-capacity-list"><li v-for="(task,index) in planDraft.preview.unscheduled" :key="index">{{task.title}} · {{task.minutes}} 分钟<br><small>{{task.requestedDate}} 起 · {{task.reason}}</small></li></ul></details>
-          <p class="setting-hint">尚未写入日程。确认时再次核对当前任务与可用时间。</p><div class="assistant-actions"><button class="sf-button primary" :disabled="busy||expiredDraft||!!moveEdit" @click="confirmPlan">{{planDraft.preview.unscheduled?.length?'只加入已排入的任务':'确认加入日程'}}</button><button class="sf-button secondary" :disabled="busy" @click="cancel">取消计划</button></div></section>
+          <p class="setting-hint">尚未写入日程。确认时再次核对当前任务与可用时间。</p><div class="assistant-actions"><button class="sf-button primary" :disabled="busy||expiredDraft||!!moveEdit" @click="confirmPlan">{{planDraft.preview.unscheduled?.length?'只加入已排入的任务':'确认加入日程'}}</button><button class="sf-button secondary" :disabled="busy" @click="cancel">取消计划</button></div></template></section>
                </section>
     </div>
   </Teleport></template>

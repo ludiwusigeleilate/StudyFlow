@@ -20,7 +20,7 @@ const server=http.createServer((req,res)=>{
    window.studyflowDesktop.askAI=async input=>{
     window.__ui.calls.push(input);const date=new Date();date.setDate(date.getDate()+1);const tomorrow=date.toLocaleDateString('sv-SE');
     if(input.purpose==='note_organize')return {ok:true,answer:'题目原文：x² = 1\n关键条件：未提供\n我的错误：未提供\n正确思路与推导：待核对\n关键结论：x = ±1\n下次检查：检查符号'};
-    if(input.purpose==='plan')return {ok:true,searchQuery:'考研 数学 复习规划',webSources:[{title:'示例备考参考',url:'https://yz.chsi.com.cn/',kind:'官方信息',date:'',summary:'备考参考'}],answer:JSON.stringify({summary:'按可用时间完成基础巩固，先学后练。',tasks:[{title:'智能体数学极限练习',description:'先回顾概念，再完成基础题与复盘。',subject:'数学',minutes:30,dayOffset:0}]})};
+    if(input.purpose==='plan')return {ok:true,searchQuery:'考研 数学 复习规划',webSources:[{title:'示例备考参考',url:'https://yz.chsi.com.cn/',kind:'官方信息',date:'',summary:'备考参考'}],answer:JSON.stringify({summary:'按可用时间完成基础巩固，先学后练。',tasks:[{title:'智能体数学极限练习',description:'先回顾概念，再完成基础题与复盘。',subject:'数学',minutes:30,dayOffset:0},{title:'跳过的练习',description:'仅供勾选',subject:'数学',minutes:20,dayOffset:0}]})};
     const request=JSON.parse(input.question).request;
     if(request.includes('每天学数学连续十四天'))return {ok:true,answer:JSON.stringify({reply:'我会按每天重复创建，并逐日列出供你核对。',actions:[{type:'tool',tool:'create_task_series',args:{values:{title:'智能体每日数学复习',subject:'数学',minutes:30,priority:'中',due:tomorrow},rule:'daily',count:14}}]})};
     if(request.includes('整理这道错题'))return {ok:true,answer:JSON.stringify({reply:'我会调用错题整理能力。',actions:[{type:'tool',tool:'organize_notes',args:{}}]})};
@@ -53,6 +53,13 @@ const server=http.createServer((req,res)=>{
    assert.equal(await page.evaluate(()=>window.__ui.calls.length),0,'restoring a preview does not repeat model calls');
    callBaseline=0;
   }
+  await preview.getByText('勾选与编辑任务').click();
+  await preview.locator('.plan-pick input[type=checkbox]').last().uncheck();
+  await preview.getByLabel('计划分钟').first().fill('35');
+  await preview.getByRole('button',{name:/重新预览/}).click();
+  await preview.getByText(/35 分钟/).first().waitFor({timeout:4000});
+  assert.equal(await preview.locator('.agent-plan-row').count(),1);
+  assert.equal(await page.evaluate(()=>window.__ui.get().tasks.length),before);
   await page.getByRole('button',{name:'确认加入日程',exact:true}).click();await page.waitForFunction(()=>window.__ui.get().tasks.some(t=>t.title==='智能体数学极限练习'));
   assert.equal(await page.evaluate(()=>window.__ui.get().tasks.length),before+1);
   await page.getByRole('button',{name:'撤销上次生成计划',exact:true}).click();await page.waitForFunction(()=>!window.__ui.get().tasks.some(t=>t.title==='智能体数学极限练习'));
