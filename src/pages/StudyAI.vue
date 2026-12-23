@@ -24,7 +24,7 @@ import {getSubjects} from '../lib/subjects.mjs';
 import {subjectsInLearningRequest} from '../lib/learning-profile.mjs';
 import {shiftDay} from '../lib/planner.mjs';
 import {prepareNoteImage} from '../lib/note-images.mjs';
-import {buildAssistantQuestion,describeAssistantContext,parseAssistantAnswer,previewAssistantActions,previewAgentSchedule,revalidateAssistantProposal} from '../lib/assistant-actions.mjs';
+import {buildAssistantQuestion,describeAssistantContext,parseAssistantAnswer,previewAssistantActions,previewAgentSchedule,revalidateAssistantProposal,selectScheduleConflictCandidate} from '../lib/assistant-actions.mjs';
 import {taskRemainingMinutes} from '../lib/task-progress.mjs';
 import {documentText} from '../lib/study-document.mjs';
 const props=defineProps({state:{type:Object,required:true},desktop:{type:Boolean,default:false},workspaceKey:{type:Number,default:0},agentWorkspaceId:{type:String,default:'guest'},canUndo:Boolean,canUndoPlan:Boolean,entry:Object,active:{type:Boolean,default:true}});
@@ -55,7 +55,7 @@ const graphCommitCallbacks=new Map();
 const activeDraft=computed(()=>draft.value||planDraft.value||toolDraft.value);
 const planDisplayBasis=basis=>basis&&{reviewTopics:basis.reviewTopics,rules:basis.rules,profile:basis.profile,recentStudy:basis.recentStudy,preparation:basis.preparation,capacity:basis.capacity};
 const previewOpen=ref(false);
-const draftCount=computed(()=>planDraft.value?.preview.created.length||toolDraft.value?.proposal.changes?.length||draft.value?.proposal.changes?.length||1);
+const draftCount=computed(()=>planDraft.value?.preview.created.length||toolDraft.value?.proposal.changes?.length||draft.value?.proposal.changes?.length||draft.value?.proposal.conflicts?.length||1);
 watch(activeDraft,value=>{if(value)previewOpen.value=true;});
 const expiredDraft=computed(()=>{
   const version=activeDraft.value?.baseScheduleVersion||activeDraft.value?.proposal?.baseScheduleVersion;
@@ -221,7 +221,7 @@ function prepareAgentProposal(parsed,turn){
     turn.preview=freeze(preview);
     // Draft revisions need their overlay metadata in the checkpoint so a
     // restart can still recompute the complete diff against original data.
-    return parsed.draft?.mode==='revise'?preview:{reply:preview.reply,actions:preview.actions};
+    return parsed.draft?.mode==='revise'||preview.conflicts?.length||preview.selectedChoices?preview:{reply:preview.reply,actions:preview.actions};
   }
   return parsed;
 }
@@ -307,7 +307,7 @@ async function restorePendingApproval(){
       toolDraft.value={proposal:toolProposal,scope:props.workspaceKey,threadId:entry.threadId,message,skill:null};
     }else{
       const fresh=freeze(revalidateAssistantProposal(props.state,proposal,new Date()));
-      if(!fresh.changes.length&&!fresh.timetable&&!fresh.preferences){await graph.clear(entry.threadId);restoredWorkspace=workspaceId;return;}
+      if(!fresh.changes.length&&!fresh.timetable&&!fresh.preferences&&!fresh.conflicts?.length){await graph.clear(entry.threadId);restoredWorkspace=workspaceId;return;}
       draft.value={proposal:fresh,scope:props.workspaceKey,threadId:entry.threadId,message,skill:null};
     }
     appendMessage(message);restoredWorkspace=workspaceId;
@@ -367,6 +367,23 @@ function recalculateMove(edit=moveEdit.value){
     moveEdit.value=null;retryTurn.value=null;error.value='';
     return true;
   }catch(e){error.value=e.message;return false;}
+}
+async function chooseConflictCandidate(conflictIndex,candidate){
+  if(busy.value||expiredDraft.value||!draft.value)return;
+  const pending=draft.value;
+  applying.value=true;error.value='';
+  try{
+    const proposal=freeze(selectScheduleConflictCandidate(props.state,pending.proposal,conflictIndex,candidate,new Date()));
+    if(draft.value!==pending||props.workspaceKey!==pending.scope)return;
+    if(pending.threadId){
+      try{
+        const graph=await getStudyAgentGraph(),config=graph.configFor(pending.threadId),snapshot=await graph.getState(config);
+        if(snapshot.values?.proposal)await graph.updateState(config,{proposal});
+      }catch{}
+    }
+    if(draft.value===pending){draft.value={...pending,proposal};moveEdit.value=null;}
+  }catch(e){if(draft.value===pending)error.value=e.message;}
+  finally{applying.value=false;}
 }
 function freeze(value){if(value&&typeof value==='object'){Object.values(value).forEach(freeze);Object.freeze(value);}return value;}
 watch(()=>props.workspaceKey,()=>{pendingEntry.value=null;invalidate();messages.value=[];images.value=[];noteDraft.value=null;question.value='';conversationRefs.value={lastQuery:null,lastExecuted:null};});
@@ -532,7 +549,7 @@ async function ask(text=question.value,retry=null){
     if(parsed.actions.length||draftRevision){
       message.actionStatus='尚未应用';
       const proposal=turn.preview;
-      if(!proposal.changes.length&&!proposal.timetable&&!proposal.preferences){
+      if(!proposal.changes.length&&!proposal.timetable&&!proposal.preferences&&!proposal.conflicts?.length){
         if(draftRevision)clearDrafts('已按新预览恢复');
         await graph.clear(requestId);message.actionStatus='无需调整';resultMessage.value='当前安排已符合这次建议，无需修改。';return;
       }
@@ -626,7 +643,7 @@ async function confirmTool(){
  finally{applying.value=false;}
 }
 async function confirmActions(){
-  if(busy.value||expiredDraft.value||moveEdit.value||!draft.value)return;
+  if(busy.value||expiredDraft.value||moveEdit.value||!draft.value||draft.value.proposal.conflicts?.length)return;
   const pending=draft.value;
   const currentRequest=()=>alive&&draft.value===pending&&props.workspaceKey===pending.scope;
   applying.value=true;committed.value=false;error.value='';
@@ -727,14 +744,32 @@ function windowText(window){return `${window.label} · ${window.kind==='busy'?'�
            <div class="assistant-actions"><button class="sf-button primary" type="submit" :disabled="busy||!moveEdit.ids.length">重新核对</button><button class="sf-button secondary" type="button" @click="moveEdit=null">返回</button></div>
          </form>
         <section v-if="toolDraft" class="assistant-preview" aria-label="智能体工具操作预览"><h3>{{toolDraft.proposal.request.name==='create_task_series'?'重复任务清单':'确认工具操作'}}</h3><p class="setting-hint">尚未保存，确认时会再次核对日程。</p><p v-if="toolDraft.proposal.request.name==='create_task_series'" class="setting-hint">{{repeatRuleLabels[toolDraft.proposal.request.args.rule]}} {{toolDraft.proposal.request.args.items?.length||1}} 项 × {{toolDraft.proposal.request.args.count}} 次 · 共 {{toolDraft.proposal.changes.length}} 项任务；可逐项核对日期、科目和时长。</p><dl class="tool-field-changes"><div v-for="field in toolFieldChanges" :key="field.key"><dt>{{field.label}}</dt><dd>{{field.before}} → {{field.after}}</dd></div></dl><template v-if="toolDraft.proposal.updates.tasks"><article v-for="task in toolDraft.proposal.changes.map(change=>change.after)" :key="task.id" class="assistant-change"><strong>{{task.title}}</strong><p>{{state.tasks.some(before=>before.id===task.id)?'修改任务':'新增任务'}} · {{task.subject||taskCategoryLabel(task)}} · {{task.due}} {{task.start||'未固定时段'}}–{{task.end||''}} · {{task.minutes}}分钟 · {{task.done?'已完成':'待完成'}}</p><p v-if="task.description">{{task.description}}</p><p v-if="task.deadline">截止：{{task.deadline}}</p><p v-if="task.completionCriteria">完成标准：{{task.completionCriteria}}</p></article></template><p v-if="toolDraft.proposal.request.name==='create_reminder'">任务：{{state.tasks.find(task=>task.id===toolDraft.proposal.request.args.taskId)?.title}}；开始前 {{toolDraft.proposal.request.args.minutesBefore}} 分钟提醒。请保持通知权限开启。</p><p v-if="toolDraft.proposal.focusAction">{{toolDraft.proposal.focusAction.name==='start_study_session'?'开始':'结束并保存'}}「{{state.tasks.find(task=>task.id===toolDraft.proposal.focusAction.taskId)?.title}}」的专注计时。</p><div class="assistant-actions"><button class="sf-button primary" :disabled="busy||expiredDraft||!!moveEdit" @click="confirmTool">确认执行工具</button><button class="sf-button secondary" :disabled="busy" @click="cancel">取消工具操作</button></div></section>
-                <section v-if="draft" class="assistant-preview" role="region" aria-label="助手调整预览">
+                 <section v-if="draft" class="assistant-preview" role="region" aria-label="助手调整预览">
           <div class="panel-heading"><div><h3>助手调整预览</h3><p>以下内容尚未写入，确认后才会修改任务和常用时间表。</p></div></div>
+          <section v-if="draft.proposal.conflicts?.length" class="assistant-conflicts" aria-label="时间冲突与可选方案">
+            <h4>需要先解决 {{draft.proposal.conflicts.length}} 项时间冲突</h4>
+            <p class="setting-hint">指定时间与课表、任务或事件冲突，原安排保持不变；请选择候选时段后重新核对，不会自动改期。</p>
+            <article v-for="(conflict,index) in draft.proposal.conflicts" :key="`${conflict.actionIndex}-${conflict.taskId}-${conflict.blockId||''}`" class="assistant-conflict">
+              <strong>{{conflict.title}}</strong>
+              <p>原安排：{{conflict.original.due}} {{conflict.original.start?'· '+conflict.original.start+'–'+conflict.original.end:'· 未固定时段'}}</p>
+              <p>请求时段：{{conflict.requested.date}} · {{conflict.requested.start}}–{{conflict.requested.end}}</p>
+              <p class="form-error" role="alert">{{conflict.reason}}</p>
+              <ul v-if="conflict.sources?.length" class="assistant-conflict-sources"><li v-for="(source,sourceIndex) in conflict.sources" :key="sourceIndex">{{source.reason}}</li></ul>
+              <p v-if="conflict.shortage" class="setting-hint">缺口：{{conflict.shortage.reason||conflict.shortage}}</p>
+              <div v-if="conflict.candidates?.length" class="assistant-conflict-options" aria-label="候选时段">
+                <button v-for="(candidate,candidateIndex) in conflict.candidates" :key="`${candidate.date}-${candidate.start}-${candidate.blockId||''}`" type="button" :disabled="busy||expiredDraft" @click="chooseConflictCandidate(index,candidate)">
+                  {{candidate.tier==='next-day'?'次日':'同日'}} {{candidate.date}} {{candidate.start}}–{{candidate.end}}
+                </button>
+              </div>
+              <p v-else class="setting-hint">在允许的范围内没有可用候选。可以补充其他日期或缩短时长，也可以取消后调整课表与已有任务。</p>
+            </article>
+          </section>
           <section v-if="draft.proposal.preferences" class="assistant-preferences"><h4>学习偏好修改</h4><p v-for="(value,key) in draft.proposal.preferences.after" :key="key"><strong>{{PREFERENCE_LABELS[key]}}</strong><br>{{draft.proposal.preferences.before[key]??'使用默认设置'}} → {{key==='studyPreference'&&value===''?'清空备注':value}}</p><p class="setting-hint">仅修改列出的偏好；现有任务和课表不会自动移动。</p></section><article v-for="change in draft.proposal.changes" :key="change.id" class="assistant-change"><strong>{{change.before.title}}</strong><p><span>原安排：{{previewTime(change.before)}}</span><span aria-hidden="true"> → </span><span>调整后：{{previewTime(change.after)}} · <template v-if="change.before.minutes!==change.after.minutes">{{change.before.minutes}} → </template>{{change.after.minutes}} 分钟</span></p></article>
           <div v-if="draft.proposal.timetable" class="assistant-timetable">
             <section><h4>原常用时间表</h4><ul v-if="draft.proposal.timetable.before?.windows?.length"><li v-for="window in draft.proposal.timetable.before.windows" :key="window.id">{{windowText(window)}}</li></ul><p v-else class="subtle">未设置常用时间表</p></section>
             <section><h4>调整后常用时间表</h4><ul><li v-for="window in draft.proposal.timetable.after.windows" :key="window.id">{{windowText(window)}}</li></ul></section>
           </div>
-          <div class="assistant-actions"><button type="button" class="sf-button primary" :disabled="busy||expiredDraft||!!moveEdit" @click="confirmActions">{{applying?'正在保存…':'确认应用调整'}}</button><button type="button" class="sf-button secondary" :disabled="applying" @click="cancel">取消调整</button></div>
+          <div class="assistant-actions"><button type="button" class="sf-button primary" :disabled="busy||expiredDraft||!!moveEdit||!!draft.proposal.conflicts?.length" @click="confirmActions">{{applying?'正在保存…':'确认应用调整'}}</button><button type="button" class="sf-button secondary" :disabled="applying" @click="cancel">取消调整</button></div>
         </section>
 
         <section v-if="planDraft" class="assistant-preview agent-plan-preview" aria-label="智能体计划预览"><div class="agent-section-label">规划工具 · 待确认</div><h3>把目标拆成 {{planDraft.preview.created.length}} 项任务</h3><p>{{planDraft.preview.summary}}</p><p class="setting-hint">{{planDraft.input.startDate}} — {{planDraft.input.endDate}} · 按课表空档与已有任务安排</p>

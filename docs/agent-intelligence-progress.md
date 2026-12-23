@@ -11,7 +11,7 @@
 | 阶段 | 状态 | 说明 |
 | --- | --- | --- |
 | 1 上下文与范围 | 已实施，核心与桌面 UI 验证通过 | 见下方阶段 1 |
-| 2 冲突解释与替代方案 | 进行中 | 纯引擎与集成待完成 |
+| 2 冲突解释与替代方案 | 已实施，核心与桌面/390 手机 UI 验证通过 | 见下方阶段 2 |
 | 3 组合操作与部分接受 | 待实施 | |
 | 4 结果自检与纠错 | 待实施 | |
 | 5 个性化滚动规划 | 并行开发中 | 纯模块与集成待完成 |
@@ -77,7 +77,54 @@
 
 ## 阶段 2：冲突解释与替代方案
 
-待实施与记录。
+### 改动范围
+
+- 新增 `src/lib/agent-conflict.mjs`：纯函数冲突引擎，复用 `dayCapacity/freeSlots/timetableOccursOn` 与任务块/事件/依赖/截止校验。
+  - `explainScheduleConflict`：列出任务、课表（含单双周/学期）、未完成提醒事件、容量冲突来源与原因。
+  - `suggestConflictAlternatives`：同日优先最近可用候选（保留现有 10 分钟休息间隔），`allowNextDay` 显式开启时才找次日；无空档返回 `shortage`/日期级缺口；不改变请求日期。
+  - `findNearestSlot`：最近空档搜索，排除自身、已选新时段、锁定/进行中任务，支持分段 `blockId`。
+- `src/lib/assistant-actions.mjs`
+  - `edit_times` 指定时间/平移冲突不再直接抛错，改为返回 `conflicts`（原因、占用来源、原安排、请求时段、候选、缺口）；不擅自改期，不写入。
+  - 冲突预览 `changes` 不包含未解决冲突项；`applyAssistantActions` 遇到未解决冲突拒绝写入并提示先选候选。
+  - 新增 `selectScheduleConflictCandidate`：点选候选后按原始数据重新校验并生成常规变更预览；同一批多任务已选候选参与后续占用；分段任务按 `blockId` 处理。
+  - 草稿续改时发生冲突仍保留旧草稿差异，候选选择仍以原始数据为 before；确认/撤销一致。
+- `src/pages/StudyAI.vue` / `src/agent.css`
+  - 冲突面板：任务名、原安排、请求时段、冲突原因、占用来源、缺口、候选按钮；有未解决冲突时禁用确认按钮；点选候选后自动重算预览并更新恢复检查点。
+- `shared/assistant-routing.json`
+  - 提示模型：显式时间用 `edit_times set`；同时改日期先 `move_tasks` 再 `edit_times`；不得为避冲突擅自换时间；只有用户允许顺延才加 `allowNextDay:true`；冲突由程序展示候选。
+- 新增测试：`tests/agent-conflict.mjs`、`tests/agent-intelligence-phase2.mjs`、`tests/agent-intelligence-phase2-ui.cjs`；`package.json` 的 `npm test` 已纳入冲突引擎与阶段 1/2 单元测试。
+- 调整既有 `tests/assistant-actions.mjs` 两处断言：事件/课表冲突由“抛错”改为“返回冲突预览”（这是阶段 2 的有意行为变化）。
+
+### 验收覆盖（模拟模型选工具，程序真实执行）
+
+- 明天 19:00–20:00 晚课，英语 19:00 学 60 分钟：冲突面板显示晚课来源；候选为同日 20:10–21:10（10 分钟休息，晚于 20:00）；确认按钮禁用；点选候选后预览 1 项 20:10–21:10；确认写入、撤销恢复。
+- 默认不跨日；`allowNextDay:true` 时追加次日 19:00–20:00 等候选；点选次日候选才改到次日。
+- 同日其他固定任务、锁定任务、未完成提醒事件均参与占用；锁定任务不能被 selector 选中；候选避开它们。
+- 全天无空档：返回 `shortage` 原因且无候选；确认仍禁用；不再次调用模型。
+- 同一批两个任务先后选择候选：第一个已选时段参与第二个候选计算，不重叠。
+- 跨天分段任务平移遇到周五晚课：报告冲突，不暗中挪到其他天或改原任务。
+- 草稿续改时冲突：旧草稿 18:00 保留，19:00 冲突未解决不可确认；选候选后完整差异仍相对原始任务，可确认/撤销。
+- UI：1360×900 浅色与 390×844 深色；冲突面板无横向溢出、确认禁用/启用、点选候选、确认、整批撤销；候选选择不触发模型调用。
+
+### 运行命令与结果（2026-12-23）
+
+- `node tests/agent-conflict.mjs`：通过（14 组纯引擎断言：来源、候选、事件、任务、占用、缺口、跨日、单双周、分段、依赖、最近空档、输入不可变）。
+- `node tests/agent-intelligence-phase2.mjs`：通过（显式冲突、次日、占用、事件/缺口、批次候选、跨天分段、草稿冲突）。
+- `node tests/agent-intelligence-phase2-ui.cjs`：通过（1360×900 浅色 + 390×844 深色；冲突→候选→确认→撤销、次日候选）。
+- `node tests/agent-intelligence-phase1.mjs`、`node tests/assistant-actions.mjs`、`tests/agent-core.mjs` 等既有核心回归：通过。
+- 既有 UI 套件 `assistant-actions-ui.cjs`、`agent-ui.cjs`、`agent-write-ui.cjs`、`agent-intelligence-ui.cjs`：通过。
+- `npm run verify`：见阶段 2 提交前运行记录（本阶段已把新单测加入 `npm test` 后重新运行）。
+
+### 未验证 / 已知边界
+
+- 模型选工具仍为测试桩；真实模型是否总能选择 `edit_times set`、正确加 `allowNextDay` 未验证。
+- 冲突候选当前主要用于 `edit_times` 与带明确 `timeWindow` 的 `move_tasks`；无时间窗口的显式 `move_tasks/replan` 放不下时仍沿用“无法放入目标日期”的错误反馈，不生成候选。
+- 未在真机 Android、Electron 打包或真实同步服务上验证；未生成安装包。
+- 分段任务候选选择只支持 `shift` 的 `blockId` 路径；多段 `set` 仍明确拒绝。
+
+### 下一步
+
+- 阶段 3：同 ID 多动作按顺序合成、最终差异校验、按日期分组清单、勾选与编辑、部分接受、确认一次/失败零写入/重复点击保护。
 
 ## 阶段 3：组合操作与部分接受
 

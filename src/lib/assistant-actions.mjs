@@ -1,6 +1,7 @@
 import {matchesTask} from './agent-compute.mjs';
+import {suggestConflictAlternatives} from './agent-conflict.mjs';
 import assistantRouting from '../../shared/assistant-routing.json' with {type:'json'};
-import {taskBlocks,isTaskActive,shiftTaskSchedule} from './task-schedule.mjs';
+import {taskBlocks,isTaskActive,shiftTaskSchedule,normalizeTaskSchedule} from './task-schedule.mjs';
 import {previewPreferences,patchPreferences,preferenceValue} from './agent-preferences.mjs';
 import {scheduleVersion} from './plan-history.mjs';
 import {taskConstraintError} from './task-constraints.mjs';
@@ -96,6 +97,8 @@ function revisionProposal(state,pendingDraft,parsed,overlay,result){
  const timetable=sameRecord(beforeTable,afterTable)?null:{before:copy(beforeTable),after:copy(afterTable)};
  return copy({reply:result.reply,actions:result.actions||parsed.actions,changes,timetable,baseScheduleVersion:scheduleVersion(state),
   baseChanges:copy(pendingDraft.changes),baseTimetable:copy(pendingDraft.timetable||null),draft:copy(parsed.draft),
+  ...(result.conflicts?.length?{conflicts:copy(result.conflicts)}:{}),
+  ...(result.selectedChoices&&Object.keys(result.selectedChoices).length?{selectedChoices:copy(result.selectedChoices)}:{}),
   ...(result.autoShifted?{autoShifted:true}:{})});
 }
 
@@ -148,10 +151,20 @@ export function parseAssistantAnswer(answer){
   return {reply:result.reply,actions:result.actions,...(draft?{draft}:{})};
 }
 
-function editTimes(task,action,working,now){
+function conflictEntry(working,task,requested,{now,allowNextDay=false,blockId,actionIndex=0,original=task,occupied}){
+  const details=suggestConflictAlternatives(working,task,requested,{now,allowNextDay,blockId,...(occupied?.length?{occupied}:{})});
+  return {actionIndex,taskId:task.id,title:task.title,...(details.blockId||blockId?{blockId:details.blockId||blockId}:{}),
+    requested:details.requested||requested,original:{due:original.due,start:original.start||'',end:original.end||''},
+    code:details.code,reason:details.reason||'该时段与已有安排或可用时间冲突',sources:details.sources||[],
+    candidates:details.candidates||[],shortage:details.shortage||null,allowNextDay:allowNextDay===true};
+}
+
+function editTimes(task,action,working,now,{conflicts=[],actionIndex=0,original=task}={}){
   const {mode,start,end,offsetMinutes}=action;
   const fields={clear:[],set:['start','end'],shift:['offsetMinutes']}[mode];
-  if(typeof mode!=='string'||!Array.isArray(fields)||Object.keys(action).some(k=>!['type','ids','mode',...fields].includes(k)))throw Error('修改时段只接受 clear、set 或 shift 对应的参数');
+  if(typeof mode!=='string'||!Array.isArray(fields)||Object.keys(action).some(k=>!['type','ids','mode','allowNextDay',...fields].includes(k)))throw Error('修改时段只接受 clear、set 或 shift 对应的参数');
+  if(action.allowNextDay!==undefined&&typeof action.allowNextDay!=='boolean')throw Error('是否允许次日候选需为布尔值');
+  const allowNextDay=action.allowNextDay===true;
   const blocks=taskBlocks(task);
   if(mode==='clear'){
     if(!blocks.length)return task;
@@ -164,30 +177,81 @@ function editTimes(task,action,working,now){
     const a=mode==='set'?(toMinute(start)??(toMinute(end)-task.minutes)):toMinute(b.start)+offsetMinutes;
     const z=mode==='set'?(end===undefined?a+task.minutes:toMinute(end)):toMinute(b.end)+offsetMinutes;
     if(a<0||z>=1440||z-a<5||z-a>600)throw Error('时段不能跨日，时长需为 5–600 分钟');
-    const day=dayCapacity(working,b.date,{windows:[[0,1440]]},now);
-    const event=working.events?.find(e=>!e.done&&e.date===b.date&&e.time>=toClock(a)&&e.time<toClock(z));
-    if(event)throw Error('「'+task.title+'」与 '+b.date+' '+event.time+' 的事件「'+event.title+'」冲突');
-    if(a<day.min||!day.windows.some(([x,y])=>x<=a&&z<=y)||day.busy.some(([x,y])=>a<y&&z>x))
-      throw Error('「'+task.title+'」'+b.date+' '+toClock(a)+'–'+toClock(z)+' 与已有日程或可用时间冲突，请保留原日期并说明冲突');
-    return {...b,start:toClock(a),end:toClock(z)};
+    return {...b,start:toClock(a),end:toClock(z),minutes:z-a};
   });
+  for(const slot of slots){
+    const a=toMinute(slot.start),z=toMinute(slot.end);
+    const day=dayCapacity(working,slot.date,{windows:[[0,1440]]},now);
+    const event=working.events?.find(e=>!e.done&&e.date===slot.date&&e.time>=slot.start&&e.time<slot.end);
+    const blocked=!!event||a<day.min||!day.windows.some(([x,y])=>x<=a&&z<=y)||day.busy.some(([x,y])=>a<y&&z>x);
+    if(blocked){
+      const blockId=task.scheduleBlocks?.length?slot.id:undefined;
+      const occupied=blockId?slots.filter(other=>other.id!==blockId).map(other=>({date:other.date,start:other.start,end:other.end,title:task.title})):undefined;
+      conflicts.push(conflictEntry(working,task,{date:slot.date,start:slot.start,end:slot.end,minutes:slot.minutes},{now,allowNextDay,blockId,actionIndex,original,occupied}));
+      return null;
+    }
+  }
   const minutes=mode==='set'?toMinute(slots[0].end)-toMinute(slots[0].start):task.minutes;
   if(minutes!==task.minutes&&Number.isInteger(task.remainingMinutes)&&task.remainingMinutes!==task.minutes)throw Error('已有独立剩余时长，请保持原时长或单独调整');
   return {...task,start:slots[0].start,end:slots[0].end,minutes,
-    ...(task.scheduleBlocks?.length?{scheduleBlocks:slots}:{}),
+    ...(task.scheduleBlocks?.length?{scheduleBlocks:slots.map(({minutes:dropped,...block})=>block)}:{}),
     ...(minutes!==task.minutes&&Number.isInteger(task.remainingMinutes)?{remainingMinutes:minutes}:{})};
 }
 
-export function previewAssistantActions(state,response,now=new Date()){
-  const {reply,actions}=parseAssistantAnswer(JSON.stringify(response)),today=localDay(now);
+function validateChosenSlot(task,slot,working,now){
+  const a=toMinute(slot.start),z=toMinute(slot.end);
+  if(!canonicalDate(slot.date)||a===null||z===null||a>=z||z-a<5||z-a>600)throw Error('候选时段无效，请重新核对');
+  const day=dayCapacity(working,slot.date,{windows:[[0,1440]]},now);
+  const event=working.events?.find(e=>!e.done&&e.date===slot.date&&e.time>=slot.start&&e.time<slot.end);
+  if(event||a<day.min||!day.windows.some(([x,y])=>x<=a&&z<=y)||day.busy.some(([x,y])=>a<y&&z>x))throw Error('所选候选时段已不可用，请重新核对冲突');
+}
+
+function applyChosenSlot(task,choice,action,working,now){
+  if(!choice||typeof choice!=='object'||!canonicalDate(choice.date)||toMinute(choice.start)===null||toMinute(choice.end)===null)throw Error('候选时段格式无效');
+  if(task.scheduleBlocks?.length){
+    if(!choice.blockId||action?.type!=='edit_times'||action.mode!=='shift')throw Error('分段任务需按具体时段选择候选，不能直接整体替换');
+    const shifted=task.scheduleBlocks.map(block=>({...block,start:toClock(toMinute(block.start)+action.offsetMinutes),end:toClock(toMinute(block.end)+action.offsetMinutes)}));
+    const target=shifted.find(block=>block.id===choice.blockId);if(!target)throw Error('候选对应的学习时段已不存在');
+    target.date=choice.date;target.start=choice.start;target.end=choice.end;
+    const after=normalizeTaskSchedule({...task,scheduleBlocks:shifted});
+    const beforeSet=new Set(task.scheduleBlocks.map(block=>block.id));
+    for(const block of after.scheduleBlocks||[]){
+      if(beforeSet.has(block.id))  {
+        const a=toMinute(block.start),z=toMinute(block.end);
+        if(a===null||z===null||a<0||z>=1440||z-a<5||z-a>600)throw Error('候选时段无效，请重新核对');
+      }
+    }
+    if(taskBlocks(after).some(block=>{const a=toMinute(block.start),z=toMinute(block.end);return a===null||z===null||a>=z||z-a<5||z-a>600;}))throw Error('候选时段无效，请重新核对');
+    if(detectConflict(after,working.tasks,after.id))throw Error('所选候选时段与已有安排冲突，请重新核对');
+    if(validateScheduleCapacity(working,after))throw Error(validateScheduleCapacity(working,after));
+    return after;
+  }
+  validateChosenSlot(task,choice,working,now);
+  const duration=toMinute(choice.end)-toMinute(choice.start);
+  const after={...task,due:choice.date,start:choice.start,end:choice.end,minutes:duration};
+  if(Number.isInteger(task.remainingMinutes)&&task.remainingMinutes!==task.minutes)after.remainingMinutes=duration;
+  return after;
+}
+
+export function previewAssistantActions(state,response,now=new Date(),options={}){
+  const parsed=options.parsed||parseAssistantAnswer(JSON.stringify(response));const {reply,actions}=parsed,today=localDay(now);
   if(actions[0]?.type==='save_user_preference')return copy({reply,actions,changes:[],timetable:null,preferences:previewPreferences(state,actions[0].values),baseScheduleVersion:scheduleVersion(state)});
+  const choices=options.choices||{};
   let working={...state,tasks:[...state.tasks],settings:{...state.settings}};
-  const touched=new Set(),changes=[];let timetable=null;
-  for(const action of [...actions].sort((a,b)=>Number(b.type==='update_timetable')-Number(a.type==='update_timetable'))){
+  const conflicts=[];let timetable=null;
+  const originalTasks=options.originalTasks||new Map(state.tasks.map(task=>[task.id,task]));
+  const currentTasks=new Map(state.tasks.map(task=>[task.id,task]));
+  const order=[];
+  const allActionIds=new Set(actions.filter(action=>Array.isArray(action.ids)).flatMap(action=>action.ids));
+  // Release every task touched by this batch up front. A batch can swap slots
+  // or move a task and then retime it without tripping over its own old block.
+  working={...working,tasks:working.tasks.filter(task=>!allActionIds.has(task.id))};
+  const sorted=actions.map((action,index)=>({action,index})).sort((left,right)=>Number(right.action.type==='update_timetable')-Number(left.action.type==='update_timetable'));
+  for(const {action,index:actionIndex} of sorted){
     if(action.type==='update_timetable'){
       if(timetable)throw Error('一次只支持一份课表调整');
       if(!['merge','replace'].includes(action.mode)||!Array.isArray(action.windows)||!action.windows.length)throw Error('课表缺少有效时段或更新方式');
-      const before=state.settings?.studyTimetable||null,old=action.mode==='merge'?(before?.windows||[]):[],windows=copy(old),used=new Set(windows.map(w=>w.id));
+      const before=working.settings?.studyTimetable||null,old=action.mode==='merge'?(before?.windows||[]):[],windows=copy(old),used=new Set(windows.map(w=>w.id));
       for(const [index,w] of action.windows.entries()){
         let id=`assistant-${index}`;while(used.has(id))id+='x';used.add(id);
         const normalized=cleanTimetable({windows:[{...w,id}]}).windows[0];
@@ -199,55 +263,73 @@ export function previewAssistantActions(state,response,now=new Date()){
       continue;
     }
     if(!Array.isArray(action.ids)||!action.ids.length||action.ids.length>365||action.ids.some(id=>!Number.isSafeInteger(id)||id<=0))throw Error('请选择 1–365 项有效任务');
-    if(new Set(action.ids).size!==action.ids.length||action.ids.some(id=>touched.has(id)))throw Error('调整中存在重复任务，请重新生成');
+    if(new Set(action.ids).size!==action.ids.length)throw Error('调整中存在重复任务，请重新生成');
     const dateMap=action.type==='move_tasks'?action.dateMap:null;
     if(dateMap&&(!Array.isArray(dateMap)||dateMap.length!==action.ids.length||dateMap.some(item=>!item||!action.ids.includes(item.id)||!canonicalDate(item.date))||new Set(dateMap.map(item=>item.id)).size!==dateMap.length))throw Error('逐日改期映射无效，请重新选择日期范围');
     const start=dateMap?dateMap.map(item=>item.date).sort()[0]:action.type==='move_tasks'?action.date:action.startDate,end=dateMap?dateMap.map(item=>item.date).sort().at(-1):action.type==='move_tasks'?action.date:action.endDate;
     const {timeWindow}=action;
+    if(action.allowNextDay!==undefined&&typeof action.allowNextDay!=='boolean')throw Error('是否允许次日候选需为布尔值');
     if(timeWindow!==undefined&&(!timeWindow||!['start','end'].every(key=>typeof timeWindow[key]==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(timeWindow[key]))||timeWindow.start>=timeWindow.end))throw Error('请提供有效的学习时段');
     if(action.type!=='edit_times'&&(!canonicalDate(start)||!canonicalDate(end)||start<today||end<start))throw Error('调整日期需为今天或之后的有效日期');
     if(action.type==='replan'&&end>shiftDay(start,13))throw Error('每次时间重排最多覆盖 14 天');
     const records=action.ids.map(id=>{
-      const task=state.tasks.find(t=>t.id===id);
+      const task=currentTasks.get(id);
       if(!task)throw Error('待调整任务已不存在，请重新生成');
       if(!task.done&&!isTaskActive(task))throw Error(`「${task.title}」已暂停或跳过，请先恢复任务`);
       if(progressed(state,task))throw Error(`「${task.title}」已完成或已有学习记录，请保留原记录并单独安排剩余学习`);
       if(!Number.isFinite(task.minutes)||task.minutes<5||task.minutes>960)throw Error(`「${task.title}」的预计时长无法排入时段，请先编辑任务`);
+      if(!order.includes(id))order.push(id);
       return task;
     });
     working={...working,tasks:working.tasks.filter(t=>!action.ids.includes(t.id))};
     for(const before of records){
-      if(action.type==='edit_times'){
-        const after=editTimes(before,action,working,now);
-        touched.add(before.id);working.tasks.push(after);
-        if(!sameRecord(before,after))changes.push({id:before.id,before:copy(before),after});
-        continue;
-      }
+      const chosen=choices[`${actionIndex}:${before.id}`];
       let after=null;
-      const exactDate=dateMap?.find(item=>item.id===before.id)?.date;
-      const deadline=[before.deadline,state.settings?.examToolsEnabled?state.examDate:'',state.goals?.find(g=>g.id===before.goalId)?.deadline].filter(Boolean).sort()[0];
-      if(deadline&&(exactDate||start)>deadline)throw Error(`「${before.title}」的目标或考试截止日期早于所选日期`);
-      for(let due=exactDate||start;due<=(exactDate||end)&&(!deadline||due<=deadline);due=shiftDay(due,1)){
-        if(before.scheduleBlocks?.length){
-          const shifted=shiftTaskSchedule(before,due),blocks=taskBlocks(shifted);
-          if(timeWindow&&blocks.some(b=>b.start<timeWindow.start||b.end>timeWindow.end))continue;
-          if(action.type==='replan'&&blocks.some(b=>b.date>end))continue;
-          if(deadline&&blocks.some(b=>b.date>deadline))continue;
-          if(detectConflict(shifted,working.tasks)||validateScheduleCapacity(working,shifted))continue;
-          after=shifted;break;
+      if(action.type==='edit_times'){
+        after=chosen?applyChosenSlot(before,chosen,action,working,now):editTimes(before,action,working,now,{conflicts,actionIndex,original:originalTasks.get(before.id)||before});
+      }else{
+        if(chosen){after=applyChosenSlot(before,chosen,action,working,now);}
+        else{
+          const exactDate=dateMap?.find(item=>item.id===before.id)?.date;
+          const deadline=[before.deadline,state.settings?.examToolsEnabled?state.examDate:'',state.goals?.find(g=>g.id===before.goalId)?.deadline].filter(Boolean).sort()[0];
+          if(deadline&&(exactDate||start)>deadline)throw Error(`「${before.title}」的目标或考试截止日期早于所选日期`);
+          for(let due=exactDate||start;due<=(exactDate||end)&&(!deadline||due<=deadline);due=shiftDay(due,1)){
+            if(before.scheduleBlocks?.length){
+              const shifted=shiftTaskSchedule(before,due),blocks=taskBlocks(shifted);
+              if(timeWindow&&blocks.some(b=>b.start<timeWindow.start||b.end>timeWindow.end))continue;
+              if(action.type==='replan'&&blocks.some(b=>b.date>end))continue;
+              if(deadline&&blocks.some(b=>b.date>deadline))continue;
+              if(detectConflict(shifted,working.tasks)||validateScheduleCapacity(working,shifted))continue;
+              after=shifted;break;
+            }
+            const capacity=dayCapacity(working,due,{},now);
+            if(timeWindow)capacity.windows=capacity.windows.map(([a,b])=>[Math.max(a,clockMinute(timeWindow.start)),Math.min(b,clockMinute(timeWindow.end))]).filter(([a,b])=>a<b);
+            const slot=findFreeSlot(capacity,before.minutes);
+            if(slot){after={...before,due,start:toClock(slot.start),end:toClock(slot.end)};break;}
+          }
+          if(!after){
+            if(timeWindow&&action.type==='move_tasks'){
+              const requested={date:exactDate||start,start:timeWindow.start,end:timeWindow.end,minutes:clockMinute(timeWindow.end)-clockMinute(timeWindow.start)};
+              conflicts.push(conflictEntry(working,before,requested,{now,allowNextDay:action.allowNextDay===true,actionIndex,original:originalTasks.get(before.id)||before}));
+              currentTasks.set(before.id,before);working.tasks.push(before);continue;
+            }
+            throw Error(`「${before.title}」无法放入目标日期，连续空档不足，请核对课表或时段`);
+          }
         }
-        const capacity=dayCapacity(working,due,{},now);
-        if(timeWindow)capacity.windows=capacity.windows.map(([a,b])=>[Math.max(a,clockMinute(timeWindow.start)),Math.min(b,clockMinute(timeWindow.end))]).filter(([a,b])=>a<b);
-        const slot=findFreeSlot(capacity,before.minutes);
-        if(slot){after={...before,due,start:toClock(slot.start),end:toClock(slot.end)};break;}
       }
-      if(!after)throw Error(`「${before.title}」无法放入目标日期，连续空档不足，请核对课表或时段`);
-      touched.add(before.id);working={...working,tasks:[...working.tasks,after]};
-      if(!sameRecord(before,after))changes.push({id:before.id,before:copy(before),after});
+      if(!after){
+        currentTasks.set(before.id,before);working.tasks.push(before);continue;
+      }
+      currentTasks.set(before.id,after);working.tasks.push(after);
     }
   }
+  const changes=[];
+  for(const id of order){
+    const before=state.tasks.find(task=>task.id===id),after=working.tasks.find(task=>task.id===id);
+    if(before&&after&&!sameRecord(before,after))changes.push({id,before:copy(before),after:copy(after)});
+  }
   for(const task of working.tasks){if(changes.some(change=>change.id===task.id)||(task.dependsOn||[]).some(id=>changes.some(change=>change.id===id))){const invalid=taskConstraintError(task,working.tasks);if(invalid)throw Error(invalid);}}
-  return copy({reply,actions,changes,timetable,baseScheduleVersion:scheduleVersion(state)});
+  return copy({reply,actions,changes,timetable,baseScheduleVersion:scheduleVersion(state),...(conflicts.length?{conflicts}:{}),...(Object.keys(choices).length?{selectedChoices:copy(choices)}:{})});
 }
 
 function summarizeTaskMovePreview(preview,autoShifted=false){
@@ -258,6 +340,11 @@ function summarizeTaskMovePreview(preview,autoShifted=false){
     ?`本机已按实际空档核算，共调整 ${preview.changes.length} 项任务：\n${schedule}\n以上只是预览，尚未保存；确认后才会执行。`
     :'这些任务已处于可用安排中，无需改期；本次没有待保存的变更。';
   return {...preview,reply,...(autoShifted?{autoShifted:true}:{})};
+}
+
+function conflictReply(preview){
+ const conflicts=preview.conflicts||[],short=conflicts.filter(conflict=>!(conflict.candidates||[]).length).length;
+ return `发现 ${conflicts.length} 项时间冲突，尚未修改任何安排。${short?`其中 ${short} 项在允许的范围内没有可用候选时段。`:''}请查看冲突原因并点选候选时段后重新核对；确认前不会覆盖课表或已有安排。`;
 }
 
 // Resolve model-selected ranges once. Confirmation replays only the exact IDs shown.
@@ -271,24 +358,26 @@ export function previewAgentSchedule(state,parsed,learning,now=new Date(),option
     const scope=revisionResolutionLearning(learning,overlay.state);
     const actions=resolveScheduleActions(normalized,scope,{tasks:scope.tasks});
     if(actions.some(item=>item.ids?.some(id=>!scope.tasks.some(task=>task.id===id))))throw Error('任务不在当前草稿或本轮资料范围');
-    const result=previewAssistantActions(overlay.state,{reply:normalized.reply,actions},now);
+    const result=previewAssistantActions(overlay.state,{reply:normalized.reply,actions},now,{choices:options.choices||{},originalTasks:new Map(state.tasks.map(task=>[task.id,task]))});
+    if(result.conflicts?.length)result.reply=conflictReply(result);
     return revisionProposal(state,pending,normalized,overlay,result);
   }
   const actions=resolveScheduleActions(normalized,learning);
   if(actions.some(item=>item.ids?.some(id=>!learning.tasks.some(task=>task.id===id))))throw Error('任务不在本轮资料范围');
   const allowSearch=normalized.actions[0]?.nearestSlot===true||learning.scope?.nearestMove===true&&actions[0]?.ids?.length>1;
-  const preview=previewAssistantActionsInNearestSlots(state,{reply:normalized.reply,actions},now,{allowSearch});
+  const preview=previewAssistantActionsInNearestSlots(state,{reply:normalized.reply,actions},now,{allowSearch,choices:options.choices||{}});
+  if(preview.conflicts?.length){preview.reply=conflictReply(preview);return preview;}
   if(actions.length&&actions.every(a=>a.type==='edit_times'))preview.reply=preview.changes.length
     ?'将调整 '+preview.changes.length+' 项任务的时段，日期不变。请核对清单，确认后才会保存。'
     :'所选任务的时段无需调整。';
   return preview;
 }
 
-export function previewAssistantActionsInNearestSlots(state,response,now=new Date(),{allowSearch=false}={}){
+export function previewAssistantActionsInNearestSlots(state,response,now=new Date(),{allowSearch=false,choices={}}={}){
   const parsed=parseAssistantAnswer(JSON.stringify(response)),action=parsed.actions[0];
-  if(parsed.actions.length!==1||action?.type!=='move_tasks')return previewAssistantActions(state,response,now);
-  if(!allowSearch)return summarizeTaskMovePreview(previewAssistantActions(state,response,now));
-  if(!Array.isArray(action.ids)||!action.ids.length)return previewAssistantActions(state,response,now);
+  if(parsed.actions.length!==1||action?.type!=='move_tasks')return previewAssistantActions(state,response,now,{choices});
+  if(!allowSearch)return summarizeTaskMovePreview(previewAssistantActions(state,response,now,{choices}));
+  if(!Array.isArray(action.ids)||!action.ids.length)return previewAssistantActions(state,response,now,{choices});
   const originalMap=Array.isArray(action.dateMap)?action.dateMap:action.ids.map(id=>({id,date:action.date}));
   if(new Set(originalMap.map(item=>item?.id)).size!==action.ids.length||originalMap.length!==action.ids.length||originalMap.some(item=>!item||!action.ids.includes(item.id)||!canonicalDate(item.date)))throw Error('逐项改期日期无效，无法继续寻找空档');
   const records=action.ids.map(id=>{
@@ -302,12 +391,12 @@ export function previewAssistantActionsInNearestSlots(state,response,now=new Dat
     const desired=group.map(item=>item.desired).sort()[0],start=desired>cursor?desired:cursor;let placed=false;
     for(let offset=0;offset<366;offset++){
       const date=shiftDay(start,offset),candidate=[...dateMap,...group.map(item=>({id:item.id,date}))],candidateAction={...action,ids:candidate.map(item=>item.id),dateMap:candidate};
-      try{previewAssistantActions(state,{...parsed,actions:[candidateAction]},now);dateMap.push(...group.map(item=>({id:item.id,date})));cursor=shiftDay(date,1);placed=true;break;}catch{}
+      try{const attempt=previewAssistantActions(state,{...parsed,actions:[candidateAction]},now);if(attempt.conflicts?.length)throw Error('候选日期仍有冲突');dateMap.push(...group.map(item=>({id:item.id,date})));cursor=shiftDay(date,1);placed=true;break;}catch{}
     }
     if(!placed)throw Error(`「${state.tasks.find(task=>task.id===group[0].id)?.title||'任务'}」在接下来可用日期内找不到空档。`);
   }
   const adjusted={...action,ids:dateMap.map(item=>item.id),dateMap},changed=dateMap.some(item=>item.date!==originalMap.find(original=>original.id===item.id)?.date);
-  const preview=previewAssistantActions(state,{...parsed,...(changed?{reply:`${parsed.reply}\n\n本机已按原日期分组、目标日期递增和最近可用时段重新核对这份预览。`}:{}),actions:[adjusted]},now);
+  const preview=previewAssistantActions(state,{...parsed,...(changed?{reply:`${parsed.reply}\n\n本机已按原日期分组、目标日期递增和最近可用时段重新核对这份预览。`}:{}),actions:[adjusted]},now,{choices});
   return summarizeTaskMovePreview(preview,changed);
 }
 
@@ -360,17 +449,44 @@ export function completeExplicitTaskSelection(state,response,request='',history=
 // against the latest original data so confirmation still compares to the
 // committed snapshot, never to the previous preview.
 export function revalidateAssistantProposal(state,proposal,now=new Date()){
-  if(!Object.hasOwn(proposal,'baseChanges'))return previewAssistantActions(state,{reply:proposal.reply,actions:proposal.actions},now);
-  const pendingDraft={kind:'schedule',changes:proposal.baseChanges,timetable:proposal.baseTimetable||null};
-  const overlay=applyDraftOverlay(state,pendingDraft,proposal.draft?.retain);
-  const result=previewAssistantActions(overlay.state,{reply:proposal.reply,actions:proposal.actions||[]},now);
-  return revisionProposal(state,pendingDraft,{reply:proposal.reply,actions:proposal.actions||[],draft:proposal.draft},overlay,result);
+  let fresh;
+  if(!Object.hasOwn(proposal,'baseChanges'))fresh=previewAssistantActions(state,{reply:proposal.reply,actions:proposal.actions},now,{choices:proposal.selectedChoices||{}});
+  else{
+    const pendingDraft={kind:'schedule',changes:proposal.baseChanges,timetable:proposal.baseTimetable||null};
+    const overlay=applyDraftOverlay(state,pendingDraft,proposal.draft?.retain);
+    const result=previewAssistantActions(overlay.state,{reply:proposal.reply,actions:proposal.actions||[]},now,{choices:proposal.selectedChoices||{},originalTasks:new Map(state.tasks.map(task=>[task.id,task]))});
+    fresh=revisionProposal(state,pendingDraft,{reply:proposal.reply,actions:proposal.actions||[],draft:proposal.draft},overlay,result);
+  }
+  if(Object.hasOwn(proposal,'conflicts')&&!fresh.conflicts)fresh.conflicts=[];
+  return fresh;
+}
+
+export function selectScheduleConflictCandidate(state,proposal,conflictIndex,candidate,now=new Date()){
+  const conflict=proposal?.conflicts?.[conflictIndex];
+  if(!conflict)throw Error('冲突条目已变化，请重新核对预览');
+  if(!candidate||typeof candidate!=='object'||!canonicalDate(candidate.date)||toMinute(candidate.start)===null||toMinute(candidate.end)===null||candidate.start>=candidate.end)throw Error('候选时段无效，请重新选择');
+  const key=`${conflict.actionIndex}:${conflict.taskId}`;
+  const choices={...copy(proposal.selectedChoices||{}),[key]:{date:candidate.date,start:candidate.start,end:candidate.end,...(candidate.blockId||conflict.blockId?{blockId:candidate.blockId||conflict.blockId}:{})}};
+  let fresh;
+  if(Object.hasOwn(proposal,'baseChanges')){
+    const pendingDraft={kind:'schedule',changes:proposal.baseChanges,timetable:proposal.baseTimetable||null};
+    const overlay=applyDraftOverlay(state,pendingDraft,proposal.draft?.retain);
+    const result=previewAssistantActions(overlay.state,{reply:proposal.reply,actions:proposal.actions||[]},now,{choices,originalTasks:new Map(state.tasks.map(task=>[task.id,task]))});
+    fresh=revisionProposal(state,pendingDraft,{reply:proposal.reply,actions:proposal.actions||[],draft:proposal.draft},overlay,result);
+  }else{
+    fresh=previewAssistantActions(state,{reply:proposal.reply,actions:proposal.actions},now,{choices});
+  }
+  if(!fresh.conflicts)fresh.conflicts=[];
+  if(fresh.conflicts?.length)fresh.reply=conflictReply(fresh);
+  else fresh.reply='已按所选候选时段重新核对，请确认下方预览；尚未保存。';
+  return fresh;
 }
 
 export function applyAssistantActions(state,proposal,now=new Date()){
   let fresh;try{fresh=revalidateAssistantProposal(state,proposal,now);}catch{throw Error('任务、课表或可用时间已经变化，请重新查看预览');}
   const {autoShifted,...expected}=proposal;
   if(!sameRecord(fresh,expected))throw Error('任务、课表或可用时间已经变化，请重新查看预览');
+  if(fresh.conflicts?.length)throw Error('仍有时间冲突未选择候选时段，尚未修改任何安排');
   if(fresh.preferences)return {settings:patchPreferences(state.settings,fresh.preferences.after)};
   const changes=new Map(fresh.changes.map(c=>[c.id,c.after]));
   return {tasks:state.tasks.map(t=>changes.get(t.id)||t),...(fresh.timetable?{settings:{...state.settings,studyTimetable:fresh.timetable.after}}:{}),...(fresh.changes.length?{selectedDate:fresh.changes[0].after.due,mode:'fixed'}:{})};
