@@ -1,0 +1,92 @@
+# 研序 StudyFlow · 小砚智能体增强开发进度
+
+- 开发分支：`codex/agent-intelligence-v2`
+- 基线提交：`4f972f30631ae94301d1a2ddac79e266641b0e0b`（原开发分支 `codex/kaoyan-agent-upgrade`）
+- 实施计划：`StudyFlow-DeepSeek-Harness.md`（用户提供，2026-12-23）
+- 开始日期：2026-12-23
+- 约束：保留 LangGraph.js 与 Windows/安卓共用契约；自然语言意图由模型判断；写操作先预览、明确确认后保存；不提交密钥/私人配置，不生成安装包，不合并 `main`，不强推。
+
+## 当前总体状态
+
+| 阶段 | 状态 | 说明 |
+| --- | --- | --- |
+| 1 上下文与范围 | 已实施，核心与桌面 UI 验证通过 | 见下方阶段 1 |
+| 2 冲突解释与替代方案 | 进行中 | 纯引擎与集成待完成 |
+| 3 组合操作与部分接受 | 待实施 | |
+| 4 结果自检与纠错 | 待实施 | |
+| 5 个性化滚动规划 | 并行开发中 | 纯模块与集成待完成 |
+
+> 本文件只记录实际运行过的验证。真实模型选工具准确率、Android 真机和安装包均未在本轮验证。
+
+## 阶段 1：上下文、草稿续改与范围解析
+
+### 改动范围
+
+- `shared/assistant-routing.json`
+  - 提示词新增 `references.pendingDraft / lastQuery / lastExecuted` 的区分规则、草稿续改协议 `draft:{mode:"revise",retain?}`、完整 selector 字段与排除项说明、数量/逾期边界规则。
+  - 两个模型适配器（`electron/ai-service.cjs` 与 `src/mobile/ai-service.mjs`）都读取同一份 `assistant-routing.json`，已确认收到更新后的提示词；验证见 `tests/agent-tools.mjs`、`tests/ai-assistant-service.cjs`。
+- `src/lib/assistant-actions.mjs`
+  - selector 扩展为 `startDate/endDate/subjects/excludeSubjects/seriesId/excludeSeriesIds/excludeWeekdays/excludeIds`，`move_tasks/replan` 另支持 `timingState:"overdue"`，`edit_times` 另支持 `all:true`。
+  - 新增草稿叠加续改：`draft.mode=revise` 以最新草稿 `after` 为起点；`retain` 仅保留匹配旧草稿变更，其余恢复原始数据；最终 `changes` 始终是原始数据到最终状态的完整差异，确认与撤销仍对比原始快照。
+  - 新增 `revalidateAssistantProposal`：确认前、同步/监控变化时按原始数据重新计算草稿差异；草稿引用缺失/对象不在当前工作区/原任务已变化时拒绝。
+  - `parseAssistantAnswer` 接受 `draft` 元数据；仅允许安排类动作；无草稿时拒绝 `revise`。
+  - `buildAssistantQuestion` 支持独立 `references` 字段，不影响原有 `request/today/learning/history` 结构。
+- `src/lib/agent-graph.mjs`
+  - `actions:[]` 的 retain-only 草稿修订也进入 `buildProposal`、暂停在确认前；批准时只提交一次。
+- `src/pages/StudyAI.vue`
+  - 维护会话内 `lastQuery/lastExecuted` 引用，不跨新话题或账号切换携带；构建 `pendingDraft` 与 `references`。
+  - 草稿修订完整预览写入 checkpoint，重启后可恢复并继续修订；确认/撤销后更新已执行批次引用。
+  - UI 预览、同步失效监控、恢复逻辑统一使用 `revalidateAssistantProposal`。
+- 新增测试：`tests/agent-intelligence-phase1.mjs`、`tests/agent-intelligence-ui.cjs`。
+
+### 验收示例覆盖（模拟模型选工具，程序真实执行）
+
+- 四天数学/英语共 8 项：数学 08:00、英语 19:00，各 60 分钟。
+  1. “这四天都往后挪半小时” → 8 项，数学 08:30、英语 19:30。
+  2. “英语再晚半小时，数学不变” → 8 项，数学 08:30、英语 20:00；模型用 `draft.mode=revise`，未重述数学，程序保留草稿中数学变更。
+  3. “只保留英语的调整” → 4 项，英语 20:00，数学恢复 08:00；actions 可为空。
+  4. 无关问答并入后再继续、刷新重启恢复后再继续；确认前任务零变化；确认后只写一次；整批撤销恢复原始 8 项。
+- 替换语义：不带 `draft` 的新动作基于原始数据重新计算，不会叠加旧草稿。
+- selector 实测：日期闭区间、科目、系列、`excludeSubjects`、`excludeSeriesIds`、`excludeWeekdays`（周三英语除外）、`excludeIds`。
+- 历史错误边界：`list_tasks` 在局部只匹配 2 项时 `matchedCount=2`；未来未完成任务只能是 `upcoming`，只有 `timingState=overdue` 才算逾期；本地日期按设备时区。
+- 草稿隔离：草稿引用当前工作区不存在的任务时拒绝应用。
+
+### 运行命令与结果（2026-12-23）
+
+- `npm ci`：通过（安装锁定依赖）。
+- `npm run verify`：通过，退出码 0；包含全量 Node 测试、学习广场测试与 `vite build`。
+- `node tests/agent-intelligence-phase1.mjs`：通过（草稿→相对修订→仅保留→确认/撤销；替换；selector；引用；数量/逾期；草稿隔离；LangGraph 仅修订确认）。
+- `node tests/agent-intelligence-ui.cjs`：通过（1360×900、浅色、桌面场景；预览、无关问答保留草稿、相对修订、重启恢复、仅保留、确认、整批撤销）。
+- `node tests/assistant-actions-ui.cjs`：通过（1440/390、明暗主题、既有预览/确认/撤销/重启/同步失效场景）。
+- `node tests/agent-ui.cjs`：通过（1440/390/360、明暗主题、既有计划/复盘/偏好/导航场景）。
+- `node tests/agent-write-ui.cjs`：通过（1440/390、既有写入工具场景）。
+- 关键单元回归：`tests/assistant-actions.mjs`、`tests/agent-graph.mjs`、`tests/agent-tools.mjs`、`tests/agent-write-tools.mjs`、`tests/agent-checkpoint.mjs`、`tests/agent-core.mjs`、`tests/agent-skills.mjs`、`tests/ai-assistant-service.cjs` 均通过。
+
+### 未验证 / 已知边界
+
+- 以上“模型选择”均为测试桩固定回答，不是实际 DeepSeek/OpenAI/Qwen 调用；真实模型是否会稳定输出 `draft.mode=revise`/`retain` 与排除字段未验证。
+- 新增 UI 场景本轮只在 1360×900 桌面浅色下运行；390 宽度与深色场景沿用既有 UI 套件，未新增阶段 1 专属手机截图。
+- 未在 Android 真机、未在 Electron 打包程序内验证；未生成安装包。
+- 草稿续改当前对 `nearestSlot` 明确拒绝并要求改用明确日期，阶段 2/3 再扩展；跨工具组合尚未打通。
+- 阶段 2–5 尚未完成，见后续记录。
+
+### 下一步
+
+- 集成冲突解释与候选时段引擎，接入 `edit_times`/`move_tasks` 预览和点选重算，保证指定准确时间不暗中改期、无空档不循环调用模型。
+- 之后实现同 ID 多动作合成、按日期分组清单、勾选/编辑/继续对话与部分接受；再做结果计数、同步差异、确认/撤销边界；最后接入滚动规划。
+
+## 阶段 2：冲突解释与替代方案
+
+待实施与记录。
+
+## 阶段 3：组合操作与部分接受
+
+待实施与记录。
+
+## 阶段 4：结果自检与纠错
+
+待实施与记录。
+
+## 阶段 5：个性化滚动规划
+
+待实施与记录。

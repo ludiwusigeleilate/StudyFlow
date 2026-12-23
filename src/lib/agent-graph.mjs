@@ -62,13 +62,14 @@ export function createStudyAgentGraph(dependencies,{checkpointer=new MemorySaver
     })
     .addNode('validate_output',async state=>{
       const actions=state.parsed.actions;
-      if(actions.length){
+      const draftRevision=state.parsed.draft?.mode==='revise';
+      if(actions.length||draftRevision){
         if(state.baselineVersion&&state.baselineVersion!==await readCurrentVersion())
           return {error:'生成期间日程已经变化，请重新生成预览。',phase:'stale'};
         let proposal;
         try{proposal=await buildProposal(state.parsed,state);}
         catch(error){return correctOrFail(state,error);}
-        return {proposal:proposal??state.parsed,pendingAction:actions[0]?.type||'write',
+        return {proposal:proposal??state.parsed,pendingAction:actions[0]?.type||(draftRevision?'draft':'write'),
           baselineVersion:state.baselineVersion||await readCurrentVersion(),phase:'proposal_ready'};
       }
       return {result:state.parsed,phase:'finished'};

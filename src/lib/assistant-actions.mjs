@@ -15,12 +15,112 @@ export {buildAssistantContextSummary,describeAssistantContext} from './assistant
 const copy=value=>JSON.parse(JSON.stringify(value));
 const progressed=(state,t)=>t.locked||t.done||t.actual>0||t.checklist?.some(s=>s.done)||(state.sessions||[]).some(s=>s.taskId===t.id)||(state.focusDraft?.taskId===t.id&&state.focusDraft.status!=='idle');
 const clockMinute=value=>Number(value.slice(0,2))*60+Number(value.slice(3));
+const SCHEDULE_ACTION_TYPES=['edit_times','move_tasks','replan','update_timetable'];
+const SCHEDULE_DRAFT_KEYS=['mode','retain'];
+const BASE_SELECTOR_KEYS=['startDate','endDate','subjects','excludeSubjects','seriesId','excludeSeriesIds','excludeWeekdays','excludeIds'];
+const RETAIN_SELECTOR_KEYS=[...BASE_SELECTOR_KEYS,'ids','all'];
+const weekdayOf=date=>new Date(`${date}T12:00:00Z`).getUTCDay();
+const stringList=value=>Array.isArray(value)&&value.every(item=>typeof item==='string'&&item.trim())&&new Set(value).size===value.length;
 
-export function buildAssistantQuestion(state,request,{includeContext=true,history=[],hasImages=false}={},now=new Date()){
+function validateSelector(selector,{editing=false,retain=false,learning=null}={}){
+ if(!selector||typeof selector!=='object'||Array.isArray(selector))throw Error('任务范围需使用结构化筛选条件');
+ const allowed=retain?RETAIN_SELECTOR_KEYS:editing?[...BASE_SELECTOR_KEYS,'all']:[...BASE_SELECTOR_KEYS,'timingState'];
+ if(Object.keys(selector).some(key=>!allowed.includes(key)))throw Error('任务范围包含不支持的筛选条件');
+ if(selector.all!==undefined&&(selector.all!==true||Object.keys(selector).length!==1))throw Error('只有明确要求全部任务时才使用 all:true，且不能混用其他条件');
+ if(selector.startDate!==undefined&&(typeof selector.startDate!=='string'||!canonicalDate(selector.startDate)))throw Error('任务范围起始日期无效');
+ if(selector.endDate!==undefined&&(typeof selector.endDate!=='string'||!canonicalDate(selector.endDate)))throw Error('任务范围结束日期无效');
+ if(selector.startDate&&selector.endDate&&selector.startDate>selector.endDate)throw Error('任务范围起始日期不能晚于结束日期');
+ for(const key of ['subjects','excludeSubjects','excludeSeriesIds']){
+  if(selector[key]!==undefined&&!stringList(selector[key]))throw Error('科目或系列排除条件需为不重复的非空名称列表');
+ }
+ if(selector.subjects!==undefined&&!selector.subjects.length||selector.excludeSubjects!==undefined&&!selector.excludeSubjects.length||selector.excludeSeriesIds!==undefined&&!selector.excludeSeriesIds.length)throw Error('科目或系列条件不能为空');
+ if(learning&&selector.subjects?.some(subject=>!learning.tasks.some(task=>task.subject===subject)))throw Error('请核对所选科目');
+ if(selector.seriesId!==undefined&&(typeof selector.seriesId!=='string'||!selector.seriesId.trim()||selector.seriesId.length>100))throw Error('系列筛选条件无效');
+ if(selector.excludeWeekdays!==undefined&&(!Array.isArray(selector.excludeWeekdays)||!selector.excludeWeekdays.length||selector.excludeWeekdays.some(day=>!Number.isInteger(day)||day<0||day>6)||new Set(selector.excludeWeekdays).size!==selector.excludeWeekdays.length))throw Error('排除星期需为 0–6 的不重复整数（0 为星期日）');
+ if(selector.excludeIds!==undefined&&(!Array.isArray(selector.excludeIds)||!selector.excludeIds.length||selector.excludeIds.some(id=>!Number.isSafeInteger(id)||id<=0)||new Set(selector.excludeIds).size!==selector.excludeIds.length))throw Error('排除任务标识无效');
+ if(selector.ids!==undefined&&(!Array.isArray(selector.ids)||selector.ids.some(id=>!Number.isSafeInteger(id)||id<=0)||new Set(selector.ids).size!==selector.ids.length))throw Error('保留任务标识无效');
+ if(selector.timingState!==undefined&&selector.timingState!=='overdue')throw Error('任务范围只支持 overdue 状态筛选');
+ if(selector.timingState!==undefined&&(selector.startDate||selector.endDate))throw Error('原日期区间与全部逾期是两种选择方式');
+ if(!retain&&!Object.keys(selector).length)throw Error('请提供明确的任务范围筛选条件');
+ return selector;
+}
+
+export function selectorMatchesTask(task,selector={}){
+ if(selector.ids&&!selector.ids.includes(task.id))return false;
+ if(selector.subjects&&!selector.subjects.includes(task.subject))return false;
+ if(selector.excludeSubjects?.includes(task.subject))return false;
+ if(selector.seriesId!==undefined&&task.seriesId!==selector.seriesId)return false;
+ if(selector.excludeSeriesIds?.includes(task.seriesId))return false;
+ if(selector.excludeIds?.includes(task.id))return false;
+ if(selector.timingState!==undefined&&task.timingState!==selector.timingState)return false;
+ let dates=taskBlocks(task).length?taskBlocks(task).map(block=>block.date):[task.due];
+ dates=dates.filter(canonicalDate);
+ if(selector.startDate||selector.endDate){
+  dates=dates.filter(date=>(!selector.startDate||date>=selector.startDate)&&(!selector.endDate||date<=selector.endDate));
+  if(!dates.length)return false;
+ }
+ if(selector.excludeWeekdays?.length&&!dates.some(date=>!selector.excludeWeekdays.includes(weekdayOf(date))))return false;
+ return true;
+}
+
+function applyDraftOverlay(state,pendingDraft,retain){
+ if(!pendingDraft||pendingDraft.kind!=='schedule'||!Array.isArray(pendingDraft.changes))throw Error('当前没有可继续的安排草稿，请先提出具体调整');
+ const currentTable=state.settings?.studyTimetable||null;
+ if(pendingDraft.timetable&&!sameRecord(currentTable,pendingDraft.timetable.before))throw Error('待确认草稿与当前课表已经不一致，请重新生成预览');
+ const kept=new Map();
+ for(const change of pendingDraft.changes){
+  const current=state.tasks.find(task=>task.id===change?.id);
+  if(!current||!change.before||!change.after||!sameRecord(current,change.before))throw Error('待确认草稿与当前日程已经变化或不一致，请重新生成预览');
+  if(!retain||selectorMatchesTask(change.before,retain)||selectorMatchesTask(change.after,retain))kept.set(change.id,change);
+ }
+ const settings=pendingDraft.timetable?{...state.settings,studyTimetable:copy(pendingDraft.timetable.after)}:state.settings;
+ return {state:{...state,tasks:state.tasks.map(task=>kept.has(task.id)?copy(kept.get(task.id).after):task),settings},kept:[...kept.values()]};
+}
+
+function revisionResolutionLearning(learning,overlay){
+ const current=new Map(overlay.tasks.map(task=>[task.id,task]));
+ return {...learning,tasks:(learning.tasks||[]).map(task=>current.has(task.id)?{...task,...current.get(task.id)}:task)};
+}
+
+function revisionProposal(state,pendingDraft,parsed,overlay,result){
+ const original=new Map(state.tasks.map(task=>[task.id,task]));
+ const finalTasks=new Map(overlay.state.tasks.map(task=>[task.id,task]));
+ for(const change of result.changes||[])finalTasks.set(change.id,change.after);
+ const changes=[];
+ for(const before of state.tasks){
+  const after=finalTasks.get(before.id);
+  if(after&&!sameRecord(before,after))changes.push({id:before.id,before:copy(before),after:copy(after)});
+ }
+ const beforeTable=state.settings?.studyTimetable||null;
+ const afterTable=result.timetable?result.timetable.after:(overlay.state.settings?.studyTimetable||null);
+ const timetable=sameRecord(beforeTable,afterTable)?null:{before:copy(beforeTable),after:copy(afterTable)};
+ return copy({reply:result.reply,actions:result.actions||parsed.actions,changes,timetable,baseScheduleVersion:scheduleVersion(state),
+  baseChanges:copy(pendingDraft.changes),baseTimetable:copy(pendingDraft.timetable||null),draft:copy(parsed.draft),
+  ...(result.autoShifted?{autoShifted:true}:{})});
+}
+
+function resolveScheduleActions(parsed,learning,{tasks=null}={}){
+ return parsed.actions.map(({nearestSlot,selector,...action})=>{
+  if(nearestSlot!==undefined&&(typeof nearestSlot!=='boolean'||action.type!=='move_tasks'||parsed.actions.length!==1))throw Error('最近空档请单独使用 move_tasks');
+  if(selector===undefined)return action;
+  const editing=action.type==='edit_times';
+  if((!editing&&action.type!=='move_tasks')||action.ids!==undefined||action.dateMap!==undefined)throw Error('任务范围请使用 selector，不能同时传入 ids 或 dateMap');
+  validateSelector(selector,{editing,learning});
+  const dated=selector.startDate!==undefined||selector.endDate!==undefined;
+  if(!learning?.scope?.recordsComplete||(!dated&&selector.timingState!=='overdue'&&!(editing&&(selector.all||selector.seriesId||selector.subjects||selector.excludeSubjects||selector.excludeSeriesIds||selector.excludeIds||selector.excludeWeekdays)))||dated&&(!canonicalDate(selector.startDate||'1970-01-01')||!canonicalDate(selector.endDate||'9999-12-31')||selector.startDate&&selector.endDate&&selector.startDate>selector.endDate))throw Error('请提供有效的原任务起止范围，或只选逾期任务');
+  const source=tasks||learning.tasks;
+  const ids=source.filter(task=>task.canMove===true&&selectorMatchesTask(task,selector)&&
+   (!editing||((!selector.seriesId||selector.seriesId===task.seriesId)&&(action.mode==='set'||taskBlocks(task).length)))).map(task=>task.id);
+  if(!ids.length)throw Error('所选范围没有可移动的待办，请保留原安排');
+  return {...action,ids};
+ });
+}
+
+export function buildAssistantQuestion(state,request,{includeContext=true,history=[],hasImages=false,references=null}={},now=new Date()){
   if(typeof request!=='string'||!request.trim()||request.length>8000)throw Error('问题或文字课表需在 1–8000 字之间');
   const messages=includeContext?compactAssistantHistory(history,request.trim()):[];
   const learning=buildAssistantContext(state,request.trim(),{includeContext,history:messages,hasImages},now);
-  const question=JSON.stringify({request:request.trim(),today:localDay(now),learning,history:messages});
+  const question=JSON.stringify({request:request.trim(),today:localDay(now),learning,history:messages,...(references?{references}:{})});
   if(question.length>250000)throw Error('本次学习资料与聊天历史超过单次模型容量，完整内容没有发送。请按任务、笔记、专注记录、习惯等类别分次读取；不会用不完整内容冒充全部资料。');
   return question;
 }
@@ -37,7 +137,15 @@ export function parseAssistantAnswer(answer){
   if(result.actions.some(a=>a.type==='create_plan')&&result.actions.length!==1)throw Error('新增计划与调整已有任务需分步确认，未修改数据');
   if(result.actions.some(action=>action.type==='save_user_preference'&&Object.keys(action).some(key=>!['type','values'].includes(key))))throw Error('学习偏好工具包含未知参数');
   if(result.actions.some(action=>action.type==='save_user_preference')&&result.actions.length!==1)throw Error('学习偏好需单独预览确认');
-  return {reply:result.reply,actions:result.actions};
+  let draft;
+  if(Object.hasOwn(result,'draft')){
+   const value=result.draft;
+   if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(key=>!SCHEDULE_DRAFT_KEYS.includes(key))||value.mode!=='revise')throw Error('草稿续改格式无效：仅支持 {"mode":"revise","retain":{...}}');
+   if(result.actions.some(action=>!SCHEDULE_ACTION_TYPES.includes(action.type)))throw Error('草稿续改只适用于任务与课表安排，不能混用查询、计划或写入工具');
+   if(value.retain!==undefined){validateSelector(value.retain,{retain:true});if(!Object.keys(value.retain).length)throw Error('保留条件不能为空；保留全部草稿时请省略 retain');}
+   draft={mode:'revise',...(value.retain?{retain:copy(value.retain)}:{})};
+  }
+  return {reply:result.reply,actions:result.actions,...(draft?{draft}:{})};
 }
 
 function editTimes(task,action,working,now){
@@ -153,29 +261,23 @@ function summarizeTaskMovePreview(preview,autoShifted=false){
 }
 
 // Resolve model-selected ranges once. Confirmation replays only the exact IDs shown.
-export function previewAgentSchedule(state,parsed,learning,now=new Date()){
-  const actions=parsed.actions.map(({nearestSlot,selector,...action})=>{
-    if(nearestSlot!==undefined&&(typeof nearestSlot!=='boolean'||action.type!=='move_tasks'||parsed.actions.length!==1))throw Error('最近空档请单独使用 move_tasks');
-    if(selector===undefined)return action;
-    const editing=action.type==='edit_times';
-    if((!editing&&action.type!=='move_tasks')||action.ids!==undefined||action.dateMap!==undefined||!selector||typeof selector!=='object'||Array.isArray(selector)||
-      Object.keys(selector).some(k=>!['startDate','endDate','subjects','timingState',...(editing?['all','seriesId']:[])].includes(k)))throw Error('任务范围请使用 selector，不能同时传入 ids 或 dateMap');
-    const {startDate,endDate,subjects,timingState}=selector;
-    const dated=startDate!==undefined||endDate!==undefined;
-    if(editing&&(selector.all!==undefined&&(selector.all!==true||Object.keys(selector).length!==1)||
-      selector.seriesId!==undefined&&(typeof selector.seriesId!=='string'||!selector.seriesId.trim())))throw Error('请选择明确的任务范围');
-    if(dated&&timingState!==undefined)throw Error('原日期区间与全部逾期是两种选择方式。区间内未完成请去掉 timingState，若只要其中逾期项请明确选取对应 ids。');
-    if(!learning?.scope?.recordsComplete||(!dated&&timingState!=='overdue'&&!(editing&&(selector.all||selector.seriesId||subjects)))||dated&&(!canonicalDate(startDate)||!canonicalDate(endDate)||startDate>endDate)||
-      timingState!==undefined&&timingState!=='overdue')throw Error('请提供有效的原任务起止范围，或只选逾期任务');
-    if(subjects!==undefined&&(!Array.isArray(subjects)||!subjects.length||subjects.some(s=>typeof s!=='string'||!s.trim()||!learning.tasks.some(t=>t.subject===s))))throw Error('请核对所选科目');
-    const ids=learning.tasks.filter(t=>t.canMove===true&&
-      (!editing||((!selector.seriesId||selector.seriesId===t.seriesId)&&(action.mode==='set'||taskBlocks(t).length)))&&(!subjects||subjects.includes(t.subject))&&matchesTask(t,selector)).map(t=>t.id);
-    if(!ids.length)throw Error('所选范围没有可移动的待办，请保留原安排');
-    return {...action,ids};
-  });
+export function previewAgentSchedule(state,parsed,learning,now=new Date(),options={}){
+  const normalized=parseAssistantAnswer(JSON.stringify(parsed));
+  if(normalized.draft?.mode==='revise'){
+    const pending=options.pendingDraft;
+    if(!pending||pending.kind!=='schedule')throw Error('当前没有可继续的安排草稿，不能按草稿续改；请先提出具体调整，或说明要新建的内容');
+    if(normalized.actions.some(action=>action.nearestSlot!==undefined))throw Error('从草稿续改时请使用明确的目标日期；需要重新寻找最近空档时请先说明新的完整调整');
+    const overlay=applyDraftOverlay(state,pending,normalized.draft.retain);
+    const scope=revisionResolutionLearning(learning,overlay.state);
+    const actions=resolveScheduleActions(normalized,scope,{tasks:scope.tasks});
+    if(actions.some(item=>item.ids?.some(id=>!scope.tasks.some(task=>task.id===id))))throw Error('任务不在当前草稿或本轮资料范围');
+    const result=previewAssistantActions(overlay.state,{reply:normalized.reply,actions},now);
+    return revisionProposal(state,pending,normalized,overlay,result);
+  }
+  const actions=resolveScheduleActions(normalized,learning);
   if(actions.some(item=>item.ids?.some(id=>!learning.tasks.some(task=>task.id===id))))throw Error('任务不在本轮资料范围');
-  const allowSearch=parsed.actions[0]?.nearestSlot===true||learning.scope?.nearestMove===true&&actions[0]?.ids?.length>1;
-  const preview=previewAssistantActionsInNearestSlots(state,{...parsed,actions},now,{allowSearch});
+  const allowSearch=normalized.actions[0]?.nearestSlot===true||learning.scope?.nearestMove===true&&actions[0]?.ids?.length>1;
+  const preview=previewAssistantActionsInNearestSlots(state,{reply:normalized.reply,actions},now,{allowSearch});
   if(actions.length&&actions.every(a=>a.type==='edit_times'))preview.reply=preview.changes.length
     ?'将调整 '+preview.changes.length+' 项任务的时段，日期不变。请核对清单，确认后才会保存。'
     :'所选任务的时段无需调整。';
@@ -254,8 +356,19 @@ export function completeExplicitTaskSelection(state,response,request='',history=
   return {...parsed,reply,actions:[{...action,ids:expected,dateMap}]};
 }
 
+// Schedule drafts may carry an unconfirmed overlay (baseChanges). Recompute
+// against the latest original data so confirmation still compares to the
+// committed snapshot, never to the previous preview.
+export function revalidateAssistantProposal(state,proposal,now=new Date()){
+  if(!Object.hasOwn(proposal,'baseChanges'))return previewAssistantActions(state,{reply:proposal.reply,actions:proposal.actions},now);
+  const pendingDraft={kind:'schedule',changes:proposal.baseChanges,timetable:proposal.baseTimetable||null};
+  const overlay=applyDraftOverlay(state,pendingDraft,proposal.draft?.retain);
+  const result=previewAssistantActions(overlay.state,{reply:proposal.reply,actions:proposal.actions||[]},now);
+  return revisionProposal(state,pendingDraft,{reply:proposal.reply,actions:proposal.actions||[],draft:proposal.draft},overlay,result);
+}
+
 export function applyAssistantActions(state,proposal,now=new Date()){
-  let fresh;try{fresh=previewAssistantActions(state,{reply:proposal.reply,actions:proposal.actions},now);}catch{throw Error('任务、课表或可用时间已经变化，请重新查看预览');}
+  let fresh;try{fresh=revalidateAssistantProposal(state,proposal,now);}catch{throw Error('任务、课表或可用时间已经变化，请重新查看预览');}
   const {autoShifted,...expected}=proposal;
   if(!sameRecord(fresh,expected))throw Error('任务、课表或可用时间已经变化，请重新查看预览');
   if(fresh.preferences)return {settings:patchPreferences(state.settings,fresh.preferences.after)};

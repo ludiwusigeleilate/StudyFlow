@@ -24,7 +24,7 @@ import {getSubjects} from '../lib/subjects.mjs';
 import {subjectsInLearningRequest} from '../lib/learning-profile.mjs';
 import {shiftDay} from '../lib/planner.mjs';
 import {prepareNoteImage} from '../lib/note-images.mjs';
-import {buildAssistantQuestion,describeAssistantContext,parseAssistantAnswer,previewAssistantActions,previewAgentSchedule} from '../lib/assistant-actions.mjs';
+import {buildAssistantQuestion,describeAssistantContext,parseAssistantAnswer,previewAssistantActions,previewAgentSchedule,revalidateAssistantProposal} from '../lib/assistant-actions.mjs';
 import {taskRemainingMinutes} from '../lib/task-progress.mjs';
 import {documentText} from '../lib/study-document.mjs';
 const props=defineProps({state:{type:Object,required:true},desktop:{type:Boolean,default:false},workspaceKey:{type:Number,default:0},agentWorkspaceId:{type:String,default:'guest'},canUndo:Boolean,canUndoPlan:Boolean,entry:Object,active:{type:Boolean,default:true}});
@@ -47,6 +47,7 @@ const question=ref(''),images=ref([]),preparingImages=ref(false),applying=ref(fa
 const draft=shallowRef(null);let request=0,alive=true;
 const planDraft=shallowRef(null),toolDraft=shallowRef(null),phase=ref(''),composer=ref(null),pendingEntry=ref(null);
 const chatLog=ref(null),retryTurn=shallowRef(null),reviseDraft=ref(false);
+const conversationRefs=shallowRef({lastQuery:null,lastExecuted:null});
 const MAX_VISIBLE_AGENT_MESSAGES=60;
 function appendMessage(message){messages.value.push(message);if(messages.value.length>MAX_VISIBLE_AGENT_MESSAGES)messages.value.splice(0,messages.value.length-MAX_VISIBLE_AGENT_MESSAGES);return message;}
 let agentGraph=null,agentGraphWorkspace='',graphTurnRuntime=null;
@@ -123,7 +124,7 @@ watch([question,composer],()=>{
 function prepare(prompt){if(busy.value)return;reviseDraft.value=false;retryTurn.value=null;question.value=prompt;nextTick(()=>composer.value?.focus());}
 function revise(){reviseDraft.value=true;nextTick(()=>composer.value?.focus());}
 function revisePreview(){previewOpen.value=false;revise();}
-function startTopic(){invalidate();messages.value=[];images.value=[];noteDraft.value=null;question.value='';error.value='';nextTick(()=>composer.value?.focus());}
+function startTopic(){invalidate();messages.value=[];images.value=[];noteDraft.value=null;question.value='';error.value='';conversationRefs.value={lastQuery:null,lastExecuted:null};nextTick(()=>composer.value?.focus());}
 watch([()=>props.active,()=>messages.value.length,activeDraft,noteDraft,moveEdit,retryTurn],()=>{if(chatLog.value)chatLog.value.scrollTop=chatLog.value.scrollHeight;},{flush:'post'});
 watch(()=>props.entry,entry=>{if(!entry?.prompt)return;if(busy.value)pendingEntry.value=entry;else prepare(entry.prompt);});
 const busy=computed(()=>loading.value||applying.value||preparingImages.value);
@@ -143,7 +144,40 @@ function pendingDraftContext(pending){
   const taskSummary=task=>({id:task.id,title:task.title,category:task.category||taskCategoryLabel(task),subject:task.subject,due:task.due,minutes:task.minutes,start:task.start||'',end:task.end||'',status:task.status||'pending'});
   if(planDraft.value===pending)return {kind:'plan',original:pending.original,goal:pending.input.goal,startDate:pending.input.startDate,endDate:pending.input.endDate,summary:pending.preview.summary,tasks:pending.preview.created.map(taskSummary)};
   if(toolDraft.value===pending)return {kind:'tool',name:pending.proposal.request.name,args:pending.proposal.request.args,changes:(pending.proposal.changes||[]).map(change=>({id:change.id,title:change.after?.title||change.before?.title,before:change.before&&taskSummary(change.before),after:change.after&&taskSummary(change.after)}))};
-  return {kind:'schedule',actions:pending.proposal.actions,changes:(pending.proposal.changes||[]).map(change=>({id:change.id,title:change.before?.title,before:{due:change.before?.due,start:change.before?.start,end:change.before?.end,minutes:change.before?.minutes},after:{due:change.after?.due,start:change.after?.start,end:change.after?.end,minutes:change.after?.minutes}}))};
+  return {kind:'schedule',actions:pending.proposal.actions,changes:(pending.proposal.changes||[]).map(change=>({id:change.id,title:change.before?.title,subject:change.before?.subject||change.after?.subject,before:{due:change.before?.due,start:change.before?.start||'',end:change.before?.end||'',minutes:change.before?.minutes},after:{due:change.after?.due,start:change.after?.start||'',end:change.after?.end||'',minutes:change.after?.minutes}})),...(pending.proposal.timetable?{timetable:{before:pending.proposal.timetable.before,after:pending.proposal.timetable.after}}:{})};
+}
+function internalPendingDraft(pending){
+  if(!pending)return null;
+  if(planDraft.value===pending)return {kind:'plan',goal:pending.input.goal,startDate:pending.input.startDate,endDate:pending.input.endDate,tasks:pending.preview.created};
+  if(toolDraft.value===pending)return {kind:'tool',name:pending.proposal.request.name,args:pending.proposal.request.args,changes:pending.proposal.changes||[]};
+  return {kind:'schedule',actions:pending.proposal.actions||[],changes:pending.proposal.changes||[],timetable:pending.proposal.timetable||null};
+}
+function queryReference(results,requestText){
+  const slim=item=>item&&typeof item==='object'?Object.fromEntries(['id','taskId','title','subject','due','start','end','minutes','date','timingState','status','done'].filter(key=>item[key]!==undefined).map(key=>[key,item[key]])):item;
+  const tools=results.map(result=>{
+    const base={tool:result.tool,args:result.args||{},ok:result.ok===true};
+    if(!result.ok)return {...base,error:String(result.error||'').slice(0,300)};
+    const data=result.data||{};
+    if(Array.isArray(data.items))return {...base,matchedCount:data.matchedCount??data.items.length,items:data.items.slice(0,200).map(slim)};
+    if(Array.isArray(data.tasks))return {...base,matchedCount:data.matchedCount??data.tasks.length,items:data.tasks.slice(0,200).map(slim)};
+    if(Array.isArray(data.events))return {...base,events:data.events.slice(0,100).map(slim)};
+    if(Array.isArray(data.windows))return {...base,windows:data.windows.slice(0,30)};
+    if(Array.isArray(data.days))return {...base,days:data.days.slice(0,14).map(day=>({date:day.date,remaining:day.remaining,enabled:day.enabled}))};
+    if(Array.isArray(data.items))return {...base,items:data.items.slice(0,100).map(slim)};
+    return {...base,...(data.recentStudy?{summary:data.recentStudy}:{}),...(Array.isArray(data.assignments)?{assignments:data.assignments.slice(0,50).map(slim)}:{})};
+  });
+  return {request:requestText.slice(0,500),tools};
+}
+function executedReference(proposal,kind){
+  const changes=(proposal.changes||[]).map(change=>({id:change.id,title:change.after?.title||change.before?.title,before:change.before&&{due:change.before.due,start:change.before.start||'',end:change.before.end||'',minutes:change.before.minutes},after:change.after&&{due:change.after.due,start:change.after.start||'',end:change.after.end||'',minutes:change.after.minutes}}));
+  return {kind,changes,...(proposal.timetable?{timetableChanged:true}:{}),...(proposal.request?{tool:proposal.request.name}:{})};
+}
+function modelReferences(pending){
+  const references={};
+  if(pending)references.pendingDraft=pendingDraftContext(pending);
+  if(conversationRefs.value.lastQuery)references.lastQuery=conversationRefs.value.lastQuery;
+  if(conversationRefs.value.lastExecuted)references.lastExecuted=conversationRefs.value.lastExecuted;
+  return Object.keys(references).length?references:null;
 }
 function chooseSkill(skill,example=false){prepare(example?skillExample(skill.id,today.value):`/${skill.command} `);}
 const toolFieldLabels={title:'任务名称',subject:'科目',minutes:'预计分钟',priority:'优先级',due:'安排日期',start:'开始时间',end:'结束时间',description:'任务说明',deadline:'截止日期',dependsOn:'前置任务',remainingMinutes:'剩余分钟',completionCriteria:'完成标准',done:'完成状态',status:'任务状态',scheduleBlocks:'分段学习安排'};
@@ -171,21 +205,23 @@ function checkpointStorage(workspaceId){
 function prepareAgentProposal(parsed,turn){
   const action=parsed.actions[0],state=props.state;
   if(parsed.actions.some(item=>!agentToolForAction(item)))throw Error('请使用已注册工具和对应的动作格式');
-  if(action.type==='tool'){
+  if(action?.type==='tool'){
     if(action.tool==='organize_notes'){
       if(Object.keys(action.args||{}).length)throw Error('整理笔记的参数应为空对象');
     }else{
       validateWriteToolScope(action,turn.learning);
       turn.preview=previewWriteTool(state,{name:action.tool,args:action.args,requestId:crypto.randomUUID(),idempotencyKey:crypto.randomUUID(),workspaceId:String(props.workspaceKey)},{workspaceId:String(props.workspaceKey)});
     }
-  }else if(action.type==='create_plan'){
+  }else if(action?.type==='create_plan'){
     agentPlanInput(action,state,new Date(),turn.prompt);
   }else{
     const timetable=parsed.actions.find(item=>item.type==='update_timetable');
     if(timetable&&/单\s*双周|仅单周|仅双周|每逢[单双]周|[单双]周(?:上课|有课)|隔周/.test(turn.prompt)&&!timetable.windows?.some(w=>['odd','even'].includes(w.weekPattern)))throw Error('请核对单双周课程、第一周周一和学期结束日期');
-    const preview=previewAgentSchedule(state,parsed,turn.learning);
+    const preview=previewAgentSchedule(state,parsed,turn.learning,new Date(),{pendingDraft:turn.pendingDraft});
     turn.preview=freeze(preview);
-    return {reply:preview.reply,actions:preview.actions};
+    // Draft revisions need their overlay metadata in the checkpoint so a
+    // restart can still recompute the complete diff against original data.
+    return parsed.draft?.mode==='revise'?preview:{reply:preview.reply,actions:preview.actions};
   }
   return parsed;
 }
@@ -253,7 +289,7 @@ async function restorePendingApproval(){
       restoredWorkspace=workspaceId;return;
     }
     const action=proposal.actions?.find(item=>item.type!=='query');
-    if(!action){await graph.clear(entry.threadId);restoredWorkspace=workspaceId;return;}
+    if(!action&&!(proposal.draft?.mode==='revise'&&Array.isArray(proposal.baseChanges))){await graph.clear(entry.threadId);restoredWorkspace=workspaceId;return;}
     const message={role:'ai',service:'已恢复待确认操作',content:proposal.reply||'已恢复上次中断的操作，请核对预览后决定。',question:'上次中断的待确认操作',actionStatus:'尚未应用'};
     if(action.type==='create_plan'&&proposal.planAnswer){
       if(entry.profileVersion!==profileVersion(props.state.settings?.learningProfile)){
@@ -270,7 +306,7 @@ async function restorePendingApproval(){
       const toolProposal=previewWriteTool(props.state,{name:action.tool,args:action.args||{},requestId:crypto.randomUUID(),idempotencyKey:crypto.randomUUID(),workspaceId:String(props.workspaceKey)},{workspaceId:String(props.workspaceKey)});
       toolDraft.value={proposal:toolProposal,scope:props.workspaceKey,threadId:entry.threadId,message,skill:null};
     }else{
-      const fresh=freeze(previewAssistantActions(props.state,proposal,new Date()));
+      const fresh=freeze(revalidateAssistantProposal(props.state,proposal,new Date()));
       if(!fresh.changes.length&&!fresh.timetable&&!fresh.preferences){await graph.clear(entry.threadId);restoredWorkspace=workspaceId;return;}
       draft.value={proposal:fresh,scope:props.workspaceKey,threadId:entry.threadId,message,skill:null};
     }
@@ -333,14 +369,14 @@ function recalculateMove(edit=moveEdit.value){
   }catch(e){error.value=e.message;return false;}
 }
 function freeze(value){if(value&&typeof value==='object'){Object.values(value).forEach(freeze);Object.freeze(value);}return value;}
-watch(()=>props.workspaceKey,()=>{pendingEntry.value=null;invalidate();messages.value=[];images.value=[];noteDraft.value=null;question.value='';});
-watch(()=>props.agentWorkspaceId,()=>{pendingEntry.value=null;invalidate();messages.value=[];images.value=[];noteDraft.value=null;question.value='';agentGraph=null;agentGraphWorkspace='';restoredWorkspace='';nextTick(()=>restorePendingApproval());});
+watch(()=>props.workspaceKey,()=>{pendingEntry.value=null;invalidate();messages.value=[];images.value=[];noteDraft.value=null;question.value='';conversationRefs.value={lastQuery:null,lastExecuted:null};});
+watch(()=>props.agentWorkspaceId,()=>{pendingEntry.value=null;invalidate();messages.value=[];images.value=[];noteDraft.value=null;question.value='';conversationRefs.value={lastQuery:null,lastExecuted:null};agentGraph=null;agentGraphWorkspace='';restoredWorkspace='';nextTick(()=>restorePendingApproval());});
 watch(()=>props.state.settings,settings=>{webSearch.value=settings?.agentWebSearch!==false;},{deep:true});
 watch(()=>props.state,()=>{
   if(!draft.value||committed.value)return;
   try{
     const {autoShifted,...expected}=draft.value.proposal;
-    const fresh=previewAssistantActions(props.state,expected);
+    const fresh=revalidateAssistantProposal(props.state,expected);
     if(JSON.stringify(fresh)===JSON.stringify(expected))return;
   }catch{}
   invalidate('任务、课表或可用时间已经变化，请重新提问查看预览');
@@ -395,7 +431,7 @@ async function ask(text=question.value,retry=null){
   const history=consent?(retry?.history||assistantHistory()):[],attachments=images.value.slice(),hasImages=attachments.length>0;
   let payload,questionData;
   try{
-    questionData=JSON.parse(buildAssistantQuestion(props.state,scopedRequest,{includeContext:consent,history,hasImages}));
+    questionData=JSON.parse(buildAssistantQuestion(props.state,scopedRequest,{includeContext:consent,history,hasImages,references:modelReferences(prior)}));
     if(prior)questionData.pendingDraft=pendingDraftContext(prior);
     payload={provider:selectedProvider,purpose:'assistant',answerTemplate:'auto',includeContext:consent,
       actionRequest:true,
@@ -415,7 +451,7 @@ async function ask(text=question.value,retry=null){
     const graph=await getStudyAgentGraph();
     if(!currentRequest())return;
     graph.setQueryResults(requestId,results);
-    const turn={id:requestId,payload,askModel,current:currentRequest,learning:questionData.learning,prompt:scopedRequest};
+    const turn={id:requestId,payload,askModel,current:currentRequest,learning:questionData.learning,prompt:scopedRequest,pendingDraft:internalPendingDraft(prior)};
     graphTurnRuntime=turn;
     const graphResult=await graph.invoke({runId:requestId,request:scopedRequest,history:questionData.history,skill:skill?.id||'',baselineVersion:scheduleVersion(props.state),profileVersion:profileVersion(props.state.settings?.learningProfile),...(parsed?{parsed}: {})},graph.configFor(requestId));
     if(!currentRequest()){await graph.clear(requestId);return;}
@@ -424,6 +460,7 @@ async function ask(text=question.value,retry=null){
     results=graph.getQueryResults(requestId);
     if(!parsed)throw Error('智能体没有返回可识别的处理结果，请重试');
     if(results.length)emit('tool-runs',results.map(result=>({name:result.tool,status:result.ok?'success':'failed'})));
+    if(results.length)conversationRefs.value={...conversationRefs.value,lastQuery:queryReference(results,scopedRequest)};
     const toolAction=parsed.actions.find(action=>action.type==='tool');
     if(toolAction?.tool==='organize_notes'){
       if(parsed.actions.length!==1||Object.keys(toolAction.args||{}).length)throw Error('资料整理能力参数无效，请重新发送需求。');
@@ -491,15 +528,19 @@ async function ask(text=question.value,retry=null){
       planDraft.value={input,answer:planned.answer,preview,scope,token,threadId:requestId,message,skill,basis:planDisplayBasis(prepared),profileBaseline,original:prior&&revising?prior.original:prompt,baseScheduleVersion,plannedAt:Date.now()};
       message.actionStatus='计划已生成，等待确认';question.value='';images.value=[];return;
     }
-    if(parsed.actions.length){
+    const draftRevision=parsed.draft?.mode==='revise';
+    if(parsed.actions.length||draftRevision){
       message.actionStatus='尚未应用';
       const proposal=turn.preview;
-      if(!proposal.changes.length&&!proposal.timetable&&!proposal.preferences){await graph.clear(requestId);message.actionStatus='无需调整';resultMessage.value='当前安排已符合这次建议，无需修改。';return;}
+      if(!proposal.changes.length&&!proposal.timetable&&!proposal.preferences){
+        if(draftRevision)clearDrafts('已按新预览恢复');
+        await graph.clear(requestId);message.actionStatus='无需调整';resultMessage.value='当前安排已符合这次建议，无需修改。';return;
+      }
       clearDrafts('已被新预览替换');
       draft.value={proposal,scope,token,threadId:requestId,message,skill,original:prior&&revising?prior.original:prompt};
     }
     question.value='';
-    if(parsed.actions.length||(routed.skill?.id!=='timetable'&&JSON.parse(payload.question).learning?.scope.kind!=='timetable'))images.value=[];
+    if(parsed.actions.length||draftRevision||(routed.skill?.id!=='timetable'&&JSON.parse(payload.question).learning?.scope.kind!=='timetable'))images.value=[];
     if(![draft.value,planDraft.value,toolDraft.value].some(item=>item?.threadId===requestId))await graph.clear(requestId);
   }catch(e){if(![draft.value,planDraft.value,toolDraft.value].some(item=>item?.threadId===requestId))agentGraph?.clear(requestId).catch(()=>{});if(currentRequest()){
     error.value=e.message;
@@ -568,7 +609,7 @@ async function confirmPlan(){
    expected:pending.preview.created.map(({id,...task})=>task),isCurrent:current,onCommit:()=>{committed.value=true;},done:resolve}));
   const result=await runConfirmedAgentWrite(pending,apply);
   if(result?.error)throw Error(result.error);
-  if(current()){pending.message.actionStatus='已确认创建任务';planDraft.value=null;resultMessage.value=result?.message||'已确认创建任务。';}
+  if(current()){pending.message.actionStatus='已确认创建任务';planDraft.value=null;resultMessage.value=result?.message||'已确认创建任务。';conversationRefs.value={lastQuery:null,lastExecuted:{kind:'plan',startDate:pending.input.startDate,endDate:pending.input.endDate,tasks:pending.preview.created.map(task=>({id:task.id,title:task.title,subject:task.subject,due:task.due,start:task.start||'',minutes:task.minutes}))}};}
  }
  catch(e){if(current())error.value=e.message;}
  finally{applying.value=false;committed.value=false;}
@@ -580,7 +621,7 @@ async function confirmTool(){
  try{
   const result=await runConfirmedAgentWrite(pending,()=>new Promise(resolve=>emit('apply-tool',{...pending,isCurrent:current,done:resolve})));
   if(result?.error)throw Error(result.error);
-  if(current()){pending.message.actionStatus='工具已执行';toolDraft.value=null;resultMessage.value=result.message||'工具操作已完成。';}
+  if(current()){pending.message.actionStatus='工具已执行';toolDraft.value=null;resultMessage.value=result.message||'工具操作已完成。';conversationRefs.value={lastQuery:null,lastExecuted:{...executedReference(pending.proposal,'tool'),...(pending.proposal.focusAction?{focus:pending.proposal.focusAction}:{})}};}
  }catch(e){if(current())error.value=e.message;}
  finally{applying.value=false;}
 }
@@ -593,12 +634,13 @@ async function confirmActions(){
     const result=await runConfirmedAgentWrite(pending,()=>new Promise(resolve=>emit('apply-actions',{proposal:pending.proposal,scope:pending.scope,isCurrent:currentRequest,
       onCommit:()=>{committed.value=true;},done:resolve})));
     if(result?.error)throw Error(result.error);
-    if(currentRequest()){pending.message.actionStatus='已确认应用';draft.value=null;resultMessage.value=result.message||'已应用调整，可撤销上次助手调整。';}
+    if(currentRequest()){pending.message.actionStatus='已确认应用';draft.value=null;resultMessage.value=result.message||'已应用调整，可撤销上次助手调整。';conversationRefs.value={lastQuery:null,lastExecuted:executedReference(pending.proposal,'schedule')};}
   }catch(e){if(currentRequest())error.value=e.message;}
   finally{applying.value=false;committed.value=false;}
 }
 function undoActions(){
   resultMessage.value='';
+  conversationRefs.value={lastQuery:null,lastExecuted:null};
   const message=messages.value.findLast(m=>m.actionStatus==='已确认应用');
   if(message)message.actionStatus='已请求撤销，请以当前学习资料为准';
   emit('undo-actions');
