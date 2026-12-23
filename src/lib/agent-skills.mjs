@@ -2,7 +2,7 @@ import {localDay,shiftDay} from './planner.mjs';
 import {agentDate,agentMinutes,agentNumber,dateWord,durationWord,numberWord} from './agent-language.mjs';
 export const AGENT_SKILLS=Object.freeze([
  {id:'plan',command:'规划',title:'制定复习计划',icon:'plan',hint:'结合目标、课表与空闲时间',prefix:'请结合本次对话、我的学习档案、课表和可用时间生成复习计划。能沿用已有信息或采用合理假设时直接给可调整预览；只追问缺少且无法推断的关键条件。'},
- {id:'reschedule',command:'改期',title:'调整学习安排',icon:'calendar',hint:'改期、延期与局部重排',prefix:'请结合当前对话已说明的日期和任务调整学习安排，复用已经确认的条件，直接生成预览；只追问无法安全判断的关键对象。'},
+ {id:'reschedule',command:'改期',title:'调整学习安排',icon:'calendar',hint:'改期、批量改时间或取消定时',prefix:'请结合当前对话已说明的日期和任务调整学习安排，复用已经确认的条件，直接生成预览；只追问无法安全判断的关键对象。'},
  {id:'timetable',command:'课表',title:'导入课表',icon:'calendar',hint:'粘贴文字或添加课表截图',prefix:'请核对我提供的课表并预览固定占用。优先复用当前对话已有的日期、时间和周次；只对确实看不清、会影响课表正确性的字段集中追问。'},
  {id:'organize-notes',command:'整理',title:'整理错题与笔记',icon:'notes',hint:'粘贴题目或上传图片，按格式归档',prefix:'请把我提供的错题或学习内容整理成可直接保存的笔记。先判断属于错题复盘还是知识笔记，按“题目与条件／我的错误／正确思路／关键结论／下次检查”或“核心概念／知识要点／例子与应用／复习检查”输出。严格保留原文中的数学符号、上下标、正负号、括号、分数、积分、求和、矩阵和 LaTeX 公式，不要猜测或改写公式；图片中无法辨认的符号必须标记“[公式待核对]”，同时保留可辨认的原始片段。公式用独立代码块原样呈现，确保保存时不会丢失上下标或转义符。只整理用户提供的内容，不补造题目、条件或答案。'},
  {id:'review',command:'复盘',title:'复盘学习进度',icon:'stats',hint:'分析偏差，找到下一步',prefix:'请结合我的学习记录进行复盘，区分已读取和缺失的资料。'},
@@ -38,8 +38,8 @@ export function dailyTaskRequest(value,today=localDay()){
  return {title,due,repeat:'daily',count,...(minutes>=5&&minutes<=600?{minutes}:{})};
 }
 const allowedTools={
- plan:['create_plan'],reschedule:['move_tasks','replan'],timetable:['update_timetable','replan','move_tasks'],
- task:['create_task','update_task','update_task_status','create_reminder'],focus:['start_study_session','finish_study_session'],
+ plan:['create_plan'],reschedule:['edit_times','move_tasks','replan'],timetable:['update_timetable','replan','move_tasks'],
+ task:['edit_times','create_task','update_task','update_task_status','create_reminder'],focus:['start_study_session','finish_study_session'],
  preference:['save_user_preference'],review:[],check:[],'organize-notes':[],
 };
 export function skillAcceptsAction(skill,action){

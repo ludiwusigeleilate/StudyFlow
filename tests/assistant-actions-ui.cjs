@@ -16,10 +16,12 @@ const server=http.createServer((req,res)=>{
    window.__ui.freeConfigured=true;
    const initial=window.__ui.get();initial.page='home';initial.theme=${JSON.stringify(mobile?'dark':'light')};if(!assistantHadStored){initial.tasks=initial.tasks.filter(t=>t.id===1);initial.settings.dailyBudget=240;}
    const date=n=>{const d=new Date();d.setDate(d.getDate()+n);return d.toLocaleDateString('sv-SE');};
-   if(!assistantHadStored){initial.tasks[0].due=date(1);initial.examDate=date(30);}localStorage.setItem('studyflow-ui-fixture',JSON.stringify(initial));
+   if(!assistantHadStored){initial.tasks[0].due=date(1);
+     for(const id of [301,302])initial.tasks.push({id,title:'每日阅读',subject:'英语',due:date(id-290),minutes:30,priority:'中',start:'19:00',end:'19:30',done:false,actual:0,seriesId:'read-daily'});
+     initial.examDate=date(30);}localStorage.setItem('studyflow-ui-fixture',JSON.stringify(initial));
    window.studyflowDesktop.loadData=async()=>({ok:true,data:initial,workspaceId:'ui-account'});
    ${mobile?"window.studyflowDesktop.platform='mobile';":''}
-   window.__ui.calls=0;window.studyflowDesktop.askAI=async input=>{window.__ui.aiInput=input;window.__ui.calls++;return await new Promise(resolve=>window.__ui.resolveAnswer=resolve);};
+   window.__ui.calls=0;window.studyflowDesktop.askAI=async input=>{window.__ui.aiInput=input;window.__ui.calls++;return await new Promise(resolve=>window.__ui.resolveAnswer=answer=>{delete window.__ui.resolveAnswer;resolve(answer)});};
    window.studyflowDesktop.workspaceCheckpoint=async()=>{if(window.__ui.checkpointFail)return {ok:false,error:'fixture checkpoint failure'};if(window.__ui.holdCheckpoint)await new Promise(resolve=>window.__ui.resolveCheckpoint=resolve);return {ok:true};};
   `});
   const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
@@ -29,7 +31,7 @@ const server=http.createServer((req,res)=>{
   const dates=await page.evaluate(()=>{const date=n=>{const d=new Date();d.setDate(d.getDate()+n);return d.toLocaleDateString('sv-SE');};return [date(1),date(4),date(5)];});
   const move={reply:'把链表任务移到所选日期；请确认下方预览。',actions:[{type:'move_tasks',ids:[1],date:dates[1]}]};
   const ask=async(text='请调整链表任务日期')=>{await page.getByLabel('学习问题',{exact:true}).fill(text);await page.getByRole('button',{name:'发送',exact:true}).click();};
-  const resolve=answer=>page.evaluate(answer=>window.__ui.resolveAnswer({ok:true,answer:typeof answer==='string'?answer:JSON.stringify(answer)}),answer);
+  const resolve=async answer=>{await page.waitForFunction(()=>typeof window.__ui.resolveAnswer==='function',null,{timeout:5000});return page.evaluate(answer=>window.__ui.resolveAnswer({ok:true,answer:typeof answer==='string'?answer:JSON.stringify(answer)}),answer);};
   const task=()=>page.evaluate(()=>window.__ui.get().tasks.find(t=>t.id===1));
   const preview=page.getByRole('region',{name:'助手调整预览'}),confirm=page.getByRole('button',{name:'确认应用调整',exact:true});
   await ask();await resolve(move);await preview.waitFor();assert.equal((await task()).due,dates[0],'preview never writes');
@@ -46,6 +48,22 @@ const server=http.createServer((req,res)=>{
   await page.waitForFunction(date=>window.__ui.get().tasks.find(t=>t.id===1).due===date,dates[1]);
   await page.getByRole('button',{name:'撤销上次助手调整',exact:true}).click();
   await page.waitForFunction(date=>window.__ui.get().tasks.find(t=>t.id===1).due===date,dates[0]);
+  await ask('把每天阅读的固定起止时间都清空，日期不变');
+  await resolve({reply:'预览',actions:[{type:'edit_times',mode:'clear',selector:{seriesId:'read-daily'}}]});
+  await preview.waitFor({timeout:5000});
+  assert.equal(await preview.locator('.assistant-change').count(),2);
+  assert.match(await preview.innerText(),/未固定时段/);
+  await page.getByRole('button',{name:'补充条件',exact:true}).click();
+  await ask('改成这两项都晚半小时');
+  await resolve({reply:'预览',actions:[{type:'edit_times',mode:'shift',offsetMinutes:30,ids:[301,302]}]});
+  await preview.getByText(/调整后：.*19:30/).first().waitFor({timeout:5000});
+  const prior=await page.evaluate(()=>JSON.parse(window.__ui.aiInput.question).pendingDraft);
+  assert.deepEqual(prior.actions[0].ids,[301,302]);
+  assert.equal(prior.actions[0].mode,'clear');
+  await confirm.click();
+  await page.waitForFunction(()=>window.__ui.get().tasks.filter(t=>t.id>=301&&t.start==='19:30').length===2);
+  await page.getByRole('button',{name:'撤销上次助手调整',exact:true}).click();
+  await page.waitForFunction(()=>window.__ui.get().tasks.filter(t=>t.id>=301&&t.start==='19:00').length===2);
   // Failed checkpoints retain a retryable preview; no data change.
   await ask();await resolve(move);await preview.waitFor();await page.evaluate(()=>window.__ui.checkpointFail=true);await confirm.click();
   await page.getByRole('alert').filter({hasText:'备份'}).waitFor();assert.equal((await task()).due,dates[0]);
@@ -67,7 +85,7 @@ const server=http.createServer((req,res)=>{
   await ask();await page.getByRole('button',{name:'停止',exact:true}).click();await resolve(move);assert.equal(await preview.count(),0);
   // Knowledge questions carry the full opted-in learning context; changes still require confirmation.
   await ask('解释二叉树的遍历');
-  const knowledgeContext=JSON.parse(await page.evaluate(()=>window.__ui.aiInput.question));assert.equal(knowledgeContext.learning.scope.kind,'all');assert.equal(knowledgeContext.learning.notes.length,2);assert.equal(knowledgeContext.learning.tasks.length,1);
+  const knowledgeContext=JSON.parse(await page.evaluate(()=>window.__ui.aiInput.question));assert.equal(knowledgeContext.learning.scope.kind,'all');assert.equal(knowledgeContext.learning.notes.length,2);assert.equal(knowledgeContext.learning.tasks.length,3);
   await resolve({...move,actions:[{type:'move_tasks',ids:[1],date:dates[2]}]});await preview.waitFor();assert.equal((await task()).due,dates[1],'an unsolicited but valid change remains preview-only');await page.getByRole('button',{name:'取消调整',exact:true}).click();assert.equal((await task()).due,dates[1]);
   await page.getByRole('button',{name:'新话题',exact:true}).click();
   await ask('结合我的笔记解释考研错题');await resolve({reply:'你的私人笔记写着 PRIVATE_NOTE_EXCERPT',actions:[]});

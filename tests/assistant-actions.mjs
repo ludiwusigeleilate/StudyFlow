@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {buildAssistantQuestion,buildAssistantContextSummary,parseAssistantAnswer,previewAssistantActions,applyAssistantActions,undoAssistantActions} from '../src/lib/assistant-actions.mjs';
+import {previewAgentSchedule,buildAssistantQuestion,buildAssistantContextSummary,parseAssistantAnswer,previewAssistantActions,applyAssistantActions,undoAssistantActions} from '../src/lib/assistant-actions.mjs';
 import {initialState} from '../src/lib/initial-state.mjs';
 import {validateGrowthSnapshot} from '../src/lib/growth-contract.mjs';
 import {runReadTool} from '../src/lib/agent-tools.mjs';
@@ -11,6 +11,41 @@ assert(question.includes('完整知识点'),'task moves include all saved study 
 assert(!question.includes('private-image'),'image file bytes are never sent with study context');
 assert.equal(JSON.parse(buildAssistantQuestion(state,'解释一下二叉树的遍历',{includeContext:true},now)).learning.scope.complete,true,'knowledge questions still receive the complete learning snapshot');
 const scoped=JSON.parse(question);
+{
+ const sample={...state,tasks:[2,3,4,5].map(id=>({...state.tasks[1],id,priority:'中',remainingMinutes:30,due:'2026-10-'+(23+id),subject:id===4?'数学':'英语',locked:id===5}))};
+ sample.tasks[1].scheduleBlocks=[{id:'first',date:'2026-10-26',start:'08:00',end:'08:30'}];
+ const data=JSON.parse(buildAssistantQuestion(sample,'清空英语的固定时间',{},now)).learning;
+ const preview=args=>previewAgentSchedule(sample,{reply:'预览',actions:[{type:'edit_times',...args}]},data,now);
+ const selector={subjects:['英语']};
+ const clear=preview({selector,mode:'clear'});
+ assert.deepEqual(clear.actions[0].ids,[2,3]);
+ assert.equal(sample.tasks[0].start,'08:00');
+ const changed=applyAssistantActions(sample,clear,now);
+ assert.equal(changed.tasks[1].scheduleBlocks.length,0);
+ assert.equal(changed.tasks[0].start,'');
+ assert.equal(changed.tasks[0].minutes,30);
+ assert.equal(changed.tasks[0].due,sample.tasks[0].due);
+ assert.equal(changed.tasks[2].start,'08:00');
+ assert.equal(undoAssistantActions({...sample,...changed},clear).restored,2);
+ const set=preview({selector,mode:'set',start:'19:00',end:'20:00'});
+ assert.equal(set.changes[1].after.remainingMinutes,60);
+ assert.equal(set.changes[1].after.scheduleBlocks[0].end,'20:00');
+ assert.equal(preview({ids:[2],mode:'set',start:'06:30'}).changes[0].after.end,'07:00');
+ assert.equal(preview({ids:[2],mode:'set',end:'21:30'}).changes[0].after.start,'21:00');
+ assert.deepEqual(preview({selector:{all:true},mode:'clear'}).actions[0].ids,[2,3,4]);
+ assert.deepEqual(preview({selector:{subjects:['英语'],startDate:'2026-10-25',endDate:'2026-10-25'},mode:'clear'}).actions[0].ids,[2]);
+ sample.events=[{date:'2026-10-25',time:'19:05',title:'会议'}];
+ assert.throws(()=>preview({ids:[2],mode:'set',start:'19:00'}),/会议/);
+ sample.events=[];
+ assert.equal(preview({selector,mode:'shift',offsetMinutes:15}).changes[1].after.start,'08:15');
+ assert.throws(()=>preview({selector:{},mode:'clear'}));
+ assert.throws(()=>preview({ids:[5],mode:'clear'}));
+ assert.throws(()=>preview({ids:[2],mode:'set',start:'10:00'}),/冲突/);
+ assert.throws(()=>preview({ids:[2],mode:'shift',offsetMinutes:-540}));
+ assert.throws(()=>preview({ids:[2],mode:'clear',date:'2026-10-26'}));
+ assert.throws(()=>applyAssistantActions({...sample,tasks:[...sample.tasks,{...sample.tasks[0],id:99,start:'19:00',end:'19:30'}]},set,now));
+}
+
 assert.deepEqual(Object.keys(scoped),['request','today','learning','history']);
 assert(scoped.learning.tasks.some(t=>t.id===2),'target occupancy stays available');
 assert.deepEqual(scoped.learning.notes.map(note=>note.id),[5],'all saved notes are included');

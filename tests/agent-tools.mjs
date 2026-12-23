@@ -12,6 +12,7 @@ for(const [action,expected] of [
  [{type:'tool',tool:'create_task_series'},'create_task_series'],
  [{type:'tool',tool:'organize_notes'},'organize_notes'],
  [{type:'create_plan'},'decompose_goal'],
+ [{type:'edit_times'},'apply_schedule_changes'],
  [{type:'move_tasks'},'apply_schedule_changes'],
  [{type:'update_timetable'},'apply_schedule_changes'],
  [{type:'save_user_preference'},'save_user_preference'],

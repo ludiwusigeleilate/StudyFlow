@@ -5,7 +5,7 @@ import {previewPreferences,patchPreferences,preferenceValue} from './agent-prefe
 import {scheduleVersion} from './plan-history.mjs';
 import {taskConstraintError} from './task-constraints.mjs';
 import {canonicalDate,cleanTimetable} from './growth-contract.mjs';
-import {localDay,shiftDay,toClock,detectConflict} from './planner.mjs';
+import {localDay,shiftDay,toClock,toMinute,detectConflict} from './planner.mjs';
 import {dayCapacity,findFreeSlot,timetableOccursOn,validateScheduleCapacity} from './schedule-capacity.mjs';
 import {sameRecord} from './growth.mjs';
 import {buildAssistantContext,compactAssistantHistory} from './assistant-context.mjs';
@@ -31,13 +31,43 @@ export function parseAssistantAnswer(answer){
   if(!text.startsWith('{'))return {reply:answer,actions:[]};
   let result;try{result=JSON.parse(text);}catch{throw Error('助手返回的调整内容不完整，未修改数据，请重试');}
   if(typeof result.reply!=='string'||result.reply.length>12000||!Array.isArray(result.actions)||result.actions.length>(result.actions.every(a=>a?.type==='query')?assistantRouting.queryLimit:3))throw Error('助手的调整格式无效，未修改数据');
-  if(result.actions.some(a=>!a||!['move_tasks','update_timetable','replan','create_plan','query','save_user_preference','tool'].includes(a.type)))throw Error('不支持这类助手操作，未修改数据');
+  if(result.actions.some(a=>!a||!['edit_times','move_tasks','update_timetable','replan','create_plan','query','save_user_preference','tool'].includes(a.type)))throw Error('不支持这类助手操作，未修改数据');
   if(result.actions.some(a=>a.type==='tool')&&(result.actions.length!==1||Object.keys(result.actions[0]).some(key=>!['type','tool','args'].includes(key))))throw Error('写入工具需单独预览确认');
   if(result.actions.some(a=>a.type==='query')&&result.actions.some(a=>a.type!=='query'))throw Error('查询与修改需分步执行，未修改数据');
   if(result.actions.some(a=>a.type==='create_plan')&&result.actions.length!==1)throw Error('新增计划与调整已有任务需分步确认，未修改数据');
   if(result.actions.some(action=>action.type==='save_user_preference'&&Object.keys(action).some(key=>!['type','values'].includes(key))))throw Error('学习偏好工具包含未知参数');
   if(result.actions.some(action=>action.type==='save_user_preference')&&result.actions.length!==1)throw Error('学习偏好需单独预览确认');
   return {reply:result.reply,actions:result.actions};
+}
+
+function editTimes(task,action,working,now){
+  const {mode,start,end,offsetMinutes}=action;
+  const fields={clear:[],set:['start','end'],shift:['offsetMinutes']}[mode];
+  if(typeof mode!=='string'||!Array.isArray(fields)||Object.keys(action).some(k=>!['type','ids','mode',...fields].includes(k)))throw Error('修改时段只接受 clear、set 或 shift 对应的参数');
+  const blocks=taskBlocks(task);
+  if(mode==='clear'){
+    if(!blocks.length)return task;
+    if(blocks.some(b=>b.date!==task.due))throw Error('跨天分段任务不能合并到同一天，请单独编辑');
+    return {...task,start:'',end:'',scheduleBlocks:[]};
+  }
+  if(mode==='shift'&&(!Number.isInteger(offsetMinutes)||!offsetMinutes||!blocks.length))throw Error('请指定已有时段和非零平移分钟数');
+  if(mode==='set'&&(blocks.length>1||(start===undefined&&end===undefined)||(start!==undefined&&toMinute(start)===null)||(end!==undefined&&toMinute(end)===null)))throw Error('请为单段任务指定有效的开始或结束时间，多段任务可整体平移');
+  const slots=(blocks.length?blocks:[{date:task.due}]).map(b=>{
+    const a=mode==='set'?(toMinute(start)??(toMinute(end)-task.minutes)):toMinute(b.start)+offsetMinutes;
+    const z=mode==='set'?(end===undefined?a+task.minutes:toMinute(end)):toMinute(b.end)+offsetMinutes;
+    if(a<0||z>=1440||z-a<5||z-a>600)throw Error('时段不能跨日，时长需为 5–600 分钟');
+    const day=dayCapacity(working,b.date,{windows:[[0,1440]]},now);
+    const event=working.events?.find(e=>!e.done&&e.date===b.date&&e.time>=toClock(a)&&e.time<toClock(z));
+    if(event)throw Error('「'+task.title+'」与 '+b.date+' '+event.time+' 的事件「'+event.title+'」冲突');
+    if(a<day.min||!day.windows.some(([x,y])=>x<=a&&z<=y)||day.busy.some(([x,y])=>a<y&&z>x))
+      throw Error('「'+task.title+'」'+b.date+' '+toClock(a)+'–'+toClock(z)+' 与已有日程或可用时间冲突，请保留原日期并说明冲突');
+    return {...b,start:toClock(a),end:toClock(z)};
+  });
+  const minutes=mode==='set'?toMinute(slots[0].end)-toMinute(slots[0].start):task.minutes;
+  if(minutes!==task.minutes&&Number.isInteger(task.remainingMinutes)&&task.remainingMinutes!==task.minutes)throw Error('已有独立剩余时长，请保持原时长或单独调整');
+  return {...task,start:slots[0].start,end:slots[0].end,minutes,
+    ...(task.scheduleBlocks?.length?{scheduleBlocks:slots}:{}),
+    ...(minutes!==task.minutes&&Number.isInteger(task.remainingMinutes)?{remainingMinutes:minutes}:{})};
 }
 
 export function previewAssistantActions(state,response,now=new Date()){
@@ -67,7 +97,7 @@ export function previewAssistantActions(state,response,now=new Date()){
     const start=dateMap?dateMap.map(item=>item.date).sort()[0]:action.type==='move_tasks'?action.date:action.startDate,end=dateMap?dateMap.map(item=>item.date).sort().at(-1):action.type==='move_tasks'?action.date:action.endDate;
     const {timeWindow}=action;
     if(timeWindow!==undefined&&(!timeWindow||!['start','end'].every(key=>typeof timeWindow[key]==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(timeWindow[key]))||timeWindow.start>=timeWindow.end))throw Error('请提供有效的学习时段');
-    if(!canonicalDate(start)||!canonicalDate(end)||start<today||end<start)throw Error('调整日期需为今天或之后的有效日期');
+    if(action.type!=='edit_times'&&(!canonicalDate(start)||!canonicalDate(end)||start<today||end<start))throw Error('调整日期需为今天或之后的有效日期');
     if(action.type==='replan'&&end>shiftDay(start,13))throw Error('每次时间重排最多覆盖 14 天');
     const records=action.ids.map(id=>{
       const task=state.tasks.find(t=>t.id===id);
@@ -79,6 +109,12 @@ export function previewAssistantActions(state,response,now=new Date()){
     });
     working={...working,tasks:working.tasks.filter(t=>!action.ids.includes(t.id))};
     for(const before of records){
+      if(action.type==='edit_times'){
+        const after=editTimes(before,action,working,now);
+        touched.add(before.id);working.tasks.push(after);
+        if(!sameRecord(before,after))changes.push({id:before.id,before:copy(before),after});
+        continue;
+      }
       let after=null;
       const exactDate=dateMap?.find(item=>item.id===before.id)?.date;
       const deadline=[before.deadline,state.settings?.examToolsEnabled?state.examDate:'',state.goals?.find(g=>g.id===before.goalId)?.deadline].filter(Boolean).sort()[0];
@@ -121,21 +157,29 @@ export function previewAgentSchedule(state,parsed,learning,now=new Date()){
   const actions=parsed.actions.map(({nearestSlot,selector,...action})=>{
     if(nearestSlot!==undefined&&(typeof nearestSlot!=='boolean'||action.type!=='move_tasks'||parsed.actions.length!==1))throw Error('最近空档请单独使用 move_tasks');
     if(selector===undefined)return action;
-    if(action.type!=='move_tasks'||action.ids!==undefined||action.dateMap!==undefined||!selector||typeof selector!=='object'||Array.isArray(selector)||
-      Object.keys(selector).some(k=>!['startDate','endDate','subjects','timingState'].includes(k)))throw Error('任务范围请使用 selector，不能同时传入 ids 或 dateMap');
+    const editing=action.type==='edit_times';
+    if((!editing&&action.type!=='move_tasks')||action.ids!==undefined||action.dateMap!==undefined||!selector||typeof selector!=='object'||Array.isArray(selector)||
+      Object.keys(selector).some(k=>!['startDate','endDate','subjects','timingState',...(editing?['all','seriesId']:[])].includes(k)))throw Error('任务范围请使用 selector，不能同时传入 ids 或 dateMap');
     const {startDate,endDate,subjects,timingState}=selector;
     const dated=startDate!==undefined||endDate!==undefined;
+    if(editing&&(selector.all!==undefined&&(selector.all!==true||Object.keys(selector).length!==1)||
+      selector.seriesId!==undefined&&(typeof selector.seriesId!=='string'||!selector.seriesId.trim())))throw Error('请选择明确的任务范围');
     if(dated&&timingState!==undefined)throw Error('原日期区间与全部逾期是两种选择方式。区间内未完成请去掉 timingState，若只要其中逾期项请明确选取对应 ids。');
-    if(!learning?.scope?.recordsComplete||(!dated&&timingState!=='overdue')||dated&&(!canonicalDate(startDate)||!canonicalDate(endDate)||startDate>endDate)||
+    if(!learning?.scope?.recordsComplete||(!dated&&timingState!=='overdue'&&!(editing&&(selector.all||selector.seriesId||subjects)))||dated&&(!canonicalDate(startDate)||!canonicalDate(endDate)||startDate>endDate)||
       timingState!==undefined&&timingState!=='overdue')throw Error('请提供有效的原任务起止范围，或只选逾期任务');
     if(subjects!==undefined&&(!Array.isArray(subjects)||!subjects.length||subjects.some(s=>typeof s!=='string'||!s.trim()||!learning.tasks.some(t=>t.subject===s))))throw Error('请核对所选科目');
-    const ids=learning.tasks.filter(t=>t.canMove===true&&(!subjects||subjects.includes(t.subject))&&matchesTask(t,selector)).map(t=>t.id);
+    const ids=learning.tasks.filter(t=>t.canMove===true&&
+      (!editing||((!selector.seriesId||selector.seriesId===t.seriesId)&&(action.mode==='set'||taskBlocks(t).length)))&&(!subjects||subjects.includes(t.subject))&&matchesTask(t,selector)).map(t=>t.id);
     if(!ids.length)throw Error('所选范围没有可移动的待办，请保留原安排');
     return {...action,ids};
   });
   if(actions.some(item=>item.ids?.some(id=>!learning.tasks.some(task=>task.id===id))))throw Error('任务不在本轮资料范围');
   const allowSearch=parsed.actions[0]?.nearestSlot===true||learning.scope?.nearestMove===true&&actions[0]?.ids?.length>1;
-  return previewAssistantActionsInNearestSlots(state,{...parsed,actions},now,{allowSearch});
+  const preview=previewAssistantActionsInNearestSlots(state,{...parsed,actions},now,{allowSearch});
+  if(actions.length&&actions.every(a=>a.type==='edit_times'))preview.reply=preview.changes.length
+    ?'将调整 '+preview.changes.length+' 项任务的时段，日期不变。请核对清单，确认后才会保存。'
+    :'所选任务的时段无需调整。';
+  return preview;
 }
 
 export function previewAssistantActionsInNearestSlots(state,response,now=new Date(),{allowSearch=false}={}){
