@@ -240,3 +240,52 @@
 - 尚未新增滚动规划 UI 回归；`tests/agent-speech-regressions.mjs` 的 phase5 只是纯函数链路验证。
 - 需要决定已开始任务的 110 分钟是否要固定 `start/end`；当前方案只写日期/`remainingMinutes` 并在建议中展示真实空档，保留现有任务校验契约。若要固定 110 分钟块，需要同步调整 `validateTaskFields/normalizeTaskSchedule/taskDayView/dayCapacity` 等共享契约并补回归。
 - 需为滚动规划入口明确“默认不后台调用模型、不自动改任务”；模型只负责判断是否调用规划工具，预览由程序生成，确认后走一次保存与整批撤销。
+
+## 提交记录与最终交接（2026-12-23）
+
+### 分支与提交
+
+- 开发分支：`codex/agent-intelligence-v2`，从 `codex/kaoyan-agent-upgrade` 的 `4f972f3` 切出；未合并 `main`，未生成安装包，未提交密钥或私人配置。
+- 提交：
+  - `f2e1ca5` 阶段 1：上下文引用、草稿续改与范围解析
+  - `8555230` 阶段 2：冲突解释、候选时段与点名选择
+  - `80fc3fa` 阶段 3：日期分组、部分接受、清单内编辑
+  - `a8b61e7` 阶段 4：真实计数、校验重试、同步差异重预览
+  - `944ec03` 口语回归集与确定性运行器
+  - 阶段 5 纯模块/测试与最终交接：本文件所在提交
+- 说明：`package.json` 已将 phase1–4、冲突引擎、滚动规划纯模块与口语回归运行器纳入 `npm test`；UI 回归通过单独命令运行（见下）。
+
+### 最终验证命令（2026-12-23）
+
+- `npm run verify`：通过（退出码 0；包含全量 Node 测试、学习广场测试与 `vite build`）。
+- `node tests/agent-speech-regressions.mjs`：通过（模拟模型选工具 39/40 通过、1 项 `p4-08` 运行器待补步骤、0 失败；真实模型/网络 0 次）。
+- `node tests/agent-rolling-plan.mjs`：通过（滚动规划纯模块全部断言）。
+- UI 套件（均在最终构建产物上运行）：`tests/assistant-actions-ui.cjs`、`tests/agent-ui.cjs`、`tests/agent-write-ui.cjs`、`tests/agent-intelligence-ui.cjs`、`tests/agent-intelligence-phase2-ui.cjs`、`tests/agent-intelligence-phase3-ui.cjs`、`tests/agent-intelligence-phase4-ui.cjs` 均通过。
+  - 新增强的 agent-intelligence phase2/3/4 UI 套件覆盖 1360×900 浅色与 390×844 深色；phase1 新场景为 1360 浅色，桌面/手机主题沿用既有 `agent-ui.cjs`/`assistant-actions-ui.cjs`。
+
+### 实际已交付能力
+
+1. 模型输出结构化引用/筛选；程序解析真实 ID，区分待确认草稿、上次查询与上次已执行批次；草稿可叠加修订、按 `retain` 保留部分并恢复其余。
+2. 指定时间冲突不默默改期：列出课表/任务/事件/容量来源、原安排、候选与缺口；用户点选候选或编辑时间后重新校验；草稿和确认始终对比原始数据。
+3. 同一批同一任务可多动作按顺序合成一次差异（如先改日期再定点）；交换时段不误报中间态冲突；按日期分组、勾选、取消勾选重检依赖、清单内编辑、继续对话、一次确认、整批撤销。
+4. 预览计数由真实结果生成；模型缺字段、非法 ID/日期、显式 ID 越界会收到校验反馈并重试一次；连续失败保留旧草稿并说明原因；确认前外部变化在被确认时重检，等待期自动展示差异并重算预览；撤销保留后来进度、手动修改和新增事件。
+5. 口语回归集与确定性运行器：40 条，覆盖省略、纠正、否定、模糊日期、切换话题；模拟模型选工具与真实模型调用明确分开。
+6. 滚动规划纯模块：150 分钟已学 40 分钟只保留/安排剩余 110 分钟，次日重复实例仍 150；保留专注历史；固定/锁定任务不被移动；样本不足沿用原时长；通用任务不假设考研。
+
+### 尚未完成 / 明确未验证（交给 Codex）
+
+- **阶段 5 尚未接入小砚与写入链路**：没有注册模型动作/工具、没有 `StudyAI.vue` 预览/确认/撤销/恢复、没有 `App.vue` apply/undo、没有 UI 回归；当前只有纯函数模块 API。必须继续完成后再称阶段 5 完成。
+- 阶段 5 已开始任务的 110 分钟目前只写日期/`remainingMinutes`，真实空档展示在建议 `slot`，不写 `start/end`；若产品要求固定成 110 分钟块，需调整共享校验/归一化契约并补全回归。
+- 真实模型（DeepSeek/OpenAI/Qwen）选工具准确率、是否稳定遵守 `draft.mode=revise`/`retain`/`allowNextDay`/动作顺序，均**未实际调用验证**；本轮所有“模型选择”均为 fixture 模拟回答。
+- 未在 Android 真机、Windows Electron 打包程序、真实 CloudBase/Supabase 同步环境验证；仅本地浏览器 + 单元测试 + 构建。
+- 未生成安装包；未合并 `main`；未强推。
+- 口语回归运行器 `p4-08` 仍为 pending：UI watcher 已实测差异提示与自动重预览，但 runner 的 confirm 步未模拟该自动刷新流程；可在 runner 补 watcher 等价步骤后移除 pending/更新断言。
+- 单次模型动作上限仍为 3；跨工具创建与排期混用尚未支持；分段任务的清单内单项编辑未支持（继续对话路径可用）。
+- 账号切换：复用既有 workspace/checkpoint 隔离与阶段 1 草稿跨工作区拒绝测试；未新增真实账号切换 UI 自动化。
+
+### 建议 Codex 接手顺序
+
+1. 先读本文件、`shared/assistant-routing.json`、`src/lib/assistant-actions.mjs`（selector/草稿/冲突/override/selection/revalidate）、`src/lib/agent-conflict.mjs`、`src/lib/agent-rolling-plan.mjs`。
+2. 在 `agent-graph.mjs`/`agent-tools.mjs`/`StudyAI.vue`/`App.vue` 注册并接通 `buildRollingPlan`：动作 → 预览（建议/原因/110 分钟槽位/跳过）→ 用户确认 → 单次保存 → 整批撤销 → checkpoint 恢复；确认走 `applyRollingPlan`，不要复用会拒绝有 `actual/session` 任务的 `update_task`/`move_tasks` 守卫。
+3. 补阶段 5 UI 回归（1360/390、明暗主题）与失败/过期/账号隔离；更新口语回归 runner 的 `p4-08` 与 phase5 UI 断言。
+4. 如需真实模型验证，先让用户明确预算与授权，仅用本机安全配置和合成数据，不提交密钥/真实学习记录。
