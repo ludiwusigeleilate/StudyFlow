@@ -24,7 +24,7 @@ import {getSubjects} from '../lib/subjects.mjs';
 import {subjectsInLearningRequest} from '../lib/learning-profile.mjs';
 import {shiftDay} from '../lib/planner.mjs';
 import {prepareNoteImage} from '../lib/note-images.mjs';
-import {buildAssistantQuestion,describeAssistantContext,parseAssistantAnswer,previewAssistantActions,previewAgentSchedule,revalidateAssistantProposal,selectScheduleConflictCandidate} from '../lib/assistant-actions.mjs';
+import {buildAssistantQuestion,describeAssistantContext,parseAssistantAnswer,previewAssistantActions,previewAgentSchedule,revalidateAssistantProposal,selectScheduleConflictCandidate,refineScheduleSelection,overrideScheduleChange} from '../lib/assistant-actions.mjs';
 import {taskRemainingMinutes} from '../lib/task-progress.mjs';
 import {documentText} from '../lib/study-document.mjs';
 const props=defineProps({state:{type:Object,required:true},desktop:{type:Boolean,default:false},workspaceKey:{type:Number,default:0},agentWorkspaceId:{type:String,default:'guest'},canUndo:Boolean,canUndoPlan:Boolean,entry:Object,active:{type:Boolean,default:true}});
@@ -55,7 +55,14 @@ const graphCommitCallbacks=new Map();
 const activeDraft=computed(()=>draft.value||planDraft.value||toolDraft.value);
 const planDisplayBasis=basis=>basis&&{reviewTopics:basis.reviewTopics,rules:basis.rules,profile:basis.profile,recentStudy:basis.recentStudy,preparation:basis.preparation,capacity:basis.capacity};
 const previewOpen=ref(false);
-const draftCount=computed(()=>planDraft.value?.preview.created.length||toolDraft.value?.proposal.changes?.length||draft.value?.proposal.changes?.length||draft.value?.proposal.conflicts?.length||1);
+const displayChanges=computed(()=>draft.value?.fullProposal?.changes||draft.value?.proposal.changes||[]);
+const selectedChangeSet=computed(()=>new Set((draft.value?.proposal.changes||[]).map(change=>change.id)));
+const groupedChanges=computed(()=>{
+  const groups=new Map();
+  for(const change of displayChanges.value){const date=change.after?.due||'未安排';if(!groups.has(date))groups.set(date,[]);groups.get(date).push(change);}
+  return [...groups].sort(([left],[right])=>left.localeCompare(right)).map(([date,items])=>({date,items}));
+});
+const draftCount=computed(()=>planDraft.value?.preview.created.length||toolDraft.value?.proposal.changes?.length||displayChanges.value.length||draft.value?.proposal.conflicts?.length||1);
 watch(activeDraft,value=>{if(value)previewOpen.value=true;});
 const expiredDraft=computed(()=>{
   const version=activeDraft.value?.baseScheduleVersion||activeDraft.value?.proposal?.baseScheduleVersion;
@@ -63,6 +70,7 @@ const expiredDraft=computed(()=>{
   return (!!version&&version!==scheduleVersion(props.state))||(profile!==undefined&&profile!==JSON.stringify(props.state.settings?.learningProfile||{}));
 });
 const moveEdit=ref(null);
+const editingChangeId=ref(null),changeEdit=ref({date:'',start:'',end:''}),changeEditError=ref('');
 const noteDraft=shallowRef(null);
 let activeRequestId=null;
 const editingPlan=ref(null),planEditError=ref('');
@@ -219,9 +227,9 @@ function prepareAgentProposal(parsed,turn){
     if(timetable&&/单\s*双周|仅单周|仅双周|每逢[单双]周|[单双]周(?:上课|有课)|隔周/.test(turn.prompt)&&!timetable.windows?.some(w=>['odd','even'].includes(w.weekPattern)))throw Error('请核对单双周课程、第一周周一和学期结束日期');
     const preview=previewAgentSchedule(state,parsed,turn.learning,new Date(),{pendingDraft:turn.pendingDraft});
     turn.preview=freeze(preview);
-    // Draft revisions need their overlay metadata in the checkpoint so a
-    // restart can still recompute the complete diff against original data.
-    return parsed.draft?.mode==='revise'||preview.conflicts?.length||preview.selectedChoices?preview:{reply:preview.reply,actions:preview.actions};
+    // Keep the complete preview (counts, conflicts, overlay metadata) in the
+    // checkpoint so restart and confirmation compare the exact same snapshot.
+    return preview;
   }
   return parsed;
 }
@@ -308,7 +316,7 @@ async function restorePendingApproval(){
     }else{
       const fresh=freeze(revalidateAssistantProposal(props.state,proposal,new Date()));
       if(!fresh.changes.length&&!fresh.timetable&&!fresh.preferences&&!fresh.conflicts?.length){await graph.clear(entry.threadId);restoredWorkspace=workspaceId;return;}
-      draft.value={proposal:fresh,scope:props.workspaceKey,threadId:entry.threadId,message,skill:null};
+      draft.value={proposal:fresh,fullProposal:fresh,scope:props.workspaceKey,threadId:entry.threadId,message,skill:null};
     }
     appendMessage(message);restoredWorkspace=workspaceId;
   }catch(cause){
@@ -331,7 +339,7 @@ function clearDrafts(status){
     agentGraph?.reject(item.threadId).catch(()=>{});
   }
   if(activeDraft.value?.message)activeDraft.value.message.actionStatus=status;
-  draft.value=null;planDraft.value=null;toolDraft.value=null;reviseDraft.value=false;moveEdit.value=null;
+  draft.value=null;planDraft.value=null;toolDraft.value=null;reviseDraft.value=false;moveEdit.value=null;editingChangeId.value=null;changeEditError.value='';
 }
 function cancel(){invalidate('已取消本次提问或调整，未修改学习资料');}
 function abortRequest(){
@@ -343,8 +351,9 @@ function stop(){
   abortRequest();request++;loading.value=false;phase.value='';error.value='已停止本轮请求，可修改输入后重新发送。';
 }
 function editMove(){
-  const action=draft.value?.proposal.actions[0];
-  if(draft.value?.proposal.actions.length!==1||action.type!=='move_tasks')return;
+  const source=draft.value?.fullProposal||draft.value?.proposal;
+  const action=source?.actions[0];
+  if(source?.actions.length!==1||action.type!=='move_tasks')return;
   const {timeWindow,...fields}=action;
   moveEdit.value={...fields,dateMap:action.dateMap?.map(item=>({...item})),ids:[...action.ids],candidateIds:action.ids,period:timeWindow?.start==='12:00'?'afternoon':timeWindow?.start==='18:00'?'evening':timeWindow?.start==='00:00'?'morning':''};
 }
@@ -362,8 +371,8 @@ function recalculateMove(edit=moveEdit.value){
     if(edit.original){
       clearDrafts('已被新预览替换');
       appendMessage({role:'ai',content:'已在本机核对课表和学习容量，请确认下面的改期预览。',service:'本机核对',question:edit.original,actionStatus:'尚未应用'});
-      draft.value={proposal,message:messages.value.at(-1),scope:props.workspaceKey,original:edit.original};
-    }else draft.value={...pending,proposal};
+      draft.value={proposal,fullProposal:proposal,message:messages.value.at(-1),scope:props.workspaceKey,original:edit.original};
+    }else draft.value={...pending,proposal,fullProposal:proposal};
     moveEdit.value=null;retryTurn.value=null;error.value='';
     return true;
   }catch(e){error.value=e.message;return false;}
@@ -381,8 +390,49 @@ async function chooseConflictCandidate(conflictIndex,candidate){
         if(snapshot.values?.proposal)await graph.updateState(config,{proposal});
       }catch{}
     }
-    if(draft.value===pending){draft.value={...pending,proposal};moveEdit.value=null;}
+    if(draft.value===pending){draft.value={...pending,proposal,fullProposal:proposal};moveEdit.value=null;}
   }catch(e){if(draft.value===pending)error.value=e.message;}
+  finally{applying.value=false;}
+}
+function toggleChangeSelection(id,checked){
+  const pending=draft.value;if(!pending||busy.value||expiredDraft.value)return;
+  const full=pending.fullProposal||pending.proposal;
+  const current=new Set((pending.proposal.changes||[]).map(change=>change.id));
+  if(checked)current.add(id);else current.delete(id);
+  const selected=full.changes.map(change=>change.id).filter(changeId=>current.has(changeId));
+  try{
+    const refined=freeze(refineScheduleSelection(props.state,full,selected,new Date()));
+    if(draft.value!==pending)return;
+    error.value='';
+    draft.value={...pending,proposal:refined};
+    if(pending.threadId){
+      getStudyAgentGraph().then(async graph=>{
+        const config=graph.configFor(pending.threadId),snapshot=await graph.getState(config);
+        if(snapshot.values?.proposal)await graph.updateState(config,{proposal:refined});
+      }).catch(()=>{});
+    }
+  }catch(e){if(draft.value===pending){error.value=e.message;draft.value={...pending};}}
+}
+function openChangeEdit(change){
+  if(busy.value||expiredDraft.value||!draft.value)return;
+  editingChangeId.value=change.id;changeEditError.value='';changeEdit.value={date:change.after.due,start:change.after.start||'',end:change.after.end||''};
+}
+function closeChangeEdit(){editingChangeId.value=null;changeEditError.value='';}
+async function saveChangeEdit(change){
+  const pending=draft.value;if(!pending||busy.value||expiredDraft.value)return;
+  const fields=changeEdit.value,date=fields.date,start=fields.start||'',end=fields.end||'';
+  if(!date){changeEditError.value='请选择有效日期';return;}
+  if(Boolean(start)!==Boolean(end)&&!(start===''&&end==='')){changeEditError.value='请同时填写开始和结束时间';return;}
+  applying.value=true;changeEditError.value='';
+  try{
+    const patch={date,...(start||end?{start,end}:{})};
+    const proposal=freeze(overrideScheduleChange(props.state,pending.fullProposal||pending.proposal,change.id,patch,new Date()));
+    if(draft.value!==pending||props.workspaceKey!==pending.scope)return;
+    draft.value={...pending,proposal,fullProposal:proposal};editingChangeId.value=null;
+    if(pending.threadId){
+      try{const graph=await getStudyAgentGraph(),config=graph.configFor(pending.threadId),snapshot=await graph.getState(config);if(snapshot.values?.proposal)await graph.updateState(config,{proposal});}catch{}
+    }
+  }catch(e){if(draft.value===pending)changeEditError.value=e.message;}
   finally{applying.value=false;}
 }
 function freeze(value){if(value&&typeof value==='object'){Object.values(value).forEach(freeze);Object.freeze(value);}return value;}
@@ -554,7 +604,7 @@ async function ask(text=question.value,retry=null){
         await graph.clear(requestId);message.actionStatus='无需调整';resultMessage.value='当前安排已符合这次建议，无需修改。';return;
       }
       clearDrafts('已被新预览替换');
-      draft.value={proposal,scope,token,threadId:requestId,message,skill,original:prior&&revising?prior.original:prompt};
+      draft.value={proposal,fullProposal:proposal,scope,token,threadId:requestId,message,skill,original:prior&&revising?prior.original:prompt};
     }
     question.value='';
     if(parsed.actions.length||draftRevision||(routed.skill?.id!=='timetable'&&JSON.parse(payload.question).learning?.scope.kind!=='timetable'))images.value=[];
@@ -644,6 +694,7 @@ async function confirmTool(){
 }
 async function confirmActions(){
   if(busy.value||expiredDraft.value||moveEdit.value||!draft.value||draft.value.proposal.conflicts?.length)return;
+  if(displayChanges.value.length&&!draft.value.proposal.changes.length)return;
   const pending=draft.value;
   const currentRequest=()=>alive&&draft.value===pending&&props.workspaceKey===pending.scope;
   applying.value=true;committed.value=false;error.value='';
@@ -764,12 +815,32 @@ function windowText(window){return `${window.label} · ${window.kind==='busy'?'�
               <p v-else class="setting-hint">在允许的范围内没有可用候选。可以补充其他日期或缩短时长，也可以取消后调整课表与已有任务。</p>
             </article>
           </section>
-          <section v-if="draft.proposal.preferences" class="assistant-preferences"><h4>学习偏好修改</h4><p v-for="(value,key) in draft.proposal.preferences.after" :key="key"><strong>{{PREFERENCE_LABELS[key]}}</strong><br>{{draft.proposal.preferences.before[key]??'使用默认设置'}} → {{key==='studyPreference'&&value===''?'清空备注':value}}</p><p class="setting-hint">仅修改列出的偏好；现有任务和课表不会自动移动。</p></section><article v-for="change in draft.proposal.changes" :key="change.id" class="assistant-change"><strong>{{change.before.title}}</strong><p><span>原安排：{{previewTime(change.before)}}</span><span aria-hidden="true"> → </span><span>调整后：{{previewTime(change.after)}} · <template v-if="change.before.minutes!==change.after.minutes">{{change.before.minutes}} → </template>{{change.after.minutes}} 分钟</span></p></article>
+          <section v-if="draft.proposal.preferences" class="assistant-preferences"><h4>学习偏好修改</h4><p v-for="(value,key) in draft.proposal.preferences.after" :key="key"><strong>{{PREFERENCE_LABELS[key]}}</strong><br>{{draft.proposal.preferences.before[key]??'使用默认设置'}} → {{key==='studyPreference'&&value===''?'清空备注':value}}</p><p class="setting-hint">仅修改列出的偏好；现有任务和课表不会自动移动。</p></section>
+          <div v-if="displayChanges.length" class="assistant-change-list">
+            <p class="setting-hint assistant-selection-hint">共 {{displayChanges.length}} 项，已勾选 {{draft.proposal.changes.length}} 项将保存；取消勾选会重新检查依赖，未勾选项保持原安排。</p>
+            <div v-for="group in groupedChanges" :key="group.date" class="assistant-change-group">
+              <h4 class="assistant-date-heading">{{group.date}}<span>{{group.items.length}} 项</span></h4>
+              <article v-for="change in group.items" :key="change.id" class="assistant-change" :class="{deselected:!selectedChangeSet.has(change.id)}">
+                <label class="assistant-change-select"><input type="checkbox" :checked="selectedChangeSet.has(change.id)" :disabled="busy||expiredDraft" :aria-label="`保留 ${change.before.title} 的调整`" @change="toggleChangeSelection(change.id,$event.target.checked)"></label>
+                <div class="assistant-change-body"><strong>{{change.before.title}}</strong><p><span>原安排：{{previewTime(change.before)}}</span><span aria-hidden="true"> → </span><span>调整后：{{previewTime(change.after)}}</span></p><p class="assistant-change-duration"><template v-if="change.before.minutes!==change.after.minutes">时长 {{change.before.minutes}} → {{change.after.minutes}} 分钟（{{change.after.minutes>change.before.minutes?'+':''}}{{change.after.minutes-change.before.minutes}}）</template><template v-else>时长保持 {{change.after.minutes}} 分钟</template><button v-if="selectedChangeSet.has(change.id)" type="button" class="link-button assistant-change-edit-toggle" :disabled="busy||expiredDraft" @click="openChangeEdit(change)">编辑时间</button></p>
+                  <form v-if="editingChangeId===change.id" class="assistant-change-edit" @submit.prevent="saveChangeEdit(change)">
+                    <label>日期 <input v-model="changeEdit.date" type="date" :min="today" :disabled="busy"></label>
+                    <label>开始 <input v-model="changeEdit.start" type="time" :disabled="busy"></label>
+                    <label>结束 <input v-model="changeEdit.end" type="time" :disabled="busy"></label>
+                    <p class="setting-hint">修改后按原始日程重新校验冲突、容量与依赖；分段任务请继续对话调整。</p>
+                    <p v-if="changeEditError" class="form-error" role="alert">{{changeEditError}}</p>
+                    <div class="assistant-actions"><button class="sf-button primary" type="submit" :disabled="busy">保存并重算</button><button class="sf-button secondary" type="button" :disabled="busy" @click="closeChangeEdit">取消编辑</button></div>
+                  </form>
+                </div>
+              </article>
+            </div>
+          </div>
+          <section v-if="draft.proposal.skipped?.length" class="assistant-skipped" aria-label="未纳入的项"><h4>未纳入 {{draft.proposal.skipped.length}} 项</h4><ul><li v-for="item in draft.proposal.skipped" :key="item.taskId||item.id"><strong>{{item.title}}</strong>：{{item.reason}}</li></ul></section>
           <div v-if="draft.proposal.timetable" class="assistant-timetable">
             <section><h4>原常用时间表</h4><ul v-if="draft.proposal.timetable.before?.windows?.length"><li v-for="window in draft.proposal.timetable.before.windows" :key="window.id">{{windowText(window)}}</li></ul><p v-else class="subtle">未设置常用时间表</p></section>
             <section><h4>调整后常用时间表</h4><ul><li v-for="window in draft.proposal.timetable.after.windows" :key="window.id">{{windowText(window)}}</li></ul></section>
           </div>
-          <div class="assistant-actions"><button type="button" class="sf-button primary" :disabled="busy||expiredDraft||!!moveEdit||!!draft.proposal.conflicts?.length" @click="confirmActions">{{applying?'正在保存…':'确认应用调整'}}</button><button type="button" class="sf-button secondary" :disabled="applying" @click="cancel">取消调整</button></div>
+          <div class="assistant-actions"><button type="button" class="sf-button primary" :disabled="busy||expiredDraft||!!moveEdit||!!draft.proposal.conflicts?.length||(displayChanges.length&&!draft.proposal.changes.length)" @click="confirmActions">{{applying?'正在保存…':'确认应用调整'}}</button><button type="button" class="sf-button secondary" :disabled="applying" @click="cancel">取消调整</button></div>
         </section>
 
         <section v-if="planDraft" class="assistant-preview agent-plan-preview" aria-label="智能体计划预览"><div class="agent-section-label">规划工具 · 待确认</div><h3>把目标拆成 {{planDraft.preview.created.length}} 项任务</h3><p>{{planDraft.preview.summary}}</p><p class="setting-hint">{{planDraft.input.startDate}} — {{planDraft.input.endDate}} · 按课表空档与已有任务安排</p>

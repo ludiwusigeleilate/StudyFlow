@@ -95,10 +95,14 @@ function revisionProposal(state,pendingDraft,parsed,overlay,result){
  const beforeTable=state.settings?.studyTimetable||null;
  const afterTable=result.timetable?result.timetable.after:(overlay.state.settings?.studyTimetable||null);
  const timetable=sameRecord(beforeTable,afterTable)?null:{before:copy(beforeTable),after:copy(afterTable)};
+ const matchedIds=new Set([...(overlay.kept||[]).map(change=>change.id),...(result.actions||[]).flatMap(action=>Array.isArray(action.ids)?action.ids:[]),...Object.keys(result.overrides||{}).map(Number)]);
+ const changedIds=new Set(changes.map(change=>change.id)),conflictIds=new Set((result.conflicts||[]).map(conflict=>conflict.taskId));
+ const counts={matched:matchedIds.size,changed:changedIds.size,unchanged:[...matchedIds].filter(id=>!changedIds.has(id)&&!conflictIds.has(id)).length,skipped:0,conflicts:(result.conflicts||[]).length};
  return copy({reply:result.reply,actions:result.actions||parsed.actions,changes,timetable,baseScheduleVersion:scheduleVersion(state),
   baseChanges:copy(pendingDraft.changes),baseTimetable:copy(pendingDraft.timetable||null),draft:copy(parsed.draft),
-  ...(result.conflicts?.length?{conflicts:copy(result.conflicts)}:{}),
+  conflicts:copy(result.conflicts||[]),counts,skipped:[],
   ...(result.selectedChoices&&Object.keys(result.selectedChoices).length?{selectedChoices:copy(result.selectedChoices)}:{}),
+  ...(result.overrides&&Object.keys(result.overrides).length?{overrides:copy(result.overrides)}:{}),
   ...(result.autoShifted?{autoShifted:true}:{})});
 }
 
@@ -233,10 +237,33 @@ function applyChosenSlot(task,choice,action,working,now){
   return after;
 }
 
+function applyOverrideTask(task,patch,working,now){
+  if(!patch||typeof patch!=='object'||Array.isArray(patch)||Object.keys(patch).some(key=>!['date','start','end'].includes(key)))throw Error('编辑内容只支持日期、开始时间和结束时间');
+  if(task.scheduleBlocks?.length)throw Error('分段任务请继续对话调整具体时段');
+  const date=patch.date??task.due;
+  if(!canonicalDate(date))throw Error('请选择有效的日期');
+  let start=patch.start??task.start??'',end=patch.end??task.end??'';
+  if(!start&&!end){
+    return {...task,due:date};
+  }
+  if(start&&!end)end=toClock(toMinute(start)+task.minutes);
+  if(!start&&end)start=toClock(toMinute(end)-task.minutes);
+  const a=toMinute(start),z=toMinute(end);
+  if(a===null||z===null||a<0||z>=1440||a>=z)throw Error('结束时间必须晚于开始时间，且不能跨日');
+  const duration=z-a;if(duration<5||duration>600)throw Error('时长需为 5–600 分钟');
+  validateChosenSlot(task,{date,start:toClock(a),end:toClock(z)},working,now);
+  const deadline=[task.deadline,working.settings?.examToolsEnabled?working.examDate:'',working.goals?.find(goal=>goal.id===task.goalId)?.deadline].filter(Boolean).sort()[0];
+  if(deadline&&date>deadline)throw Error('编辑后的时间超过任务、目标或考试截止日期');
+  const after={...task,due:date,start:toClock(a),end:toClock(z),minutes:duration};
+  if(Number.isInteger(task.remainingMinutes)&&task.remainingMinutes!==task.minutes)after.remainingMinutes=duration;
+  return after;
+}
+
 export function previewAssistantActions(state,response,now=new Date(),options={}){
   const parsed=options.parsed||parseAssistantAnswer(JSON.stringify(response));const {reply,actions}=parsed,today=localDay(now);
   if(actions[0]?.type==='save_user_preference')return copy({reply,actions,changes:[],timetable:null,preferences:previewPreferences(state,actions[0].values),baseScheduleVersion:scheduleVersion(state)});
   const choices=options.choices||{};
+  const overrides=options.overrides||{};
   let working={...state,tasks:[...state.tasks],settings:{...state.settings}};
   const conflicts=[];let timetable=null;
   const originalTasks=options.originalTasks||new Map(state.tasks.map(task=>[task.id,task]));
@@ -323,13 +350,22 @@ export function previewAssistantActions(state,response,now=new Date(),options={}
       currentTasks.set(before.id,after);working.tasks.push(after);
     }
   }
+  for(const [rawId,patch] of Object.entries(overrides)){
+    const id=Number(rawId),current=currentTasks.get(id);
+    if(!current)throw Error('待编辑的任务已不存在，请重新核对预览');
+    working={...working,tasks:working.tasks.filter(task=>task.id!==id)};
+    const after=applyOverrideTask(current,patch,working,now);
+    currentTasks.set(id,after);working.tasks.push(after);if(!order.includes(id))order.push(id);
+  }
   const changes=[];
   for(const id of order){
     const before=state.tasks.find(task=>task.id===id),after=working.tasks.find(task=>task.id===id);
     if(before&&after&&!sameRecord(before,after))changes.push({id,before:copy(before),after:copy(after)});
   }
   for(const task of working.tasks){if(changes.some(change=>change.id===task.id)||(task.dependsOn||[]).some(id=>changes.some(change=>change.id===id))){const invalid=taskConstraintError(task,working.tasks);if(invalid)throw Error(invalid);}}
-  return copy({reply,actions,changes,timetable,baseScheduleVersion:scheduleVersion(state),...(conflicts.length?{conflicts}:{}),...(Object.keys(choices).length?{selectedChoices:copy(choices)}:{})});
+  const matchedIds=new Set(order),changedIds=new Set(changes.map(change=>change.id)),conflictIds=new Set(conflicts.map(conflict=>conflict.taskId));
+  const counts={matched:matchedIds.size,changed:changedIds.size,unchanged:[...matchedIds].filter(id=>!changedIds.has(id)&&!conflictIds.has(id)).length,skipped:0,conflicts:conflicts.length};
+  return copy({reply,actions,changes,timetable,baseScheduleVersion:scheduleVersion(state),conflicts,counts,skipped:[],...(Object.keys(choices).length?{selectedChoices:copy(choices)}:{}),...(Object.keys(overrides).length?{overrides:copy(overrides)}:{})});
 }
 
 function summarizeTaskMovePreview(preview,autoShifted=false){
@@ -450,11 +486,11 @@ export function completeExplicitTaskSelection(state,response,request='',history=
 // committed snapshot, never to the previous preview.
 export function revalidateAssistantProposal(state,proposal,now=new Date()){
   let fresh;
-  if(!Object.hasOwn(proposal,'baseChanges'))fresh=previewAssistantActions(state,{reply:proposal.reply,actions:proposal.actions},now,{choices:proposal.selectedChoices||{}});
+  if(!Object.hasOwn(proposal,'baseChanges'))fresh=previewAssistantActions(state,{reply:proposal.reply,actions:proposal.actions},now,{choices:proposal.selectedChoices||{},overrides:proposal.overrides||{}});
   else{
     const pendingDraft={kind:'schedule',changes:proposal.baseChanges,timetable:proposal.baseTimetable||null};
     const overlay=applyDraftOverlay(state,pendingDraft,proposal.draft?.retain);
-    const result=previewAssistantActions(overlay.state,{reply:proposal.reply,actions:proposal.actions||[]},now,{choices:proposal.selectedChoices||{},originalTasks:new Map(state.tasks.map(task=>[task.id,task]))});
+    const result=previewAssistantActions(overlay.state,{reply:proposal.reply,actions:proposal.actions||[]},now,{choices:proposal.selectedChoices||{},overrides:proposal.overrides||{},originalTasks:new Map(state.tasks.map(task=>[task.id,task]))});
     fresh=revisionProposal(state,pendingDraft,{reply:proposal.reply,actions:proposal.actions||[],draft:proposal.draft},overlay,result);
   }
   if(Object.hasOwn(proposal,'conflicts')&&!fresh.conflicts)fresh.conflicts=[];
@@ -471,14 +507,71 @@ export function selectScheduleConflictCandidate(state,proposal,conflictIndex,can
   if(Object.hasOwn(proposal,'baseChanges')){
     const pendingDraft={kind:'schedule',changes:proposal.baseChanges,timetable:proposal.baseTimetable||null};
     const overlay=applyDraftOverlay(state,pendingDraft,proposal.draft?.retain);
-    const result=previewAssistantActions(overlay.state,{reply:proposal.reply,actions:proposal.actions||[]},now,{choices,originalTasks:new Map(state.tasks.map(task=>[task.id,task]))});
+    const result=previewAssistantActions(overlay.state,{reply:proposal.reply,actions:proposal.actions||[]},now,{choices,overrides:proposal.overrides||{},originalTasks:new Map(state.tasks.map(task=>[task.id,task]))});
     fresh=revisionProposal(state,pendingDraft,{reply:proposal.reply,actions:proposal.actions||[],draft:proposal.draft},overlay,result);
   }else{
-    fresh=previewAssistantActions(state,{reply:proposal.reply,actions:proposal.actions},now,{choices});
+    fresh=previewAssistantActions(state,{reply:proposal.reply,actions:proposal.actions},now,{choices,overrides:proposal.overrides||{}});
   }
   if(!fresh.conflicts)fresh.conflicts=[];
   if(fresh.conflicts?.length)fresh.reply=conflictReply(fresh);
   else fresh.reply='已按所选候选时段重新核对，请确认下方预览；尚未保存。';
+  return fresh;
+}
+
+export function refineScheduleSelection(state,proposal,selectedIds,now=new Date()){
+  if(!Array.isArray(selectedIds)||selectedIds.some(id=>!Number.isSafeInteger(id)||id<=0))throw Error('勾选的任务范围无效');
+  const allowed=new Set((proposal.changes||[]).map(change=>change.id));
+  const chosen=new Set(selectedIds);
+  if([...chosen].some(id=>!allowed.has(id)))throw Error('勾选的任务已经变化，请重新核对预览');
+  const keep=new Set([...chosen,...(proposal.conflicts||[]).map(conflict=>conflict.taskId)]);
+  const actions=[],indexMap=new Map();
+  for(const [oldIndex,action] of (proposal.actions||[]).entries()){
+    if(action.type==='update_timetable'||action.type==='save_user_preference'){indexMap.set(oldIndex,actions.length);actions.push(copy(action));continue;}
+    if(!Array.isArray(action.ids))throw Error('该预览不能按任务勾选');
+    const ids=action.ids.filter(id=>keep.has(id));if(!ids.length)continue;
+    const next={...copy(action),ids};
+    if(Array.isArray(action.dateMap))next.dateMap=action.dateMap.filter(item=>keep.has(item.id));
+    indexMap.set(oldIndex,actions.length);actions.push(next);
+  }
+  const choices={};
+  for(const [key,value] of Object.entries(proposal.selectedChoices||{})){
+    const [oldIndex,taskId]=key.split(':');const index=indexMap.get(Number(oldIndex));
+    if(index!==undefined&&keep.has(Number(taskId)))choices[`${index}:${taskId}`]=value;
+  }
+  const overrides={};
+  for(const [rawId,patch] of Object.entries(proposal.overrides||{}))if(keep.has(Number(rawId)))overrides[rawId]=copy(patch);
+  let fresh;
+  if(Object.hasOwn(proposal,'baseChanges')){
+    const pending={kind:'schedule',changes:(proposal.baseChanges||[]).filter(change=>keep.has(change.id)),timetable:proposal.baseTimetable||null};
+    const overlay=applyDraftOverlay(state,pending,undefined);
+    const result=previewAssistantActions(overlay.state,{reply:proposal.reply,actions},now,{choices,overrides,originalTasks:new Map(state.tasks.map(task=>[task.id,task]))});
+    fresh=revisionProposal(state,pending,{reply:proposal.reply,actions,draft:{mode:'revise'}},overlay,result);
+  }else{
+    fresh=previewAssistantActions(state,{reply:proposal.reply,actions},now,{choices,overrides});
+  }
+  if(!fresh.conflicts)fresh.conflicts=[];
+  fresh.reply=fresh.conflicts.length?conflictReply(fresh):(fresh.changes.length?`已按勾选重新核对，保留 ${fresh.changes.length} 项变更；确认后才会保存。`:'已取消全部待保存的变更。');
+  return fresh;
+}
+
+export function overrideScheduleChange(state,proposal,taskId,patch,now=new Date()){
+  if(!Number.isSafeInteger(taskId)||taskId<=0)throw Error('待编辑的任务无效');
+  if(!patch||typeof patch!=='object'||Array.isArray(patch)||Object.keys(patch).some(key=>!['date','start','end'].includes(key)))throw Error('编辑内容只支持日期、开始时间和结束时间');
+  const change=(proposal.changes||[]).find(item=>item.id===taskId);
+  if(!change)throw Error('该任务已不在待确认清单中');
+  const base={date:change.after.due,start:change.after.start||'',end:change.after.end||''};
+  const overrides={...(proposal.overrides||{}),[taskId]:{...base,...patch}};
+  let fresh;
+  if(Object.hasOwn(proposal,'baseChanges')){
+    const pending={kind:'schedule',changes:proposal.baseChanges,timetable:proposal.baseTimetable||null};
+    const overlay=applyDraftOverlay(state,pending,proposal.draft?.retain);
+    const result=previewAssistantActions(overlay.state,{reply:proposal.reply,actions:proposal.actions||[]},now,{choices:proposal.selectedChoices||{},overrides,originalTasks:new Map(state.tasks.map(task=>[task.id,task]))});
+    fresh=revisionProposal(state,pending,{reply:proposal.reply,actions:proposal.actions||[],draft:proposal.draft},overlay,result);
+  }else{
+    fresh=previewAssistantActions(state,{reply:proposal.reply,actions:proposal.actions},now,{choices:proposal.selectedChoices||{},overrides});
+  }
+  if(!fresh.conflicts)fresh.conflicts=[];
+  fresh.reply=fresh.conflicts.length?conflictReply(fresh):'已按编辑后的时间重新核对，请确认下方预览；尚未保存。';
   return fresh;
 }
 
