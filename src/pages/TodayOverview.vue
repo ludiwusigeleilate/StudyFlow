@@ -20,14 +20,17 @@ const examDays=computed(()=>examEnabled.value?daysUntilExam(props.state.examDate
 const tasks=computed(()=>props.state.tasks.filter(t=>taskOccursOn(t,today.value)));
 const overdue=computed(()=>props.state.tasks.filter(t=>taskTimingState(t,today.value)==='overdue'));
 const pending=computed(()=>tasks.value.filter(t=>isTaskActive(t)));
-const remainingToday=computed(()=>pending.value.reduce((sum,task)=>{
- const blocks=taskBlocks(task);
+const workload=computed(()=>pending.value.map(task=>{
+ const blocks=taskBlocks(task).filter(b=>b.date===today.value);
  const remaining=taskRemainingMinutes(task);
- if(!blocks.length)return sum+remaining;
- const minutes=blocks.filter(block=>block.date===today.value).reduce((total,b)=>total+toMinute(b.end)-toMinute(b.start),0);
- const recorded=props.state.sessions.filter(s=>s.taskId===task.id&&s.date===today.value).reduce((total,s)=>total+s.minutes,0);
- return sum+Math.min(remaining,Math.max(0,minutes-recorded));
-},0));
+ const planned=blocks.reduce((sum,b)=>sum+toMinute(b.end)-toMinute(b.start),0);
+ const recorded=props.state.sessions.filter(s=>s.taskId===task.id&&s.date===today.value).reduce((sum,s)=>sum+(s.taskProgressMinutes??s.minutes),0);
+ return {task,minutes:blocks.length?Math.min(remaining,Math.max(0,planned-recorded)):remaining,
+   start:blocks.map(b=>b.start).sort()[0]||''};
+}).filter(item=>item.minutes>0));
+const remainingToday=computed(()=>workload.value.reduce((sum,item)=>sum+item.minutes,0));
+const nextItem=computed(()=>workload.value.filter(({task})=>(task.dependsOn||[]).every(id=>props.state.tasks.some(t=>t.id===id&&t.done)))
+ .sort((a,b)=>a.start.localeCompare(b.start))[0]);
 const done=computed(()=>tasks.value.filter(t=>t.done));
 const journal=computed(()=>props.state.settings?.appearance!=='ghibli');
 const visible=computed(()=>{
@@ -61,7 +64,8 @@ function showQuote(){quoteArea.value?.scrollIntoView({behavior:matchMedia('(pref
  </header>
  <div class="today-summary">
   <span>已完成 {{done.length}} / {{pending.length+done.length}} 项 · 专注 {{minutes}} 分钟<span v-if="pending.length"> · 还需 {{remainingToday}} 分钟</span></span>
-  <button class="link-button" @click="emit('navigate','focus')">{{state.focusDraft?.status==='running'?'查看进行中的专注':state.focusDraft?.status==='paused'?'继续专注':'开始专注'}}</button>
+  <button v-if="nextItem&&!['running','paused'].includes(state.focusDraft?.status)" class="link-button next-focus" style="white-space:normal;overflow-wrap:anywhere" @click="emit('focus',nextItem.task.id)">下一项 · {{nextItem.start}} {{nextItem.task.title}} · {{nextItem.minutes}} 分钟 → 开始专注</button>
+  <button v-else class="link-button" @click="emit('navigate','focus')">{{state.focusDraft?.status==='running'?'查看进行中的专注':state.focusDraft?.status==='paused'?'继续专注':'开始专注'}}</button>
   <button v-if="dueReviews" class="link-button" @click="emit('review-due')">复习 {{dueReviews}} 道错题</button>
  </div>
  <div class="home-workspace"><div class="home-task-column">
