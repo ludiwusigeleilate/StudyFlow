@@ -30,7 +30,7 @@ assert.throws(()=>previewWriteTool({...withTask,tasks:[{...task,locked:true}]},{
 const focus=previewWriteTool(withTask,{...request,name:'start_study_session',args:{taskId:task.id}},options);
 assert.throws(()=>applyWriteTool(withTask,focus,confirmed),/主动触发/);let called=0;
 applyWriteTool(withTask,focus,{...confirmed,userTriggered:true,onFocusAction:()=>called++});assert.equal(called,1);
-assert.equal(WRITE_TOOLS.length,9);
+assert.equal(WRITE_TOOLS.length,10);
 console.log('PASS write tools: daily-series previews, immutability, validation, workspace, confirmation, undo and explicit focus');
 const reminder=previewWriteTool(withTask,{...request,name:'create_reminder',args:{taskId:task.id,minutesBefore:15}},options);
 assert.deepEqual(reminder.updates.settings.taskReminders,[{taskId:task.id,minutesBefore:15}]);
@@ -57,7 +57,7 @@ assert.equal(previewWriteTool({...withTask,settings:{taskReminders:Array.from({l
 console.log('PASS write review: replacement capacity, stable confirmation, focus prerequisites, reopening guard, safe IDs and bounded audit');
 assert.throws(()=>previewWriteTool({...withTask,tasks:[{...task,start:'',end:''}]},{...request,name:'create_reminder',args:{taskId:task.id,minutesBefore:10}},options),/开始时间/);
 assert.throws(()=>previewWriteTool({...withTask,tasks:[{...task,due:'2026-02-30'}]},{...request,name:'create_reminder',args:{taskId:task.id,minutesBefore:10}},options),/有效日期/);
-assert.equal(Object.keys(WRITE_TOOL_SCHEMAS).length,9);
+assert.equal(Object.keys(WRITE_TOOL_SCHEMAS).length,10);
 for(const schema of Object.values(WRITE_TOOL_SCHEMAS))assert.equal(schema.additionalProperties,false);
 assert.throws(()=>previewWriteTool(state,{...request,name:'apply_schedule_changes',args:{actions:[{type:'update_timetable',mode:'merge',windows:[{label:'课',kind:'busy',weekdays:[1],start:'08:00',end:'09:00',injected:true}]}]}},options),/白名单/);
 assert.throws(()=>previewWriteTool(state,{...request,args:{values:{...request.args.values,completionCriteria:'x'.repeat(501)}}},options),/完成标准/);
@@ -121,3 +121,14 @@ assert.equal(state.tasks.length,0);
 const retained={...state,sessions:[{taskId:51,date:'2026-10-10',minutes:5}],settings:{taskReminders:[{taskId:52,minutesBefore:10}]}};
 assert.equal(previewWriteTool(retained,request,options).updates.tasks[0].id,53);
 assert.equal(previewWriteTool(retained,seriesRequest,options).updates.tasks[0].id,53);
+
+{
+ const initial={...state,tasks:preview.updates.tasks};
+ const args={actions:[{type:'edit_times',mode:'shift',offsetMinutes:60,ids:[initial.tasks[0].id]}],items:[{...request.args.values,title:'新任务'}]};
+ const batch=previewWriteTool(initial,{...request,name:'task_batch',args},options);
+ const saved=applyWriteTool(initial,batch,confirmed).updates;
+ assert.deepEqual(saved.tasks.map(t=>t.start),['09:00','08:00']);
+ assert.deepEqual(undoWriteTool({...initial,...saved},batch,options).updates.tasks,initial.tasks);
+ assert.throws(()=>previewWriteTool(initial,{...request,name:'task_batch',args:{...args,items:[...args.items,...args.items]}},options));
+ assert.equal(initial.tasks[0].start,'08:00');
+}

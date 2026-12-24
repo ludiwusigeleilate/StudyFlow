@@ -8001,7 +8001,7 @@
         {
           "id": "p4-08-sync-diff-repreview",
           "phase": 4,
-          "title": "同步差异重预览（UI 已实现；确定性运行器待补自动刷新步骤）",
+          "title": "同步差异重预览",
           "covers": [
             "过期预览",
             "同步差异",
@@ -8014,12 +8014,7 @@
           },
           "history": [],
           "request": "把明天数学挪到周日，其他都别动。",
-          "pending": true,
-          "requires": [
-            "phase4.sync-diff-repreview"
-          ],
-          "pendingReason": "StudyAI 等待期已实现差异提示与自动重预览：tests/agent-intelligence-phase4-ui.cjs 实测外部新增任务占用目标时段后，界面提示差异并重算到 09:10–10:10，再经用户确认和撤销；本确定性运行器的 confirm 步骤尚未模拟 StudyAI watcher 的自动刷新，因此仍记为待集成，不代表 UI 行为未实现。",
-          "probeNote": "该条保留为 runner 待补步骤；UI 层同步差异重预览已由 tests/agent-intelligence-phase4-ui.cjs 在 1360 浅色与 390 深色验证；p4-03 继续验证确认时版本保护与零写入。",
+          "requires": ["phase4.sync-diff-repreview"],
           "expected": {
             "taskIds": [
               101
@@ -8034,7 +8029,7 @@
             "followUp": true,
             "previewOnly": true,
             "readOnly": false,
-            "notes": "UI 已实现差异提示+自动重预览（phase4-ui）；runner 的 confirm 步骤尚未模拟 watcher 刷新，故保持 pending，不冒充 runner 已通过。",
+            "notes": "同步后重算并等待确认。",
             "toolSequence": [
               "move_tasks"
             ]

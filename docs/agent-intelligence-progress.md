@@ -289,3 +289,9 @@
 2. 在 `agent-graph.mjs`/`agent-tools.mjs`/`StudyAI.vue`/`App.vue` 注册并接通 `buildRollingPlan`：动作 → 预览（建议/原因/110 分钟槽位/跳过）→ 用户确认 → 单次保存 → 整批撤销 → checkpoint 恢复；确认走 `applyRollingPlan`，不要复用会拒绝有 `actual/session` 任务的 `update_task`/`move_tasks` 守卫。
 3. 补阶段 5 UI 回归（1360/390、明暗主题）与失败/过期/账号隔离；更新口语回归 runner 的 `p4-08` 与 phase5 UI 断言。
 4. 如需真实模型验证，先让用户明确预算与授权，仅用本机安全配置和合成数据，不提交密钥/真实学习记录。
+
+## Codex 接续验收
+
+基线 c7cc0f2。修复编辑时间、同步刷新后恢复全选的问题。重启仅恢复保留项。七日复盘通过 rolling_plan 进入现有审批流程，保留已学任务的总时长，建议空档与实际固定时段分开展示。task_batch 支持先改期或调整时段再创建任务，整批确认及撤销。分段任务可逐段编辑。单次普通安排最多 12 个动作，组合新增最多 30 项。
+
+已执行 npm run verify，口语模拟 40 条通过，含同步重算。四组 agent-intelligence 界面脚本及 agent-ui、agent-write-ui、assistant-actions-ui 均通过。新增回归包括编辑后选择、同步重启、组合创建与撤销、七日复盘和 150 分钟已学 40 分钟的恢复确认。浏览器宽度模拟及合成数据，未覆盖生产同步和原生真机。

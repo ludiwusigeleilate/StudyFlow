@@ -84,8 +84,7 @@ const CAPABILITIES = {
   },
   'phase4.sync-diff-repreview': {
     label: '阶段 4 同步期间变化时展示差异并重算预览',
-    implemented: false,
-    reason: 'UI 层已实现差异提示与自动重预览（tests/agent-intelligence-phase4-ui.cjs 验证）；本运行器的 confirm 步尚未模拟 StudyAI watcher 自动刷新，故保留为 runner 待补步骤',
+    implemented: true,
   },
   'phase5.rolling-plan': {
     label: '阶段 5 个性化滚动规划（剩余 110 / 次日 150 / 样本不足沿用）',
@@ -475,6 +474,16 @@ async function runRecord(record) {
       const stateBefore = clone(ctx.state);
       const commitsBefore = ctx.commits;
       const undoBefore = ctx.undoStack.length;
+      if(step.expected?.outcome==='stale_diff_repreview'){
+        const fresh=assistantActions.revalidateAssistantProposal(ctx.state,ctx.draft.proposal,ctx.now);
+        assert.equal(fresh.changes[0].after.start,'09:10');
+        assert.equal(fresh.changes[0].after.end,'10:10');
+        assert.equal(ctx.commits,commitsBefore);
+        assert(same(ctx.state,stateBefore));
+        await ctx.graph.updateState(ctx.graph.configFor(threadId),{proposal:fresh,baselineVersion:scheduleVersion(ctx.state)});
+        ctx.draft={...ctx.draft,proposal:fresh};
+        continue;
+      }
       let res;
       try { res = await ctx.graph.approve(threadId); } catch (error) { res = { error: error.message, phase: 'failed' }; }
       const exp = step.expected || {};

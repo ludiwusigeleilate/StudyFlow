@@ -16,7 +16,7 @@ const server=http.createServer((req,res)=>{
    const local=n=>{const d=new Date();d.setDate(d.getDate()+n);return d.toLocaleDateString('sv-SE');};
    const days=[local(1),local(2)];
    const initial=window.__ui.get();initial.page='home';initial.theme=theme;initial.sessions=[];initial.events=[];
-   initial.tasks=[
+   initial.tasks=JSON.parse(localStorage.getItem("review-synced")||"null")||[
     {id:701,title:'数学第1天',subject:'数学',due:days[0],minutes:60,priority:'高',start:'08:00',end:'09:00',done:false,actual:0},
     {id:702,title:'英语第1天',subject:'英语',due:days[0],minutes:60,priority:'中',start:'19:00',end:'20:00',done:false,actual:0},
     {id:703,title:'数学第2天',subject:'数学',due:days[1],minutes:60,priority:'高',start:'08:00',end:'09:00',done:false,actual:0},
@@ -27,6 +27,8 @@ const server=http.createServer((req,res)=>{
    window.__ui.freeConfigured=true;window.__ui.calls=[];window.__ui.dates=days;
    window.studyflowDesktop.askAI=async input=>{
     window.__ui.calls.push(input);const q=JSON.parse(input.question),text=q.request;const current=text.includes('本轮消息：')?text.split('本轮消息：').at(-1):text;
+    if(current.includes('新增写作'))return {ok:true,answer:JSON.stringify({reply:'混合清单',actions:[{type:'tool',tool:'task_batch',args:{actions:[{type:'edit_times',mode:'shift',ids:[701],offsetMinutes:30}],items:[{title:'写作',subject:'英语',due:days[0],minutes:30,priority:'中',start:'10:00',end:'10:30'}]}}]})};
+    if(current.includes('复盘'))return {ok:true,answer:JSON.stringify({reply:'复盘',actions:[{type:'rolling_plan',startDate:days[0]}]})};
     if(current.includes('都往后挪半小时'))return {ok:true,answer:JSON.stringify({reply:'四项各后移半小时，请核对分组清单。',actions:[{type:'edit_times',selector:{subjects:['数学','英语'],startDate:days[0],endDate:days[1]},mode:'shift',offsetMinutes:30}]})};
     if(current.includes('只保留英语的调整'))return {ok:true,answer:JSON.stringify({reply:'只保留英语的调整，数学恢复原计划。',actions:[],draft:{mode:'revise',retain:{subjects:['英语']}}})};
     return {ok:true,answer:JSON.stringify({reply:'请继续说明需求。',actions:[]})};
@@ -66,6 +68,18 @@ const server=http.createServer((req,res)=>{
   const confirm=page.getByRole('button',{name:'确认应用调整',exact:true});
   assert.equal(await confirm.isEnabled(),true,'confirmation remains available with a non-empty subset');
   await preview.screenshot({path:path.join(shots,`${mobile?'mobile':'desktop'}-grouped-partial.png`)});
+  await page.evaluate(()=>{const before=window.__ui.get(),snapshot=JSON.parse(JSON.stringify(before));snapshot.tasks.push({...snapshot.tasks[0],id:799,title:'同步新增',start:'16:00',end:'17:00'});localStorage.setItem('review-synced',JSON.stringify(snapshot.tasks));window.__ui.emit({workspaceId:'ui-account',before,snapshot});});
+  await page.getByText(/已按最新日程重新计算预览/).first().waitFor({timeout:5000});
+  await page.waitForTimeout(300);
+  await page.reload();
+  if(mobile)await page.getByRole('navigation',{name:'手机学习导航'}).getByRole('button',{name:'小砚',exact:true}).click();
+  await preview.waitFor({timeout:5000});
+  assert.equal(await preview.locator('.assistant-change').count(),3);
+  await page.getByRole('button',{name:'取消调整',exact:true}).click();
+  await page.evaluate(()=>localStorage.removeItem('review-synced'));
+  await page.reload();
+  if(mobile)await page.getByRole('navigation',{name:'手机学习导航'}).getByRole('button',{name:'小砚',exact:true}).click();
+  await askShift();await firstMath.uncheck();
   // Two synchronous clicks must still save only one batch.
   await page.evaluate(()=>{const button=[...document.querySelectorAll('button')].find(item=>item.textContent.trim()==='确认应用调整');button.click();button.click();});
   await page.waitForFunction(()=>{const t=window.__ui.get().tasks;return t.find(x=>x.id===702).start==='19:30'&&t.find(x=>x.id===703).start==='08:30';});
@@ -81,6 +95,7 @@ const server=http.createServer((req,res)=>{
 
   // Inline edit one item; this is recalculated against the original snapshot and remains preview-only.
   await askShift();
+  await firstMath.uncheck();
   const english=preview.locator('.assistant-change').filter({hasText:'英语第1天'});
   await english.getByRole('button',{name:'编辑时间',exact:true}).click();
   const form=english.locator('form.assistant-change-edit');await form.waitFor();
@@ -88,12 +103,13 @@ const server=http.createServer((req,res)=>{
   await form.getByRole('button',{name:'保存并重算',exact:true}).click();
   await page.waitForFunction(()=>{const article=[...document.querySelectorAll('.assistant-change')].find(item=>item.innerText.includes('英语第1天'));return article&&article.innerText.includes('20:00')&&article.innerText.includes('21:00');},null,{timeout:6000});
   assert.equal(await preview.locator('.assistant-change').count(),4,'editing one item keeps the other preview items');
+  assert.equal(await firstMath.isChecked(),false);
   body=await preview.innerText();assert(body.includes('08:30')&&body.includes('19:30'),'other selected items keep their recalculated shifts');
   assert.equal(await page.evaluate(()=>window.__ui.calls.length),2,'inline edit is local and does not call the model');
   assert.deepEqual(await tasks(),original,'inline edit never writes');
   await confirm.click();
   await page.waitForFunction(()=>{const t=window.__ui.get().tasks.find(x=>x.id===702);return t.start==='20:00'&&t.end==='21:00';});
-  assert.equal((await task(701)).start,'08:30');
+  assert.equal((await task(701)).start,'08:00');
   assert.equal((await task(703)).start,'08:30');
   await page.getByRole('button',{name:'撤销上次助手调整',exact:true}).click();
   await page.waitForFunction(()=>window.__ui.get().tasks.every(t=>t.start==='08:00'||t.start==='19:00'));
@@ -115,6 +131,36 @@ const server=http.createServer((req,res)=>{
   await page.waitForFunction(()=>window.__ui.get().tasks.every(t=>t.start==='08:00'||t.start==='19:00'));
   assert.deepEqual(await tasks(),original,'whole-batch undo after continuation restores original data');
   assert(await page.locator('.content-container').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'no horizontal overflow');
+  assert.deepEqual(errors,[]);
+  await send('第一天数学推迟半小时，再新增写作');
+  const batchConfirm=page.getByRole('button',{name:'确认执行工具'});
+  await batchConfirm.waitFor({timeout:6000});
+  assert.deepEqual(await tasks(),original);
+  await batchConfirm.click();
+  await page.waitForFunction(()=>window.__ui.get().tasks.length===5,null,{timeout:5000});
+  assert.equal((await task(701)).start,'08:30');
+  await page.getByRole('button',{name:'撤销上次助手调整',exact:true}).click();
+  await page.waitForFunction(()=>window.__ui.get().tasks.length===4,null,{timeout:5000});
+  assert.deepEqual(await tasks(),original);
+  await page.evaluate(()=>{
+    const before=window.__ui.get(),snapshot=JSON.parse(JSON.stringify(before));
+    snapshot.tasks=[{...before.tasks[0],start:'',end:'',minutes:150,actual:40}];
+    localStorage.setItem('review-synced',JSON.stringify(snapshot.tasks));
+    window.__ui.emit({workspaceId:'ui-account',before,snapshot});
+  });
+  await send('复盘并安排明天开始的七天');
+  await preview.waitFor({timeout:6000});
+  assert.match(await preview.innerText(),/110/);
+  assert.equal((await task(701)).actual,40);
+  await page.reload();
+  if(mobile)await navRolling();
+  async function navRolling(){await page.getByRole('navigation',{name:'手机学习导航'}).getByRole('button',{name:'小砚',exact:true}).click();}
+  await preview.waitFor({timeout:6000});
+  await confirm.click();
+  await page.waitForFunction(()=>window.__ui.get().tasks[0].remainingMinutes===110,null,{timeout:5000});
+  assert.equal((await task(701)).minutes,150);
+  await page.getByRole('button',{name:'撤销上次助手调整',exact:true}).click();
+  await page.waitForFunction(()=>window.__ui.get().tasks[0].remainingMinutes!==110,null,{timeout:5000});
   assert.deepEqual(errors,[]);
   await context.close();
  }

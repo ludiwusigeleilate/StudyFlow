@@ -6,7 +6,7 @@ import {scheduleVersion} from './plan-history.mjs';
 import {previewAssistantActions,applyAssistantActions} from './assistant-actions.mjs';
 import {canonicalDate} from './growth-contract.mjs';
 
-export const WRITE_TOOLS=Object.freeze(['create_task','create_task_series','update_task','update_task_status','apply_schedule_changes','start_study_session','finish_study_session','create_reminder','save_user_preference']);
+export const WRITE_TOOLS=Object.freeze(['task_batch','create_task','create_task_series','update_task','update_task_status','apply_schedule_changes','start_study_session','finish_study_session','create_reminder','save_user_preference']);
 const object=(properties,required=[])=>({type:'object',additionalProperties:false,properties,required});
 const id={type:'integer',minimum:1},date={type:'string',format:'date'},clock={type:'string',pattern:'^$|^([01]\\d|2[0-3]):[0-5]\\d$'};
 const values={title:{type:'string',minLength:1,maxLength:60},category:{enum:['learning','work','life']},subject:{type:'string',maxLength:32},minutes:{type:'integer',minimum:5,maximum:600},priority:{enum:['高','中','低']},due:date,start:clock,end:clock,description:{type:'string',maxLength:4000},deadline:date,dependsOn:{type:'array',items:id,maxItems:30,uniqueItems:true},remainingMinutes:{type:'integer',minimum:0,maximum:600},completionCriteria:{type:'string',maxLength:500},scheduleBlocks:{type:'array',maxItems:30,items:object({id:{type:'string',maxLength:80},date,start:clock,end:clock},['date','start','end'])}};
@@ -16,11 +16,12 @@ const ids={type:'array',items:id,minItems:1,maxItems:100,uniqueItems:true};
 const timeWindow=object({start:clock,end:clock},['start','end']);
 const action={oneOf:[object({type:{const:'edit_times'},ids:{...ids,maxItems:365},mode:{enum:['clear','set','shift']},start:clock,end:clock,offsetMinutes:{type:'integer'}},['type','ids','mode']),object({type:{const:'move_tasks'},ids,date,timeWindow},['type','ids','date']),object({type:{const:'replan'},ids,startDate:date,endDate:date,timeWindow},['type','ids','startDate','endDate']),object({type:{const:'save_user_preference'},values:preferences},['type','values']),object({type:{const:'update_timetable'},mode:{enum:['merge','replace']},windows:{type:'array',minItems:1,maxItems:30,items:object({label:{type:'string',maxLength:40},kind:{enum:['study','busy']},weekdays:{type:'array',items:{type:'integer',minimum:0,maximum:6},minItems:1,maxItems:7,uniqueItems:true},start:clock,end:clock,weekPattern:{enum:['weekly','odd','even']},termStart:date,termEnd:date},['label','kind','weekdays','start','end'])}},['type','mode','windows'])]};
 export const WRITE_TOOL_SCHEMAS=Object.freeze({
+ task_batch:object({actions:{type:'array',items:action,minItems:1,maxItems:12},items:{type:'array',items:object(values,['title','minutes','priority','due']),minItems:1,maxItems:30}},['actions','items']),
  create_task:object({values:object(values,['title','minutes','priority','due'])},['values']),
  create_task_series:{...object({values:seriesValues,items:{type:'array',minItems:1,maxItems:30,items:seriesValues},rule:{enum:['daily','weekdays','weekly']},count:{type:'integer',minimum:2,maximum:365}},['rule','count']),oneOf:[{required:['values']},{required:['items']}]},
  update_task:object({taskId:id,values:object(values)},['taskId','values']),
  update_task_status:{...object({taskId:id,done:{type:'boolean'},status:{enum:['pending','paused','skipped','done']}},['taskId']),oneOf:[{required:['done'],not:{required:['status']}},{required:['status'],not:{required:['done']}}]},
- apply_schedule_changes:object({actions:{type:'array',items:action,minItems:1,maxItems:3}},['actions']),
+ apply_schedule_changes:object({actions:{type:'array',items:action,minItems:1,maxItems:12}},['actions']),
  start_study_session:object({taskId:id},['taskId']),finish_study_session:object({taskId:id},['taskId']),
  create_reminder:object({taskId:id,minutesBefore:{type:'integer',minimum:0,maximum:1440}},['taskId','minutesBefore']),
  save_user_preference:object({values:preferences},['values']),
@@ -92,7 +93,20 @@ function previewSeries(state,request,now){
 }
 export function previewWriteTool(state,request,options={}){
  guard(request,options);const now=options.now||new Date(),args=request.args;let updates={},focusAction=null;
- if(request.name==='create_task_series')updates={tasks:previewSeries(state,request,now)};
+ if(request.name==='task_batch'){
+  whitelist(args,['actions','items']);
+  if(!Array.isArray(args.items)||!args.items.length||args.items.length>30||!Array.isArray(args.actions)||!args.actions.length||args.actions.length>12||args.actions.some(a=>!['move_tasks','edit_times','replan'].includes(a.type)))throw Error('请提供改期动作和新增任务');
+  const schedule=previewWriteTool(state,{...request,name:'apply_schedule_changes',args:{actions:args.actions}},options);
+  let tasks=schedule.updates.tasks;
+  for(const values of args.items){
+    const created=previewWriteTool({...state,tasks},{...request,name:'create_task',args:{values}},options);
+    tasks=created.updates.tasks;
+    const item=tasks.at(-1);
+    if(taskBlocks(item).some(b=>state.events?.some(e=>!e.done&&e.date===b.date&&e.time>=b.start&&e.time<b.end)))throw Error('新增任务与事件冲突');
+  }
+  updates={tasks};
+ }
+ else if(request.name==='create_task_series')updates={tasks:previewSeries(state,request,now)};
  else if(request.name==='create_task'||request.name==='update_task'){
   const editing=request.name==='update_task';whitelist(args,editing?['taskId','values']:['values']);whitelist(args.values,fields);
   if(args.values.completionCriteria!==undefined&&(typeof args.values.completionCriteria!=='string'||args.values.completionCriteria.length>500))throw Error('完成标准最多500字');
@@ -122,17 +136,18 @@ export function previewWriteTool(state,request,options={}){
   if(request.name==='start_study_session'&&(task.dependsOn||[]).some(id=>!taskFor(state,id).done))throw Error('请先完成前置任务');
   if(request.name==='finish_study_session'&&(!state.focusDraft||state.focusDraft.taskId!==task.id||state.focusDraft.status==='idle'))throw Error('没有对应的进行中专注');focusAction={name:request.name,taskId:task.id};
  }
- const reversible=['create_task','create_task_series','update_task','update_task_status'].includes(request.name);
+ const reversible=['task_batch','create_task','create_task_series','update_task','update_task_status'].includes(request.name);
  const changes=reversible?(updates.tasks||[]).filter(task=>!same(task,state.tasks.find(before=>before.id===task.id))).map(after=>({id:after.id,before:state.tasks.find(task=>task.id===after.id)||null,after})):[];
  const sessionBaseline=(state.sessions||[]).filter(session=>changes.some(change=>change.id===session.taskId));
  const reminderChanges=request.name==='create_reminder'?{before:state.settings?.taskReminders||[],after:updates.settings.taskReminders}:null;
  const counted=!['apply_schedule_changes','save_user_preference'].includes(request.name);
  const counts={matched:request.name==='create_task_series'?changes.length:counted?1:0,changed:request.name==='create_task_series'?changes.length:counted?changes.length||(['create_reminder','start_study_session','finish_study_session'].includes(request.name)?1:0):0,unchanged:0,skipped:0,conflicts:0};
+ if(request.name==='task_batch')counts.matched=counts.changed=changes.length;
  return clone({request,baseScheduleVersion:scheduleVersion(state),updates,focusAction,changes,sessionBaseline,reminderChanges,counts});
 }
 export function undoWriteTool(state,proposal,{now=new Date()}={}){
  const name=proposal?.request?.name;
- if(!['create_task','create_task_series','update_task','update_task_status','create_reminder'].includes(name))return {updates:{},restored:0,kept:1};
+ if(!['task_batch','create_task','create_task_series','update_task','update_task_status','create_reminder'].includes(name))return {updates:{},restored:0,kept:1};
  if(name==='create_reminder'){
   const change=proposal.reminderChanges;
   if(!change||!same(state.settings?.taskReminders||[],change.after))return {updates:{},restored:0,kept:1};
@@ -155,7 +170,7 @@ export function undoWriteTool(state,proposal,{now=new Date()}={}){
    const affected=tasks.filter(task=>task.id===id||(task.dependsOn||[]).includes(id));
    if(affected.some(task=>dependencyError(task,tasks)||taskConstraintError(task,tasks)||task.done&&(task.dependsOn||[]).some(before=>!tasks.find(item=>item.id===before)?.done))||validateTaskFields(change.before)||detectConflict(change.before,tasks,id))invalid.push(id);
    if(name==='update_task_status'&&isTaskActive(change.before)&&!isTaskActive(change.after)&&validateScheduleCapacity({...state,tasks},change.before))invalid.push(id);
-   if(name==='update_task'&&['due','start','end','minutes','deadline','dependsOn','scheduleBlocks'].some(key=>!same(change.before[key],change.after[key]))){
+   if((name==='update_task'||name==='task_batch')&&['due','start','end','minutes','deadline','dependsOn','scheduleBlocks'].some(key=>!same(change.before[key],change.after[key]))){
     try{validateTasks({...state,tasks},tasks,change.before,now);}catch{invalid.push(id);}
    }
   }

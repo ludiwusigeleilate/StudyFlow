@@ -38,9 +38,9 @@ export function dailyTaskRequest(value,today=localDay()){
  return {title,due,repeat:'daily',count,...(minutes>=5&&minutes<=600?{minutes}:{})};
 }
 const allowedTools={
- plan:['create_plan'],reschedule:['edit_times','move_tasks','replan'],timetable:['update_timetable','replan','move_tasks'],
- task:['edit_times','create_task','update_task','update_task_status','create_reminder'],focus:['start_study_session','finish_study_session'],
- preference:['save_user_preference'],review:[],check:[],'organize-notes':[],
+ plan:['rolling_plan','create_plan'],reschedule:['rolling_plan','edit_times','move_tasks','replan'],timetable:['update_timetable','replan','move_tasks'],
+ task:['edit_times','task_batch','create_task','update_task','update_task_status','create_reminder'],focus:['start_study_session','finish_study_session'],
+ preference:['save_user_preference'],review:['rolling_plan'],check:[],'organize-notes':[],
 };
 export function skillAcceptsAction(skill,action){
  return !skill||action.type==='query'||allowedTools[skill.id]?.includes(action.type==='tool'?action.tool:action.type);

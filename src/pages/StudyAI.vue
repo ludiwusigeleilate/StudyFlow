@@ -418,7 +418,7 @@ function toggleChangeSelection(id,checked){
 }
 function openChangeEdit(change){
   if(busy.value||expiredDraft.value||!draft.value)return;
-  editingChangeId.value=change.id;changeEditError.value='';changeEdit.value={date:change.after.due,start:change.after.start||'',end:change.after.end||''};
+  editingChangeId.value=change.id;changeEditError.value='';changeEdit.value={blocks:change.after.scheduleBlocks?.map(b=>({...b})),date:change.after.due,start:change.after.start||'',end:change.after.end||''};
 }
 function closeChangeEdit(){editingChangeId.value=null;changeEditError.value='';}
 async function saveChangeEdit(change){
@@ -428,12 +428,14 @@ async function saveChangeEdit(change){
   if(Boolean(start)!==Boolean(end)&&!(start===''&&end==='')){changeEditError.value='请同时填写开始和结束时间';return;}
   applying.value=true;changeEditError.value='';
   try{
-    const patch={date,...(start||end?{start,end}:{})};
+    const patch=fields.blocks?.length?{blocks:fields.blocks.map(b=>({...b}))}:{date,start,end};
     const proposal=freeze(overrideScheduleChange(props.state,pending.fullProposal||pending.proposal,change.id,patch,new Date()));
     if(draft.value!==pending||props.workspaceKey!==pending.scope)return;
-    draft.value={...pending,proposal,fullProposal:proposal};editingChangeId.value=null;
+    const fullProposal=proposal;
+    const selected=keepSelection(pending,fullProposal);
+    draft.value={...pending,proposal:selected,fullProposal};editingChangeId.value=null;
     if(pending.threadId){
-      try{const graph=await getStudyAgentGraph(),config=graph.configFor(pending.threadId),snapshot=await graph.getState(config);if(snapshot.values?.proposal)await graph.updateState(config,{proposal});}catch{}
+      try{const graph=await getStudyAgentGraph(),config=graph.configFor(pending.threadId),snapshot=await graph.getState(config);if(snapshot.values?.proposal)await graph.updateState(config,{proposal:selected});}catch{}
     }
   }catch(e){if(draft.value===pending)changeEditError.value=e.message;}
   finally{applying.value=false;}
@@ -442,19 +444,18 @@ function freeze(value){if(value&&typeof value==='object'){Object.values(value).f
 watch(()=>props.workspaceKey,()=>{pendingEntry.value=null;invalidate();messages.value=[];images.value=[];noteDraft.value=null;question.value='';conversationRefs.value={lastQuery:null,lastExecuted:null};});
 watch(()=>props.agentWorkspaceId,()=>{pendingEntry.value=null;invalidate();messages.value=[];images.value=[];noteDraft.value=null;question.value='';conversationRefs.value={lastQuery:null,lastExecuted:null};agentGraph=null;agentGraphWorkspace='';restoredWorkspace='';nextTick(()=>restorePendingApproval());});
 watch(()=>props.state.settings,settings=>{webSearch.value=settings?.agentWebSearch!==false;},{deep:true});
+function keepSelection(pending,full){
+  if(!pending.fullProposal||pending.fullProposal===pending.proposal)return full;
+  const selected=pending.proposal.changes.map(c=>c.id).filter(id=>full.changes.some(c=>c.id===id));
+  return freeze(refineScheduleSelection(props.state,full,selected,new Date()));
+}
 async function refreshDraftAfterExternalChange(pending,summary){
   if(draft.value!==pending)return;
   const full=pending.fullProposal||pending.proposal;
   let freshFull=null,freshProposal=null;
   try{
     try{freshFull=freeze(revalidateAssistantProposal(props.state,full,new Date()));}catch{ if(full===pending.proposal)throw Error('refresh failed'); }
-    if(freshFull){
-      if(!pending.fullProposal||full===pending.proposal)freshProposal=freshFull;
-      else{
-        const selected=(pending.proposal.changes||[]).map(change=>change.id).filter(id=>freshFull.changes.some(change=>change.id===id));
-        freshProposal=selected.length?freeze(refineScheduleSelection(props.state,freshFull,selected,new Date())):freshFull;
-      }
-    }
+    if(freshFull)freshProposal=keepSelection(pending,freshFull);
     if(!freshProposal)throw Error('refresh failed');
   }catch{
     if(draft.value===pending)invalidate(`等待确认期间日程发生变化：${summary}。旧预览已作废，已保留最新数据；请重新提出需求。`);
@@ -467,7 +468,7 @@ async function refreshDraftAfterExternalChange(pending,summary){
   if(pending.threadId){
     try{
       const graph=await getStudyAgentGraph(),config=graph.configFor(pending.threadId),snapshot=await graph.getState(config);
-      if(snapshot.values?.proposal)await graph.updateState(config,{proposal:freshFull,baselineVersion:scheduleVersion(props.state)});
+      if(snapshot.values?.proposal)await graph.updateState(config,{proposal:freshProposal,baselineVersion:scheduleVersion(props.state)});
     }catch{}
   }
 }
@@ -859,17 +860,28 @@ function windowText(window){return `${window.label} · ${window.kind==='busy'?'�
           <p v-if="draft.proposal.counts" class="assistant-counts" aria-label="清单统计">本次匹配 {{draft.proposal.counts.matched}} 项 · 变更 {{draft.proposal.counts.changed}} 项 · 未变化 {{draft.proposal.counts.unchanged}} 项 · 跳过 {{draft.proposal.counts.skipped}} 项 · 冲突 {{draft.proposal.counts.conflicts}} 项</p>
           <section v-if="draft.proposal.preferences" class="assistant-preferences"><h4>学习偏好修改</h4><p v-for="(value,key) in draft.proposal.preferences.after" :key="key"><strong>{{PREFERENCE_LABELS[key]}}</strong><br>{{draft.proposal.preferences.before[key]??'使用默认设置'}} → {{key==='studyPreference'&&value===''?'清空备注':value}}</p><p class="setting-hint">仅修改列出的偏好；现有任务和课表不会自动移动。</p></section>
           <div v-if="displayChanges.length" class="assistant-change-list">
-            <p class="setting-hint assistant-selection-hint">共 {{displayChanges.length}} 项，已勾选 {{draft.proposal.changes.length}} 项将保存；取消勾选会重新检查依赖，未勾选项保持原安排。</p>
+            <p v-if="draft.proposal.rolling" class="setting-hint">{{draft.proposal.reply}} · 整批确认后可撤销</p>
+            <p v-else class="setting-hint assistant-selection-hint">共 {{displayChanges.length}} 项，已勾选 {{draft.proposal.changes.length}} 项将保存；取消勾选会重新检查依赖，未勾选项保持原安排。</p>
             <div v-for="group in groupedChanges" :key="group.date" class="assistant-change-group">
               <h4 class="assistant-date-heading">{{group.date}}<span>{{group.items.length}} 项</span></h4>
               <article v-for="change in group.items" :key="change.id" class="assistant-change" :class="{deselected:!selectedChangeSet.has(change.id)}">
-                <label class="assistant-change-select"><input type="checkbox" :checked="selectedChangeSet.has(change.id)" :disabled="busy||expiredDraft" :aria-label="`保留 ${change.before.title} 的调整`" @change="toggleChangeSelection(change.id,$event.target.checked)"></label>
-                <div class="assistant-change-body"><strong>{{change.before.title}}</strong><p><span>原安排：{{previewTime(change.before)}}</span><span aria-hidden="true"> → </span><span>调整后：{{previewTime(change.after)}}</span></p><p class="assistant-change-duration"><template v-if="change.before.minutes!==change.after.minutes">时长 {{change.before.minutes}} → {{change.after.minutes}} 分钟（{{change.after.minutes>change.before.minutes?'+':''}}{{change.after.minutes-change.before.minutes}}）</template><template v-else>时长保持 {{change.after.minutes}} 分钟</template><button v-if="selectedChangeSet.has(change.id)" type="button" class="link-button assistant-change-edit-toggle" :disabled="busy||expiredDraft" @click="openChangeEdit(change)">编辑时间</button></p>
+                <label v-if="!draft.proposal.rolling" class="assistant-change-select"><input type="checkbox" :checked="selectedChangeSet.has(change.id)" :disabled="busy||expiredDraft" :aria-label="`保留 ${change.before.title} 的调整`" @change="toggleChangeSelection(change.id,$event.target.checked)"></label>
+                <div class="assistant-change-body"><strong>{{change.before.title}}</strong><p><span>原安排：{{previewTime(change.before)}}</span><span aria-hidden="true"> → </span><span>调整后：{{previewTime(change.after)}}</span></p><p v-if="draft.proposal.rolling" class="setting-hint">{{change.reason}}</p><p v-else class="assistant-change-duration"><template v-if="change.before.minutes!==change.after.minutes">时长 {{change.before.minutes}} → {{change.after.minutes}} 分钟（{{change.after.minutes>change.before.minutes?'+':''}}{{change.after.minutes-change.before.minutes}}）</template><template v-else>时长保持 {{change.after.minutes}} 分钟</template><button v-if="selectedChangeSet.has(change.id)" type="button" class="link-button assistant-change-edit-toggle" :disabled="busy||expiredDraft" @click="openChangeEdit(change)">编辑时间</button></p>
                   <form v-if="editingChangeId===change.id" class="assistant-change-edit" @submit.prevent="saveChangeEdit(change)">
-                    <label>日期 <input v-model="changeEdit.date" type="date" :min="today" :disabled="busy"></label>
+                    <template v-if="changeEdit.blocks?.length">
+                      <fieldset v-for="(block,index) in changeEdit.blocks" :key="block.id">
+                        <legend>第 {{index+1}} 段</legend>
+                        <label>日期 <input type="date" v-model="block.date" :min="today" required></label>
+                        <label>开始 <input type="time" v-model="block.start" required></label>
+                        <label>结束 <input type="time" v-model="block.end" required></label>
+                      </fieldset>
+                    </template>
+                    <template v-else>
+                    <label>日期 <input v-model="changeEdit.date"  type="date" :min="today" :disabled="busy"></label>
                     <label>开始 <input v-model="changeEdit.start" type="time" :disabled="busy"></label>
                     <label>结束 <input v-model="changeEdit.end" type="time" :disabled="busy"></label>
-                    <p class="setting-hint">修改后按原始日程重新校验冲突、容量与依赖；分段任务请继续对话调整。</p>
+                    </template>
+                    <p class="setting-hint">修改后重新校验冲突与依赖。</p>
                     <p v-if="changeEditError" class="form-error" role="alert">{{changeEditError}}</p>
                     <div class="assistant-actions"><button class="sf-button primary" type="submit" :disabled="busy">保存并重算</button><button class="sf-button secondary" type="button" :disabled="busy" @click="closeChangeEdit">取消编辑</button></div>
                   </form>

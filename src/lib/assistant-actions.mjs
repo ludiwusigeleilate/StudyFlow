@@ -1,7 +1,8 @@
+import {buildRollingPlan,applyRollingPlan,undoRollingPlan} from './agent-rolling-plan.mjs';
 import {matchesTask} from './agent-compute.mjs';
 import {suggestConflictAlternatives} from './agent-conflict.mjs';
 import assistantRouting from '../../shared/assistant-routing.json' with {type:'json'};
-import {taskBlocks,isTaskActive,shiftTaskSchedule,normalizeTaskSchedule} from './task-schedule.mjs';
+import {normalizeTaskSchedule,scheduleError,taskBlocks,isTaskActive,shiftTaskSchedule} from './task-schedule.mjs';
 import {previewPreferences,patchPreferences,preferenceValue} from './agent-preferences.mjs';
 import {scheduleVersion} from './plan-history.mjs';
 import {taskConstraintError} from './task-constraints.mjs';
@@ -155,13 +156,14 @@ export function parseAssistantAnswer(answer){
   const text=answer.trim().replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,'');
   if(!text.startsWith('{'))return {reply:answer,actions:[]};
   let result;try{result=JSON.parse(text);}catch{throw Error('助手返回的调整内容不完整，未修改数据，请重试');}
-  if(typeof result.reply!=='string'||result.reply.length>12000||!Array.isArray(result.actions)||result.actions.length>(result.actions.every(a=>a?.type==='query')?assistantRouting.queryLimit:3))throw Error('助手的调整格式无效，未修改数据');
-  if(result.actions.some(a=>!a||!['edit_times','move_tasks','update_timetable','replan','create_plan','query','save_user_preference','tool'].includes(a.type)))throw Error('不支持这类助手操作，未修改数据');
+  if(typeof result.reply!=='string'||result.reply.length>12000||!Array.isArray(result.actions)||result.actions.length>(result.actions.every(a=>a?.type==='query')?assistantRouting.queryLimit:12))throw Error('助手的调整格式无效，未修改数据');
+  if(result.actions.some(a=>!a||!['rolling_plan','edit_times','move_tasks','update_timetable','replan','create_plan','query','save_user_preference','tool'].includes(a.type)))throw Error('不支持这类助手操作，未修改数据');
   if(result.actions.some(a=>a.type==='tool')&&(result.actions.length!==1||Object.keys(result.actions[0]).some(key=>!['type','tool','args'].includes(key))))throw Error('写入工具需单独预览确认');
   if(result.actions.some(a=>a.type==='query')&&result.actions.some(a=>a.type!=='query'))throw Error('查询与修改需分步执行，未修改数据');
   if(result.actions.some(a=>a.type==='create_plan')&&result.actions.length!==1)throw Error('新增计划与调整已有任务需分步确认，未修改数据');
   if(result.actions.some(action=>action.type==='save_user_preference'&&Object.keys(action).some(key=>!['type','values'].includes(key))))throw Error('学习偏好工具包含未知参数');
   if(result.actions.some(action=>action.type==='save_user_preference')&&result.actions.length!==1)throw Error('学习偏好需单独预览确认');
+  if(result.actions.some(a=>a.type==='rolling_plan')&&(result.actions.length!==1||result.draft||Object.keys(result.actions[0]).some(k=>!['type','startDate'].includes(k))))throw Error('七日复盘只接受开始日期，请单独生成');
   let draft;
   if(Object.hasOwn(result,'draft')){
    const value=result.draft;
@@ -251,13 +253,33 @@ function applyChosenSlot(task,choice,action,working,now){
   validateChosenSlot(task,choice,working,now);
   const duration=toMinute(choice.end)-toMinute(choice.start);
   const after={...task,due:choice.date,start:choice.start,end:choice.end,minutes:duration};
-  if(Number.isInteger(task.remainingMinutes)&&task.remainingMinutes!==task.minutes)after.remainingMinutes=duration;
+  if(Number.isInteger(task.remainingMinutes)&&duration!==task.minutes){
+    if(task.remainingMinutes!==task.minutes)throw Error('请保留独立剩余时长');
+    after.remainingMinutes=duration;
+  }
   return after;
 }
 
 function applyOverrideTask(task,patch,working,now){
-  if(!patch||typeof patch!=='object'||Array.isArray(patch)||Object.keys(patch).some(key=>!['date','start','end'].includes(key)))throw Error('编辑内容只支持日期、开始时间和结束时间');
-  if(task.scheduleBlocks?.length)throw Error('分段任务请继续对话调整具体时段');
+  if(!patch||typeof patch!=='object'||Array.isArray(patch)||Object.keys(patch).some(key=>!['date','start','end','blocks'].includes(key)))throw Error('编辑内容只支持日期、开始时间和结束时间');
+  if(task.scheduleBlocks?.length){
+    if(!Array.isArray(patch.blocks)||patch.blocks.length!==task.scheduleBlocks.length)throw Error('请逐段核对时间');
+    const blocks=task.scheduleBlocks.map((original,i)=>{
+      const {date,start,end}=patch.blocks[i];
+      return {id:original.id,date,start,end};
+    });
+    const invalid=scheduleError({...task,scheduleBlocks:blocks});if(invalid)throw Error(invalid);
+    for(const block of blocks){
+      validateChosenSlot(task,block,working,now);
+      if((working.settings?.examToolsEnabled&&working.examDate&&block.date>working.examDate)||working.goals?.some(g=>g.id===task.goalId&&g.deadline&&block.date>g.deadline))throw Error('分段超出截止日期');
+    }
+    const after=normalizeTaskSchedule({...task,scheduleBlocks:blocks});
+    if(Number.isInteger(task.remainingMinutes)&&after.minutes!==task.minutes){
+      if(task.remainingMinutes!==task.minutes)throw Error('请保留独立剩余时长');
+      after.remainingMinutes=after.minutes;
+    }
+    return after;
+  }
   const date=patch.date??task.due;
   if(!canonicalDate(date))throw Error('请选择有效的日期');
   let start=patch.start??task.start??'',end=patch.end??task.end??'';
@@ -402,8 +424,21 @@ function conflictReply(preview){
 }
 
 // Resolve model-selected ranges once. Confirmation replays only the exact IDs shown.
+function rollingPreview(state,action,now){
+ const plan=buildRollingPlan(state,{startDate:action.startDate,now});
+ const changes=plan.changes.filter(c=>c.changed).map(c=>({...c,id:c.taskId}));
+ const notes=[...plan.changes.filter(c=>!c.changed),...plan.skipped].map(c=>c.title+' · '+c.reason);
+ return {actions:[{type:'rolling_plan',startDate:plan.range.startDate}],reply:[plan.summary,...notes].join('\n'),
+   rolling:{kind:plan.kind,version:plan.version,range:plan.range,changes:plan.changes},changes,
+   baseScheduleVersion:scheduleVersion(state)};
+}
+
 export function previewAgentSchedule(state,parsed,learning,now=new Date(),options={}){
   const normalized=parseAssistantAnswer(JSON.stringify(parsed));
+  if(normalized.actions[0]?.type==='rolling_plan'){
+    if(!learning?.scope?.recordsComplete)throw Error('复盘需要完整任务资料');
+    return rollingPreview(state,normalized.actions[0],now);
+  }
   if(normalized.draft?.mode==='revise'){
     const pending=options.pendingDraft;
     if(!pending||pending.kind!=='schedule')throw Error('当前没有可继续的安排草稿，不能按草稿续改；请先提出具体调整，或说明要新建的内容');
@@ -509,6 +544,7 @@ export function completeExplicitTaskSelection(state,response,request='',history=
 // against the latest original data so confirmation still compares to the
 // committed snapshot, never to the previous preview.
 export function revalidateAssistantProposal(state,proposal,now=new Date()){
+  if(proposal.rolling)return rollingPreview(state,proposal.actions[0],now);
   let fresh;
   if(!Object.hasOwn(proposal,'baseChanges'))fresh=previewAssistantActions(state,{reply:proposal.reply,actions:proposal.actions},now,{choices:proposal.selectedChoices||{},overrides:proposal.overrides||{}});
   else{
@@ -580,7 +616,7 @@ export function refineScheduleSelection(state,proposal,selectedIds,now=new Date(
 
 export function overrideScheduleChange(state,proposal,taskId,patch,now=new Date()){
   if(!Number.isSafeInteger(taskId)||taskId<=0)throw Error('待编辑的任务无效');
-  if(!patch||typeof patch!=='object'||Array.isArray(patch)||Object.keys(patch).some(key=>!['date','start','end'].includes(key)))throw Error('编辑内容只支持日期、开始时间和结束时间');
+  if(!patch||typeof patch!=='object'||Array.isArray(patch)||Object.keys(patch).some(key=>!['date','start','end','blocks'].includes(key)))throw Error('编辑内容只支持日期、开始时间和结束时间');
   const change=(proposal.changes||[]).find(item=>item.id===taskId);
   if(!change)throw Error('该任务已不在待确认清单中');
   const base={date:change.after.due,start:change.after.start||'',end:change.after.end||''};
@@ -604,12 +640,17 @@ export function applyAssistantActions(state,proposal,now=new Date()){
   const {autoShifted,...expected}=proposal;
   if(!sameRecord(fresh,expected))throw Error('任务、课表或可用时间已经变化，请重新查看预览');
   if(fresh.conflicts?.length)throw Error('仍有时间冲突未选择候选时段，尚未修改任何安排');
+  if(fresh.rolling)return {tasks:applyRollingPlan(state,fresh.rolling,{now}).tasks};
   if(fresh.preferences)return {settings:patchPreferences(state.settings,fresh.preferences.after)};
   const changes=new Map(fresh.changes.map(c=>[c.id,c.after]));
   return {tasks:state.tasks.map(t=>changes.get(t.id)||t),...(fresh.timetable?{settings:{...state.settings,studyTimetable:fresh.timetable.after}}:{}),...(fresh.changes.length?{selectedDate:fresh.changes[0].after.due,mode:'fixed'}:{})};
 }
 
 export function undoAssistantActions(state,proposal){
+  if(proposal.rolling){
+    const {tasks,restored,kept}=undoRollingPlan(state,proposal.rolling);
+    return {updates:{tasks},restored,kept};
+  }
   if(proposal.preferences){const entries=Object.entries(proposal.preferences.after);if(entries.some(([key,value])=>preferenceValue(state.settings,key)!==value))return {updates:{},restored:0,kept:1};return {updates:{settings:patchPreferences(state.settings,proposal.preferences.before)},restored:1,kept:0};}
 
   const changes=new Map(proposal.changes.map(c=>[c.id,c]));

@@ -151,3 +151,16 @@ const preview=(state,actions,text='调整安排')=>previewAgentSchedule(state,{r
 }
 
 console.log('PASS AGENT INTELLIGENCE PHASE 3: batch composition, same-ID actions, slot swaps, partial selection and dependency recheck');
+
+{
+ const due='2030-01-04', clock=new Date('2030-01-03T09:00:00');
+ const blocks=['08:00','09:00'].map((start,i)=>({id:'s'+i,date:due,start,end:i?'09:30':'08:30'}));
+ const task={id:42,title:'分段',due,minutes:60,priority:'中',actual:0,start:'08:00',end:'08:30',scheduleBlocks:blocks};
+ const input={tasks:[task],settings:{},sessions:[]};
+ const {previewAssistantActions,applyAssistantActions}=await import('../src/lib/assistant-actions.mjs');
+ const plan=previewAssistantActions(input,{reply:'调整',actions:[{type:'edit_times',mode:'shift',offsetMinutes:30,ids:[42]}]},clock);
+ const patch={blocks:[blocks[0],{...blocks[1],start:'11:00',end:'11:30'}]};
+ const edited=overrideScheduleChange(input,plan,42,patch,clock);
+ assert.deepEqual(applyAssistantActions(input,edited,clock).tasks[0].scheduleBlocks,patch.blocks);
+ assert.throws(()=>overrideScheduleChange(input,plan,42,{blocks:[blocks[0],blocks[0]]},clock));
+}
