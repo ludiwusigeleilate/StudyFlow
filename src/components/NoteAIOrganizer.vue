@@ -1,12 +1,15 @@
 <script setup>
 import {computed,onMounted,ref} from 'vue';
+import AIConnectionSettings from './AIConnectionSettings.vue';
 import AppIcon from './AppIcon.vue';
 import NoteImages from './NoteImages.vue';
 import StudyDocument from './StudyDocument.vue';
 import {prepareNoteImage} from '../lib/note-images.mjs';
 import {noteOrganizationPrompt} from '../lib/notes.mjs';
 const props=defineProps({subjects:{type:Array,default:()=>[]},initialDraft:Object,embedded:Boolean});
-const emit=defineEmits(['save','settings','review']);
+const emit=defineEmits(['save','connected','review']);
+const canConnect=!!window.studyflowDesktop?.configureAI;
+const connecting=ref(false);
 const initial=props.initialDraft;
 const noteId=ref(initial?.noteId??null);
 const open=ref(!!initial||props.embedded),kind=ref(initial?.type||'mistake'),subject=ref(initial?.subject||(props.subjects.length===1?props.subjects[0]:'')),source=ref(initial?.source||''),title=ref(initial?.title||''),answer=ref(initial?.content||''),attachments=ref(initial?.attachments?.slice()||[]),busy=ref(false),imageBusy=ref(false),error=ref(''),providerName=ref(''),providerId=ref('');
@@ -61,7 +64,8 @@ function save(){
   <p v-else-if="embedded&&!open" class="setting-hint" role="status">学习笔记已保存。</p>
   <button v-if="embedded&&!open" type="button" class="link-button" @click="open=true">再整理一条</button>
   <div v-if="open" class="notes-ai-body">
-   <div class="notes-ai-options"><label class="native-field">整理类型<select v-model="kind" :disabled="busy||saving"><option value="mistake">错题</option><option value="note">学习笔记</option></select></label><label class="native-field">科目<select v-model="subject" aria-label="科目" :disabled="saving"><option disabled value="">请选择科目</option><option v-for="item in subjects" :key="item">{{item}}</option></select></label><span v-if="providerName" class="soft-pill">使用 {{providerName}}</span><button v-else class="link-button" @click="emit('settings')">去设置连接模型 →</button></div>
+   <div class="notes-ai-options"><label class="native-field">整理类型<select v-model="kind" :disabled="busy||saving"><option value="mistake">错题</option><option value="note">学习笔记</option></select></label><label class="native-field">科目<select v-model="subject" aria-label="科目" :disabled="saving"><option disabled value="">请选择科目</option><option v-for="item in subjects" :key="item">{{item}}</option></select></label><span v-if="providerName" class="soft-pill">使用 {{providerName}}</span><button v-else-if="canConnect" type="button" class="link-button" :aria-expanded="connecting" @click="connecting=!connecting">{{connecting?'收起连接设置':'连接模型'}}</button><span v-else class="setting-hint">请在电脑或手机应用中使用 AI 整理。</span></div>
+   <AIConnectionSettings v-if="connecting" open desktop @connected="connecting=false;refresh();emit('connected')"/>
    <label class="native-field">粘贴题目或学习内容<textarea v-model="source" :disabled="busy||saving" rows="5" maxlength="5000" placeholder="可直接粘贴题目、自己的解题过程或课堂笔记；也可以只上传图片。" @paste="pasteImages"/></label>
    <div class="notes-ai-upload"><input ref="imageInput" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden aria-label="上传错题或笔记图片" @change="addImages($event.target.files)"><button class="sf-button secondary" :disabled="busy||saving||imageBusy||attachments.length>=2" @click="imageInput.click()"><AppIcon name="plus"/>{{imageBusy?'正在处理图片…':'添加题目截图'}}</button><span>{{attachments.length}} / 2 张图片</span><NoteImages v-if="attachments.length&&!answer" :attachments="attachments" :editable="!busy&&!saving" @remove="id=>attachments=attachments.filter(item=>item.id!==id)"/></div>
    <p class="notes-ai-privacy">发送后，文字和图片会交给当前连接的模型服务处理。AI 可能认错公式；保存前请对照原图检查，无法确认的符号会标为「[公式待核对]」。</p>

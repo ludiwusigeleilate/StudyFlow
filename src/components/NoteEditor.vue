@@ -10,7 +10,7 @@ import {prepareNoteImage} from '../lib/note-images.mjs';
 import {NOTE_TEMPLATES} from '../lib/study-document.mjs';
 const windowMobile=window.studyflowDesktop?.platform==='mobile';
 const props=defineProps({note:{type:Object,default:null},error:{type:String,default:''}});
-const emit=defineEmits(['close','save','save-ai','review','settings']);
+const emit=defineEmits(['close','save','save-ai','review']);
 const entryMode=ref('manual'),aiOpened=ref(false);
 function selectMode(mode){entryMode.value=mode;if(mode==='ai')aiOpened.value=true;}
 const form=reactive({type:'mistake',subject:'408',title:'',content:'',reason:'',tags:'',knowledgePoint:'',attachments:[]});
@@ -42,7 +42,7 @@ function insertTemplate(){const selected=NOTE_TEMPLATES.find(t=>t.id===template.
      <button type="button" :class="{active:entryMode==='ai'}" :aria-pressed="entryMode==='ai'" @click="selectMode('ai')">AI 整理</button>
    </div>
    <NoteAIOrganizer v-if="aiOpened" v-show="entryMode==='ai'" embedded :subjects="subjects"
-     @save="(input,done)=>emit('save-ai',input,done)" @review="emit('review',$event)" @settings="emit('settings')"/>
+     @save="(input,done)=>emit('save-ai',input,done)" @review="emit('review',$event)"/>
    <p v-show="entryMode==='manual'" class="muted-note">按小节整理思路，或插入模板开始记录。</p>
    <form v-show="entryMode==='manual'" class="task-form" @paste="pasteImages" @submit.prevent="!imageBusy&&emit('save',{...form,id:note?.id??null})">
      <div class="form-grid"><label class="field">记录类型<select v-model="form.type"><option value="mistake">错题</option><option value="note">知识笔记</option></select></label><label class="field">学习科目<select v-model="form.subject"><option v-for="subject in subjects" :key="subject">{{subject}}</option></select></label></div>

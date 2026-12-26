@@ -28,7 +28,7 @@ import {buildAssistantQuestion,describeAssistantContext,parseAssistantAnswer,pre
 import {taskRemainingMinutes} from '../lib/task-progress.mjs';
 import {documentText} from '../lib/study-document.mjs';
 const props=defineProps({state:{type:Object,required:true},desktop:{type:Boolean,default:false},workspaceKey:{type:Number,default:0},agentWorkspaceId:{type:String,default:'guest'},canUndo:Boolean,canUndoPlan:Boolean,entry:Object,active:{type:Boolean,default:true}});
-const emit=defineEmits(['focus','review-due','review-stats','create-note','save-answer','save-organized-note','read-organized-note','apply-actions','undo-actions','apply-plan','undo-plan','navigate','learning-profile','agent-settings','guide','apply-tool','tool-runs']);
+const emit=defineEmits(['create','connect','focus','review-due','review-stats','create-note','save-answer','save-organized-note','read-organized-note','apply-actions','undo-actions','apply-plan','undo-plan','navigate','learning-profile','agent-settings','guide','apply-tool','tool-runs']);
 const today=useToday();
 const providerOptions=[
   {id:'openai',label:'OpenAI',defaultModel:'gpt-4.1-mini'},
@@ -762,15 +762,20 @@ function windowText(window){return `${window.label} · ${window.kind==='busy'?'�
   <div v-if="active" class="native-page ai-page agent-home">
     <div class="agent-layout">
       <section class="agent-workbench" aria-label="通用任务智能体">
-        <div class="agent-conversation-heading"><span class="agent-avatar"><AppIcon name="ai"/></span><div><h1>小砚</h1><span>直接说你的需求，小砚会选择对应能力</span></div><button v-if="messages.length" class="link-button agent-new-topic" :disabled="busy" @click="startTopic">新话题</button></div>
+        <div class="agent-conversation-heading"><span class="agent-avatar"><AppIcon name="ai"/></span><div><h1>小砚</h1><span>{{configured?'直接说你的需求，小砚会选择对应能力':'不连接模型也能安排学习和记录进度'}}</span></div><button v-if="messages.length" class="link-button agent-new-topic" :disabled="busy" @click="startTopic">新话题</button></div>
         <div ref="chatLog" class="agent-thread" :class="{'has-messages':messages.length}">
-          <div v-if="examEnabled&&!messages.length" class="agent-mobile-start">
+          <div v-if="!configured&&!messages.length&&!activeDraft" class="agent-mobile-start">
+            <span>{{desktop?'连接模型后就能对话。也可以先从今天的计划开始。':'网页版可直接管理任务。使用小砚对话请打开电脑或手机应用。'}}</span>
+            <button type="button" @click="emit('create')">新建任务 <span aria-hidden="true">＋</span></button>
+            <button type="button" @click="emit('navigate','today')">查看今日总览 <span aria-hidden="true">↗</span></button>
+          </div>
+          <div v-else-if="examEnabled&&!messages.length" class="agent-mobile-start">
             <span>考研复习 · 今天还有 {{todayTasks.length-doneToday}} 项待办</span>
             <button type="button" @click="prepare('按我的考研阶段、各科章节进度、近两周专注和待复习错题，避开课表占用，给我下一周的复习任务预览。每项写明完成标准。')">安排下周复习 <span aria-hidden="true">↗</span></button>
             <button type="button" @click="prepare('复盘近七天各科计划与实际投入，指出欠进度最多的科目，给一个今天能完成的补救建议。')">复盘近七天 <span aria-hidden="true">↗</span></button>
           </div>
           <p v-else-if="!messages.length" class="agent-welcome agent-welcome-example">试试「把昨天没完成的英语任务挪到明天下午」或「上周我学了多久？」</p>
-          <div v-if="!examEnabled&&includeContext&&!messages.length&&!activeDraft" class="agent-mobile-start">
+          <div v-if="configured&&!examEnabled&&includeContext&&!messages.length&&!activeDraft" class="agent-mobile-start">
             <span>从一个问题开始</span>
             <button type="button" :disabled="busy" @click="prepare('查看今天的待办')">看看今天的待办 <span aria-hidden="true">↗</span></button>
             <button type="button" :disabled="busy" @click="prepare('复盘上周的学习情况')">复盘上周的学习 <span aria-hidden="true">↗</span></button>
@@ -796,7 +801,7 @@ function windowText(window){return `${window.label} · ${window.kind==='busy'?'�
             <button v-if="msg.organization?.saved&&state.notes.some(note=>note.id===msg.organization.noteId&&note.type==='mistake')" class="link-button answer-save" @click="emit('review-due',[msg.organization.noteId])">复习这道错题</button>
             <button v-else-if="msg.role==='ai'&&!msg.review&&!msg.local" class="link-button answer-save" @click="emit('save-answer',{title:msg.question,content:documentText(msg.content)})"><AppIcon name="notes"/> 保存为笔记</button></article>
         </div>
-         <div v-if="noteDraft"><button class="link-button" @click="noteDraft=null">关闭整理草稿</button><NoteAIOrganizer :subjects="getSubjects(state)" :initial-draft="noteDraft" @save="saveNoteDraft" @settings="emit('navigate','settings')"/></div>
+         <div v-if="noteDraft"><button class="link-button" @click="noteDraft=null">关闭整理草稿</button><NoteAIOrganizer :subjects="getSubjects(state)" :initial-draft="noteDraft" @save="saveNoteDraft" @connected="refreshStatus(true)"/></div>
          <p v-if="loading" class="agent-thinking" role="status"><span class="agent-live-dot"></span>{{phase||'正在理解你的目标，整理相关学习资料…'}}<button class="link-button" @click="stop">停止</button></p>
                    <button v-if="activeDraft&&!previewOpen" type="button" class="agent-preview-reopen" @click="previewOpen=true"><span><strong>待确认清单</strong><small>{{draftCount}} 项待检查 · 尚未写入</small></span><span aria-hidden="true">查看清单 ↗</span></button>
 <p v-if="resultMessage" class="good-status" role="status">{{resultMessage}}</p><p v-if="error" class="form-error" role="alert">{{error}}</p>
@@ -804,14 +809,14 @@ function windowText(window){return `${window.label} · ${window.kind==='busy'?'�
 
         <div class="agent-undo"><button v-if="canUndo" class="link-button" :disabled="busy" @click="undoActions">撤销上次助手调整</button><button v-if="canUndoPlan" class="link-button" :disabled="busy" @click="emit('undo-plan')">撤销上次生成计划</button></div>
         </div>
-        <div class="agent-composer-area"><div v-if="selectedSkill?.skill||reviseDraft" class="agent-selected-skill"><span>{{selectedSkill?.skill?.title||'补充当前预览'}}</span><small v-if="reviseDraft">发送后更新当前预览</small></div>
-          <form class="agent-composer" @submit.prevent="ask()"><textarea ref="composer" v-model="question" rows="2" maxlength="8000" :disabled="busy" aria-label="学习问题" data-tour="agent-composer" placeholder="告诉小砚你接下来想做什么，也可以上传错题、笔记或课表图片…"></textarea><div class="agent-composer-bottom"><AgentSkillMenu :disabled="busy" @choose="skill=>chooseSkill(skill)" @example="skill=>chooseSkill(skill,true)" @image="imagePicker?.click()" @guide="emit('guide')"/><input ref="imagePicker" class="skill-image-input" type="file" accept="image/jpeg,image/png,image/webp" multiple :disabled="busy" aria-label="添加错题、笔记和课表图片" @change="addImages"><button v-if="!configured" type="button" class="link-button agent-settings-link" @click="emit('navigate','settings')">连接模型</button><button type="submit" class="sf-button primary" :disabled="!configured||(!question.trim()&&!images.length)||busy">{{loading?'思考中…':'发送'}}<span aria-hidden="true">↑</span></button></div></form>
+        <div v-if="desktop" class="agent-composer-area"><div v-if="selectedSkill?.skill||reviseDraft" class="agent-selected-skill"><span>{{selectedSkill?.skill?.title||'补充当前预览'}}</span><small v-if="reviseDraft">发送后更新当前预览</small></div>
+          <form class="agent-composer" @submit.prevent="ask()"><textarea ref="composer" v-model="question" rows="2" maxlength="8000" :disabled="busy" aria-label="学习问题" data-tour="agent-composer" placeholder="告诉小砚你接下来想做什么，也可以上传错题、笔记或课表图片…"></textarea><div class="agent-composer-bottom"><AgentSkillMenu :disabled="busy" @choose="skill=>chooseSkill(skill)" @example="skill=>chooseSkill(skill,true)" @image="imagePicker?.click()" @guide="emit('guide')"/><input ref="imagePicker" class="skill-image-input" type="file" accept="image/jpeg,image/png,image/webp" multiple :disabled="busy" aria-label="添加错题、笔记和课表图片" @change="addImages"><button v-if="!configured" type="button" class="sf-button primary agent-settings-link" @click="emit('connect')">连接模型</button><button v-else type="submit" class="sf-button primary" :disabled="(!question.trim()&&!images.length)||busy">{{loading?'思考中…':'发送'}}<span aria-hidden="true">↑</span></button></div></form>
           <NoteImages :attachments="images" :editable="!busy" @remove="id=>{images=images.filter(image=>image.id!==id);}"/><p v-if="preparingImages" class="setting-hint">正在压缩截图…</p><p v-if="images.length" class="setting-hint">{{imageHint}}</p>
 
         </div>
       </section>
       <aside class="agent-dayrail" aria-label="今日学习摘要">
-        <section class="agent-day-card"><div class="agent-section-label">{{today.replaceAll('-',' / ')}}</div><div class="agent-day-title"><h2>今日小计划</h2><button class="link-button" @click="emit('navigate','today')">查看全部 ↗</button></div><div class="agent-progress"><strong>{{doneToday}}<span> / {{todayTasks.length}}</span></strong><small>件小事，慢慢完成</small></div><div class="agent-progress-track"><span :style="{width:(todayTasks.length?doneToday/todayTasks.length*100:0)+'%'}"></span></div><button v-for="task in todayTasks.slice(0,3)" :key="task.id" class="agent-task" @click="task.done?emit('navigate','today'):emit('focus',task.id)"><span class="agent-task-check" :class="{done:task.done}"><AppIcon v-if="task.done" name="check"/></span><span><strong>{{task.title}}</strong><small>{{task.subject||taskCategoryLabel(task)}} · {{task.done?'已完成':'剩余 '+taskRemainingMinutes(task)+' 分钟'}}</small></span><span>↗</span></button><p v-if="!todayTasks.length" class="setting-hint">今天还没有任务，和智能体一起安排一小步。</p><button v-if="overdue" class="agent-overdue" @click="prepare('只把已逾期且可移动的任务按原日期顺序排到最近空档，给我预览。')">{{overdue}} 项待办需要重新安排 <span>→</span></button></section>
+        <section class="agent-day-card"><div class="agent-section-label">{{today.replaceAll('-',' / ')}}</div><div class="agent-day-title"><h2>今日小计划</h2><button class="link-button" @click="emit('navigate','today')">查看全部 ↗</button></div><div class="agent-progress"><strong>{{doneToday}}<span> / {{todayTasks.length}}</span></strong><small>件小事，慢慢完成</small></div><div class="agent-progress-track"><span :style="{width:(todayTasks.length?doneToday/todayTasks.length*100:0)+'%'}"></span></div><button v-for="task in todayTasks.slice(0,3)" :key="task.id" class="agent-task" @click="task.done?emit('navigate','today'):emit('focus',task.id)"><span class="agent-task-check" :class="{done:task.done}"><AppIcon v-if="task.done" name="check"/></span><span><strong>{{task.title}}</strong><small>{{task.subject||taskCategoryLabel(task)}} · {{task.done?'已完成':'剩余 '+taskRemainingMinutes(task)+' 分钟'}}</small></span><span>↗</span></button><p v-if="!todayTasks.length" class="setting-hint">今天还没有安排。</p><button v-if="overdue" class="agent-overdue" @click="prepare('只把已逾期且可移动的任务按原日期顺序排到最近空档，给我预览。')">{{overdue}} 项待办需要重新安排 <span>→</span></button></section>
         <div class="agent-quote-card"><DailyQuote :date="today" :appearance="state.settings?.appearance"/></div>
         <section v-if="examEnabled" class="agent-journey"><StudyScenery/><span>{{state.profile?.examYear}} 考研</span><strong v-if="examDays!==null">还有 {{examDays}} 天</strong><small>{{state.examDateEstimated?'按预计日期规划，等待官方公布':'一步一步，走到想去的地方'}}</small></section>
       </aside>

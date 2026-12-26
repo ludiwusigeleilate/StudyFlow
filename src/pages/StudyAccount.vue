@@ -114,8 +114,8 @@ function resolveSync(){
 <template>
   <div class="native-page account-page">
     <header class="native-heading"><div><div class="eyebrow">云端账户 / 同步</div><h1>账号中心</h1><p class="subtle">注册、登录、管理云端学习备份；不登录也可以本地学习。</p></div><span class="soft-pill">{{cloudStatus.user?'已登录':cloudStatus.configured?'可登录':'本地访客'}}</span></header>
-    <section class="settings-section cloud-network-notice" role="note"><strong>使用内置学习服务器</strong><p class="setting-hint">云端地址已内置，无需填写或切换。注册、登录和同步需要联网；本地任务、课表、笔记和专注可离线使用。</p></section>
-    <details class="account-connection settings-section"><summary>云端服务状态</summary><p class="setting-hint">当前服务器：http://192.0.2.1</p><p v-if="cloudStatus.setupError" class="account-validation" role="alert">{{cloudStatus.setupError}}</p><button class="sf-button secondary" :disabled="busy||probeBusy||!desktop" @click="probeConnection">{{probeBusy?'检查中…':'检查服务器连接'}}</button><p v-if="connectionProbe" class="connection-probe" :class="{success:connectionProbe.ok}" role="status">{{connectionProbe.error||connectionProbe.message||'检查完成'}}</p></details>
+    <section class="settings-section cloud-network-notice" role="note"><strong>使用内置学习服务器</strong><p class="setting-hint">云端地址已内置，无需填写或切换。注册、登录和同步需要联网；本地任务、课表、笔记和专注可离线使用。</p><p v-if="cloudStatus.connection?.url?.startsWith('http:')" class="account-validation">当前连接使用 HTTP，传输未加密。账号密码和同步内容可能被他人读取，建议先使用本地功能。</p></section>
+    <details class="account-connection settings-section"><summary>云端服务状态</summary><p class="setting-hint">当前服务器：{{cloudStatus.connection?.url||'未配置'}}</p><p v-if="cloudStatus.setupError" class="account-validation" role="alert">{{cloudStatus.setupError}}</p><button class="sf-button secondary" :disabled="busy||probeBusy||!desktop" @click="probeConnection">{{probeBusy?'检查中…':'检查服务器连接'}}</button><p v-if="connectionProbe" class="connection-probe" :class="{success:connectionProbe.ok}" role="status">{{connectionProbe.error||connectionProbe.message||'检查完成'}}</p></details>
     <div class="account-grid">
       <section class="sf-panel account-main-panel">
         <template v-if="cloudStatus.user&&!cloudStatus.requiresLogin&&!cloudStatus.recoveryPending">
