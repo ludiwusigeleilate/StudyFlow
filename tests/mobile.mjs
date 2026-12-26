@@ -24,7 +24,8 @@ const fetchImpl=async(url,options={})=>{
  return {ok:status<300,status,text:async()=>JSON.stringify(data),json:async()=>data};
 };
 const timers=new Map();let timerId=0;const effects={widget:async(state,id)=>{effects.lastWidget={state:clone(state),id};}};
-const create=()=>createMobileBridge({storage,configuration,fetchImpl,effects,setTimer:fn=>{timers.set(++timerId,fn);return timerId;},clearTimer:id=>timers.delete(id),now:()=>++time});
+let online=true;
+const create=()=>createMobileBridge({storage,online:()=>online,configuration,fetchImpl,effects,setTimer:fn=>{timers.set(++timerId,fn);return timerId;},clearTimer:id=>timers.delete(id),now:()=>++time});
 const retainedAI={apiKey:'sk-retained-mobile-key',model:'gpt-4.1-mini',endpoint:'',remember:true};
 vault.set('ai',{zhipu:{apiKey:'fixture-retired-mobile-key',model:'glm-4.7-flash',remember:true},openai:retainedAI});
 let a=await create();let loaded=await a.loadData();assert.equal(loaded.workspaceId,'guest');
@@ -44,17 +45,31 @@ a=await create();assert.equal((await a.loadData()).data.tasks[0].title,'离线�
 assert((await a.cloudSignIn({email:'a@example.org',password:'password-fixture'})).ok);loaded=await a.loadData();assert.equal(loaded.data.tasks.length,0,'guest never silently uploads');assert(loaded.workspaceId.includes('useraaa'));
 assert.equal((await a.saveData(next,null,'guest')).ok,false,'stale account write rejected');
 next={...loaded.data,subjects:['专业课'],tasks:[task(2,'账号任务')]};await a.saveData(next,loaded.data,loaded.workspaceId);
-assert((await a.cloudSync()).ok);assert.equal(remotes.get('useraaa').payload.tasks[0].title,'账号任务');assert(!('focusDraft' in remotes.get('useraaa').payload));
+assert((await a.cloudSync()).ok);assert.equal((await a.cloudSyncStatus()).state,'synced');assert.equal(remotes.get('useraaa').payload.tasks[0].title,'账号任务');assert(!('focusDraft' in remotes.get('useraaa').payload));
 assert(!JSON.stringify(remotes).includes('refresh-useraaa'));
 // Independently changed remote and local fields merge without losing either.
 let remote=remotes.get('useraaa');remote.payload.tasks[0].done=true;remote.updated_at=new Date(++time).toISOString();
-loaded=await a.loadData();next=clone(loaded.data);next.tasks[0].title='本机改标题';await a.saveData(next,loaded.data,loaded.workspaceId);assert((await a.cloudSync()).ok);assert.equal((await a.loadData()).data.tasks[0].done,true);
+loaded=await a.loadData();next=clone(loaded.data);next.tasks[0].title='本机改标题';await a.saveData(next,loaded.data,loaded.workspaceId);
+assert.equal((await a.cloudSyncStatus()).state,'pending','unsent mobile edits must never show synced');
+online=false;a.close();a=await create();
+assert.equal((await a.cloudSyncStatus()).state,'offline');
+assert.equal((await a.loadData()).data.tasks[0].title,'本机改标题');
+online=true;
+assert((await a.cloudSync()).ok);assert.equal((await a.loadData()).data.tasks[0].done,true);
 // An edit while a request is in flight remains pending and reaches the server.
 let release;deferred={promise:new Promise(r=>{release=r;})};const inflight=a.cloudSync();await new Promise(r=>setTimeout(r,0));
-loaded=await a.loadData();next=clone(loaded.data);next.tasks.push(task(3,'网络期间新增'));await a.saveData(next,loaded.data,loaded.workspaceId);release();assert((await inflight).ok);assert.equal((await a.loadData()).data.tasks.length,2);assert((await a.cloudSync()).ok);assert.equal(remotes.get('useraaa').payload.tasks.length,2);
+loaded=await a.loadData();next=clone(loaded.data);next.tasks.push(task(3,'网络期间新增'));await a.saveData(next,loaded.data,loaded.workspaceId);assert.equal((await a.cloudSyncStatus()).state,'syncing');release();assert((await inflight).ok);assert.equal((await a.loadData()).data.tasks.length,2);assert((await a.cloudSync()).ok);assert.equal(remotes.get('useraaa').payload.tasks.length,2);
 // Concurrent same-field edits stop until the user resolves the conflict.
 loaded=await a.loadData();next=clone(loaded.data);next.tasks[0].title='本地冲突';await a.saveData(next,loaded.data,loaded.workspaceId);remote=remotes.get('useraaa');remote.payload.tasks[0].title='远端冲突';remote.updated_at=new Date(++time).toISOString();
-const conflict=await a.cloudSync();assert(conflict.conflict);assert.equal((await a.cloudSyncStatus()).state,'conflict');assert((await a.cloudSync({resolutions:{'tasks:2:title':'remote'}})).ok);assert.equal((await a.loadData()).data.tasks[0].title,'远端冲突');
+const conflict=await a.cloudSync();assert(conflict.conflict);assert.equal((await a.cloudSyncStatus()).state,'conflict');
+a.close();a=await create();
+assert.equal((await a.cloudSyncStatus()).state,'conflict');
+assert((await a.cloudSync()).conflict);
+remote.payload.tasks[0].title='更新的远端标题';remote.updated_at=new Date(++time).toISOString();
+assert((await a.cloudSync({resolutions:{'tasks:2:title':'local'}})).conflict);
+assert.equal((await a.cloudSyncStatus()).conflicts[0].remote,'更新的远端标题');
+assert.equal(remotes.get('useraaa').payload.tasks[0].title,'更新的远端标题');
+assert((await a.cloudSync({resolutions:{'tasks:2:title':'remote'}})).ok);assert.equal((await a.loadData()).data.tasks[0].title,'更新的远端标题');
 // Failed SQLite writes leave the persisted record intact.
 loaded=await a.loadData();failWrite=true;await assert.rejects(a.saveData({...loaded.data,examDate:'2029-12-22'},loaded.data,loaded.workspaceId));failWrite=false;assert.equal((await a.loadData()).data.examDate,loaded.data.examDate);
 assert((await a.configureAI({provider:'deepseek',apiKey:'fixture-key-only-123456',remember:true})).ok);assert((await a.askAI({question:'测试问题'})).ok);assert(vault.get('ai').deepseek.apiKey);assert(!createBackup((await a.loadData()).data).includes('fixture-key-only'));

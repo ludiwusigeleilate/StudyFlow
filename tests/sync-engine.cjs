@@ -57,11 +57,34 @@ async function client(name){
     b.engine=createSyncEngine({store:b.store,cloud:b.cloud,setTimer:()=>0,clearTimer:()=>{}});
     assert((await b.engine.run()).ok);assert((await a.engine.run()).ok);
     assert.equal(a.store.loadState().tasks.length,2,'offline addition reaches first computer without manual upload');
+    const {applyTaskFocusMinutes}=await import('../src/lib/task-progress.mjs');
+    function focus(client,id,minutes){
+      const state=client.store.loadState();
+      state.tasks[0]=applyTaskFocusMinutes(state.tasks[0],minutes);
+      state.sessions.push({id,taskId:1,date:state.tasks[0].due,subject:'408',minutes,taskProgressMinutes:minutes});
+      client.store.saveState(state);
+    }
+    focus(a,70,10);assert((await a.engine.run()).ok);assert((await b.engine.run()).ok);
+    focus(a,71,8);focus(b,72,12);
+    assert((await a.engine.run()).ok);assert((await b.engine.run()).ok);assert((await a.engine.run()).ok);
+    for(const client of [a,b]){
+      const saved=client.store.loadState();
+      assert.equal(saved.sessions.length,3);
+      const t=saved.tasks[0];
+      assert.deepEqual([t.actual,t.remainingMinutes,t.done,t.status,t.autoCompletedByFocus],[30,0,true,'done',true]);
+      assert.equal(client.store.readSyncState().dirty,false);
+    }
     const original=a.store.loadState();a.store.saveState({...original,tasks:original.tasks.map(t=>t.id===1?{...t,title:'甲的标题'}:t)});
     const other=b.store.loadState();b.store.saveState({...other,tasks:other.tasks.map(t=>t.id===1?{...t,title:'乙的标题'}:t)});
     assert((await a.engine.run()).ok);const conflict=await b.engine.run();assert(conflict.conflict);
     assert.equal(b.engine.status().state,'conflict');assert.equal(b.store.loadState().tasks[0].title,'乙的标题','conflict never silently overwrites local');
     const key=b.engine.status().conflicts.find(c=>c.key.includes('title')).key;
+    const revised=a.store.loadState();
+    a.store.saveState({...revised,tasks:revised.tasks.map(t=>t.id===1?{...t,title:'甲的新标题'}:t)});
+    assert((await a.engine.run()).ok);
+    assert((await b.engine.run({[key]:'local'})).conflict,'an old choice must not overwrite an unseen edit');
+    assert.equal(b.engine.status().conflicts.find(c=>c.key===key).remote,'甲的新标题');
+    assert.equal(rows.get('user123').payload.tasks[0].title,'甲的新标题');
     assert((await b.engine.run({[key]:'local'})).ok);assert((await a.engine.run()).ok);
     assert.equal(a.store.loadState().tasks[0].title,'乙的标题');
     const before=a.store.loadState();a.store.saveState({...before,tasks:before.tasks.filter(t=>t.id!==2)});

@@ -67,3 +67,56 @@ const afterRemoval=removeTaskFocusMinutes(completedTaskForUndo,{minutes:15,taskP
 assert.deepEqual(restoreSessionProgress({...afterRemoval,title:'数学第一章'},completedTaskForUndo,afterRemoval),{...completedTaskForUndo,title:'数学第一章'});
 assert.equal(restoreSessionProgress({...afterRemoval,actual:40},completedTaskForUndo,afterRemoval),null);
 assert.equal(restoreSessionProgress({...afterRemoval,status:'paused'},completedTaskForUndo,afterRemoval),null);
+
+// Both clients can be offline for a study session. Use the same progress functions as the timer.
+import {mergeStudySnapshots as desktopMerge} from '../electron/sync-merge.cjs';
+import {mergeStudySnapshots as mobileMerge} from '../src/mobile/sync-merge.mjs';
+import {rebaseStudyState} from '../src/lib/rebase.mjs';
+const previous={habits:[{id:1,title:'阅读'}],habitLogs:[],settings:{learningProfile:{goal:'旧目标'}}};
+const rebased=rebaseStudyState(previous,{...previous,habits:[...previous.habits,{id:2}]},
+  {habits:[],habitLogs:[{id:3}],settings:{}});
+assert.deepEqual(rebased.habits,[{id:2}]);
+assert.deepEqual(rebased.habitLogs,[{id:3}]);
+assert(!Object.hasOwn(rebased.settings,'learningProfile'));
+const start={tasks:[todayInstance,tomorrowInstance],sessions:[]};
+function record(snapshot,id,minutes){
+  const [current,next]=snapshot.tasks;
+  const session={id,taskId:current.id,minutes,taskProgressMinutes:taskProgressMinutes(current,minutes)};
+  return {tasks:[applyTaskFocusMinutes(current,minutes),next],sessions:[...snapshot.sessions,session]};
+}
+const common=record(start,100,40);
+const left=record(common,101,20),right=record(common,102,15);
+const deleted={tasks:[removeTaskFocusMinutes(common.tasks[0],common.sessions[0]),tomorrowInstance],sessions:[]};
+for(const merge of [desktopMerge,mobileMerge]){
+  for(const [base,a,b,actual,remaining] of [
+    [start,common,record(start,103,25),65,85],
+    [common,left,right,75,75],
+    [common,deleted,right,15,135],
+    [common,left,left,60,90],
+    [start,record(start,104,80),record(start,105,70),150,0],
+    [start,record(start,106,95),record(start,107,95),190,0],
+  ]){
+    for(const [first,second] of [[a,b],[b,a]]){
+      const {conflicts,snapshot}=merge(base,first,second);
+      assert.deepEqual(conflicts,[],'separate timer sessions require no manual merge');
+      const [merged,tomorrow]=snapshot.tasks;
+      assert.deepEqual([merged.actual,merged.remainingMinutes,merged.done],[actual,remaining,!remaining]);
+      assert.deepEqual(tomorrow,tomorrowInstance);
+      if(!remaining)assert.deepEqual([merged.status,merged.autoCompletedByFocus],['done',true]);
+      assert.deepEqual(merge(snapshot,snapshot,snapshot).snapshot.tasks,snapshot.tasks);
+      assert.deepEqual(rebaseStudyState(base,first,second).tasks,snapshot.tasks);
+    }
+  }
+  const changed=structuredClone(left);
+  changed.tasks[0].remainingMinutes=50;
+  assert.deepEqual(merge(common,changed,right).conflicts.map(c=>c.key),['tasks:1:remainingMinutes']);
+  assert.equal(merge(common,changed,right,{resolutions:{'tasks:1:remainingMinutes':'local'}}).snapshot.tasks[0].remainingMinutes,50);
+  const manualBase={...common,tasks:[{...common.tasks[0],remainingMinutes:65},tomorrowInstance]};
+  const edited=merge(manualBase,record(manualBase,108,30),record(manualBase,109,20));
+  assert.equal(edited.snapshot.tasks[0].remainingMinutes,15,'keep earlier manual remaining estimate');
+  const paused=record(start,110,80);
+  paused.tasks[0].status='paused';
+  const preserved=merge(start,paused,record(start,111,70)).snapshot.tasks[0];
+  assert.deepEqual([preserved.status,preserved.done],['paused',false]);
+}
+console.log('PASS concurrent focus: unequal sessions, earlier credit, delete plus add, manual overrides, auto-completion and replay');

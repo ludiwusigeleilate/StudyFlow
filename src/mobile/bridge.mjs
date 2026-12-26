@@ -2,7 +2,7 @@ import {validateGrowthSnapshot} from '../lib/growth-contract.mjs';
 import {initialState} from '../lib/initial-state.mjs';
 import {rebaseStudyState} from '../lib/rebase.mjs';
 import {createBackup,parseBackup} from '../lib/backup.mjs';
-import {contentOf,mergeStudySnapshots} from './sync-merge.mjs';
+import {contentOf,mergeStudySnapshots,reviewedChoices} from './sync-merge.mjs';
 import {createCloudService,validateCloudConfiguration} from './cloud-service.mjs';
 import {createAIService} from './ai-service.mjs';
 import {fetchOfficialCalendar} from '../../shared/exam-calendar.mjs';
@@ -32,7 +32,10 @@ export async function createMobileBridge({storage,fetchImpl,configuration,fixedC
  const workspaceFor=()=>cloud.status().user?`account:${cloud.status().envId}:${cloud.status().user.id}`:'guest';
  async function readWorkspace(id){const raw=await storage.get(`workspace:${id}`);if(raw){validateGrowthSnapshot(raw.state||{});if(!raw.state||!Array.isArray(raw.state.tasks))throw Error('本机学习数据库内容无效，已停止读取');return {...raw,workspaceId:id};}return {workspaceId:id,state:initialState(),base:null,sync:{dirty:false,attempts:0,nextRetry:0,conflicts:[]},backups:[]};}
  async function persist(record){validateGrowthSnapshot(record.state);await storage.set(`workspace:${record.workspaceId}`,record);active=record;}
- async function switchWorkspace(){epoch++;clearTimer(timer);await mutation;active=await readWorkspace(workspaceFor());view={state:'idle',error:'',conflicts:[],lastSuccess:active.sync.lastSuccess||null};await effects.widget?.(active.state,active.workspaceId);schedule(100);}
+ async function switchWorkspace(){epoch++;clearTimer(timer);await mutation;active=await readWorkspace(workspaceFor());const s=active.sync;
+  view={state:s.blocked?'conflict':s.dirty&&cloud.status().user?(online()?'pending':'offline'):'idle',
+    error:s.blocked?s.error:'',conflicts:s.conflicts||[],lastSuccess:s.lastSuccess||null};
+  await effects.widget?.(active.state,active.workspaceId);schedule(100);}
  function schedule(delay=120000){clearTimer(timer);if(foreground&&cloud.status().user){timer=setTimer(()=>{timer=null;sync().catch(()=>{});},delay);timer?.unref?.();}}
  async function checkpoint(reason){return serialize(async()=>{const item={name:`${now()}-${Math.random().toString(36).slice(2,8)}`,label:`${new Date(now()).toLocaleString()} · ${reason}`,content:createBackup(active.state)};await persist({...active,backups:trimBackups([item,...active.backups])});return {ok:true,name:item.name};});}
  const agentCheckpointKey=(workspaceId,threadId)=>{
@@ -80,7 +83,11 @@ export async function createMobileBridge({storage,fetchImpl,configuration,fixedC
   delete next.cloudConfig;
   const dirty=active.sync.dirty||!equal(contentOf(next),contentOf(active.state));
   await persist({...active,state:next,sync:{...active.sync,dirty}});
-  await effects.widget?.(next,active.workspaceId);if(dirty)schedule(1500);
+  if(dirty&&cloud.status().user&&!active.sync.blocked&&view.state!=='syncing'){
+   emit({state:online()?'pending':'offline'});
+   schedule(1500);
+  }
+  await effects.widget?.(next,active.workspaceId);
   return {ok:true,data:copy(active.state),workspaceId:active.workspaceId};
  });}
  async function sync(input={}){
@@ -90,11 +97,11 @@ export async function createMobileBridge({storage,fetchImpl,configuration,fixedC
    if(!foreground||!cloud.status().user)return {ok:false,error:'请先登录账号'};
    const id=active.workspaceId,generation=epoch;
    if(!online()){emit({state:'offline'});schedule(10000);return {ok:false};}
-   if(active.sync.blocked&&!Object.keys(input.resolutions||{}).length){emit({state:'conflict',conflicts:active.sync.conflicts,error:active.sync.error});return {ok:false,conflict:true};}
+   if(active.sync.blocked&&!input.resolutions){emit({state:'conflict',conflicts:active.sync.conflicts,error:active.sync.error});return {ok:false,conflict:true};}
    const snapshot=copy(active.state),base=copy(active.base);
    emit({state:'syncing',error:'',conflicts:[]});
    try{
-    const result=await cloud.sync({snapshot:contentOf(snapshot),base,resolutions:input.resolutions||{}});
+    const result=await cloud.sync({snapshot:contentOf(snapshot),base,resolutions:reviewedChoices(active.sync.conflicts,input.resolutions)});
     if(generation!==epoch||active.workspaceId!==id)return {ok:false,stale:true};
     if(!result.ok){
      if(result.conflict){await serialize(async()=>{if(generation!==epoch)return;await persist({...active,sync:{...active.sync,blocked:true,conflicts:result.conflicts||[],error:result.error}});emit({state:'conflict',error:result.error,conflicts:result.conflicts||[]});});return result;}

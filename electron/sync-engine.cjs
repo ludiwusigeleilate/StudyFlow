@@ -1,5 +1,5 @@
 'use strict';
-const {mergeStudySnapshots,contentOf}=require('./sync-merge.cjs');
+const {mergeStudySnapshots,contentOf,reviewedChoices}=require('./sync-merge.cjs');
 const {identityKey}=require('./workspaces.cjs');
 
 // SQLite owns the pending revision and acknowledged baseline. Network failures
@@ -27,7 +27,7 @@ function createSyncEngine({store,cloud,online=()=>true,onChange=()=>{},now=Date.
       const snapshot=store.loadState();if(!snapshot){schedule();return {ok:false};}
       emit({state:'syncing',error:'',conflicts:[]});
       const base=store.readSyncBase();
-      const result=await cloud.sync({snapshot:contentOf(snapshot),base:base?{...base,snapshot:contentOf(base.snapshot)}:null,resolutions});
+      const result=await cloud.sync({snapshot:contentOf(snapshot),base:base?{...base,snapshot:contentOf(base.snapshot)}:null,resolutions:reviewedChoices(initial.conflicts,resolutions)});
       if(!stillCurrent())return {ok:false,stale:true};
       if(!result.ok){
         if(result.conflict){
@@ -69,7 +69,13 @@ function createSyncEngine({store,cloud,online=()=>true,onChange=()=>{},now=Date.
   return {
     status(){return {...view};},
     run,
-    localChanged(){if(valid()&&store.readSyncState().dirty&&!view.conflicts.length){emit({state:'pending'});schedule(1500);}},
+    localChanged(){
+      if(!valid())return;
+      const sync=store.readSyncState();
+      if(!sync.dirty||sync.blocked||running)return;
+      emit({state:online()?'pending':'offline'});
+      schedule(1500);
+    },
     reconnect(){if(valid()){store.patchSyncState({nextRetry:0,attempts:0});schedule(100);}},
     async pause(){paused=true;generation++;clearTimer(timer);await running;},
     resume(){paused=false;generation++;view={state:'idle',error:'',conflicts:[],lastSuccess:null};schedule(500);},

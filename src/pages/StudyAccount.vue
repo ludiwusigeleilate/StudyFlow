@@ -103,11 +103,28 @@ function deleteAccount(){
   }
   formError.value='';emit('delete-account',{verificationCode:deleteCode.value,eraseLocal:eraseLocal.value});
 }
-function resolveSync(){
-  if(!props.syncStatus.conflicts?.every(item=>['local','remote'].includes(conflictChoices.value[item.key]))){
-    formError.value='请为每项冲突选择保留本机或云端版本';return;
+const conflictsReady=computed(()=>props.syncStatus.conflicts?.every(item=>['local','remote'].includes(conflictChoices.value[item.key])));
+watch(()=>props.syncStatus.conflicts,(items,previous)=>{
+  const old=new Map((previous||[]).map(item=>[item.key,item]));
+  for(const item of items||[]){
+    if(JSON.stringify(old.get(item.key))!==JSON.stringify(item))delete conflictChoices.value[item.key];
   }
-  formError.value='';emit('sync-resolve',{...conflictChoices.value});
+  if(!items?.length)conflictChoices.value={};
+});
+const fieldNames={title:'标题',due:'日期',minutes:'预计时长',remainingMinutes:'剩余时间',start:'开始时间',end:'结束时间',status:'状态',done:'完成状态',subject:'科目',priority:'优先级',content:'内容'};
+function conflictLabel(item){
+  const field=item.key.split(':').at(-1);
+  return fieldNames[field]&&item.label.endsWith(' · '+field)?item.label.slice(0,-field.length)+fieldNames[field]:item.label;
+}
+function conflictValue(key,value){
+  if(value==null)return '已删除';
+  if(value==='')return '未填写';
+  if(typeof value==='boolean')return value?'是':'否';
+  if(/:(minutes|remainingMinutes)$/.test(key))return value+' 分钟';
+  return typeof value==='object'?JSON.stringify(value,null,2):String(value);
+}
+function resolveSync(){
+  if(conflictsReady.value)emit('sync-resolve',{...conflictChoices.value});
 }
 </script>
 
@@ -124,10 +141,23 @@ function resolveSync(){
           <p class="subtle">{{ cloudStatus.user.email }}</p>
           <p class="setting-hint">当前账号有独立的本地学习空间，不会与其他登录账号或访客记录混在一起。本地修改立即保存，联网后后台自动同步，断网期间可以继续学习。</p>
           <div class="account-sync-panel">
-            <div class="settings-actions"><span class="soft-pill">{{syncStatus.state==='synced'?'已同步':syncStatus.state==='syncing'?'正在同步':syncStatus.state==='conflict'?'等待处理冲突':syncStatus.state==='offline'?'等待网络':syncStatus.state==='error'?'稍后自动重试':'等待同步'}}</span><button class="sf-button secondary" :disabled="busy||syncStatus.state==='syncing'" @click="emit('sync-now')">重新检查</button></div>
+            <div class="settings-actions"><span class="soft-pill">{{syncStatus.state==='synced'?'已同步':syncStatus.state==='syncing'?'正在同步':syncStatus.state==='conflict'?'等待处理冲突':syncStatus.state==='pending'?'已保存到本机，等待上传':syncStatus.state==='offline'?'等待网络':syncStatus.state==='error'?'稍后自动重试':'等待同步'}}</span><button class="sf-button secondary" :disabled="busy||syncStatus.state==='syncing'" @click="emit('sync-now')">重新检查</button></div>
             <p class="setting-hint" v-if="syncStatus.lastSuccess">上次成功：{{new Date(syncStatus.lastSuccess).toLocaleString('zh-CN')}}</p>
             <p v-if="cloudStatus.offlineSession" class="setting-hint">已打开此账号的本地记录，连接网络后自动恢复云端会话。</p><p class="account-validation" v-if="syncStatus.error" role="status">{{syncStatus.error}}</p>
-            <section v-if="syncStatus.conflicts?.length" class="account-conflicts"><h3>需要处理 {{syncStatus.conflicts.length}} 项冲突</h3><p class="setting-hint">两台设备同时编辑了同一字段。请逐项选择要保留的版本；不会在未经确认时覆盖。</p><div class="conflict-choice" v-for="item in syncStatus.conflicts" :key="item.key"><strong>{{item.label}}</strong><label><input v-model="conflictChoices[item.key]" type="radio" :name="item.key" value="local">本机：<template v-if="item.key==='field:profile.avatar'"><UserAvatar :src="typeof item.local==='string'?item.local:''" :size="28"/>{{item.local?'头像已设置':'无头像'}}</template><template v-else>{{JSON.stringify(item.local)?.slice(0,90)||'已删除'}}</template></label><label><input v-model="conflictChoices[item.key]" type="radio" :name="item.key" value="remote">云端：<template v-if="item.key==='field:profile.avatar'"><UserAvatar :src="typeof item.remote==='string'?item.remote:''" :size="28"/>{{item.remote?'头像已设置':'无头像'}}</template><template v-else>{{JSON.stringify(item.remote)?.slice(0,90)||'已删除'}}</template></label></div><button class="sf-button primary" :disabled="busy" @click="resolveSync">合并已选版本</button></section>
+            <section v-if="syncStatus.conflicts?.length" class="account-conflicts">
+              <h3>需要处理 {{syncStatus.conflicts.length}} 项冲突</h3>
+              <p class="setting-hint">请选择每项要保留的版本。内容有变化时，请重新选择。</p>
+              <fieldset class="conflict-choice" v-for="item in syncStatus.conflicts" :key="item.key">
+                <legend>{{conflictLabel(item)}}</legend>
+                <label v-for="side in ['local','remote']" :key="side">
+                  <input v-model="conflictChoices[item.key]" type="radio" :name="item.key" :value="side">
+                  <strong>{{side==='local'?'本机':'云端'}}</strong>
+                  <template v-if="item.key==='field:profile.avatar'"><UserAvatar :src="typeof item[side]==='string'?item[side]:''" :size="28"/>{{item[side]?'头像已设置':'无头像'}}</template>
+                  <span v-else>{{conflictValue(item.key,item[side])}}</span>
+                </label>
+              </fieldset>
+              <button class="sf-button primary" :disabled="busy||!conflictsReady" @click="resolveSync">合并已选版本</button>
+            </section>
           </div>
 
           <button class="link-button" :disabled="busy" @click="emit('guest-import')">复制旧版／访客区学习记录到当前账号…</button>

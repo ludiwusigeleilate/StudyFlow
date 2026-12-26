@@ -82,6 +82,25 @@ try{
  const bridge=await createBridge();assert.equal((await bridge.loadData()).workspaceId,'guest');assert((await bridge.cloudSignIn({email:'bob@example.com',password:'bob-password'})).ok);
  assert.equal(vault.get('session').provider,'postgres');const workspace=(await bridge.loadData()).workspaceId;assert(workspace.includes(bId));
  const reopened=await createBridge();assert.equal((await reopened.loadData()).workspaceId,workspace,'native storage restores the same private server workspace offline');
+ // Same account, independent offline timers and a real HTTP round trip to the local SQL server.
+ const {applyTaskFocusMinutes}=await import('../src/lib/task-progress.mjs');
+ const initial=(await reopened.loadData()).data;
+ const studyTask={id:51,title:'高数',subject:'数学',minutes:150,actual:0,done:false,status:'pending',priority:'中',due:'2026-12-26',start:'',end:''};
+ function timed(s,id,minutes){
+   return {...s,tasks:[applyTaskFocusMinutes(s.tasks[0],minutes)],sessions:[...s.sessions,{id,taskId:51,date:studyTask.due,minutes,subject:'数学',taskProgressMinutes:minutes}]};
+ }
+ assert((await reopened.saveData(timed({...initial,tasks:[studyTask]},61,40),initial,workspace)).ok);
+ const firstSync=await reopened.cloudSync();assert(firstSync.ok,firstSync.error);
+ const shared=await bob.pull(),local=(await reopened.loadData()).data;
+ assert((await reopened.saveData(timed(local,62,20),local,workspace)).ok);
+ assert((await bob.sync({base:shared,snapshot:timed(shared.snapshot,63,15)})).ok);
+ assert((await reopened.cloudSync()).ok);
+ assert((await reopened.cloudSync()).ok);
+ for(const s of [(await reopened.loadData()).data,(await bob.pull()).snapshot]){
+   assert.equal(s.sessions.length,3);
+   assert.deepEqual([s.tasks[0].actual,s.tasks[0].remainingMinutes],[75,75]);
+ }
+ reopened.close();bridge.close();
  config.smtpReady=false;assert.match((await mobile.requestRecoveryCode({email:'bob@example.com'})).error,/SMTP/);
  console.log('PASS PostgreSQL server: repeatable schema, signup/login, scoped sessions, sync/history isolation, square, reset and new password');
 }finally{if(server){server.closeAllConnections();await new Promise(r=>server.close(r));}await db.close();}
