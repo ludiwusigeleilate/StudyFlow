@@ -49,12 +49,21 @@ function sessionTotals(snapshot){
   const totals=new Map();
   for(const s of snapshot?.sessions||[]){
     if(s.taskId==null)continue;
-    const id=String(s.taskId),sum=totals.get(id)||{actual:0,credit:0};
+    const id=String(s.taskId),sum=totals.get(id)||{actual:0,credit:0,entries:new Map()};
+    sum.entries.set(String(s.id),[s.minutes,s.taskProgressMinutes]);
     sum.actual+=Math.max(0,Number(s.minutes)||0);
     if(Number.isInteger(s.taskProgressMinutes))sum.credit+=Math.max(0,s.taskProgressMinutes);
     totals.set(id,sum);
   }
   return totals;
+}
+function sameSessions(a,b){
+  if(a.entries.size!==b.entries.size)return false;
+  for(const [id,[minutes,credit]] of a.entries){
+    const other=b.entries.get(id);
+    if(!other||other[0]!==minutes||other[1]!==credit)return false;
+  }
+  return true;
 }
 // Only derive remaining time if each device's edits are explained by its timer.
 // The baseline already includes its sessions. Keep manual estimates as the anchor.
@@ -67,12 +76,14 @@ function focusChanges(base,local,remote){
   const remaining=t=>Number.isInteger(t.remainingMinutes)&&t.remainingMinutes>=0?t.remainingMinutes:Math.max(0,t.minutes-(t.actual||0));
   for(const id of new Set(totals.flatMap(t=>[...t.keys()]))){
     const [b,l,r]=tasks.map(m=>m.get(id));
-    if(!l&&!r)continue;
-    const sums=totals.map(t=>t.get(id)||{actual:0,credit:0});
+    if(!l||!r)continue;
+    const sums=totals.map(t=>t.get(id)||{actual:0,credit:0,entries:new Map()});
+    // Single-sided changes already include exact progress, including legacy adjustments.
+    if(sameSessions(sums[1],sums[2])||sameSessions(sums[0],sums[1])||sameSessions(sums[0],sums[2]))continue;
     const legacy=i=>Math.max(0,(tasks[i].get(id)?.actual||0)-sums[i].actual);
     const change={legacy:b?legacy(0):Math.max(legacy(1),legacy(2))};
-    const first=b?0:l?1:2;
-    const origin=b||l||r;
+    const first=b?0:1;
+    const origin=b||l;
     const anchor=remaining(origin)+sums[first].credit;
     const fromTimer=(t,i)=>!t||(t.minutes===origin.minutes&&remaining(t)===Math.max(0,anchor-sums[i].credit));
     if(sums.some(sum=>sum.credit!==sums[0].credit)&&fromTimer(l,1)&&fromTimer(r,2)){

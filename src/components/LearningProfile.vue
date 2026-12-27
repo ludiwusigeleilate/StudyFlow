@@ -13,7 +13,10 @@ const availableTasks=computed(()=>{
  const course=profile.value.courses[quick.value?.courseIndex];
  if(!course||quick.value?.mode!=='task')return [];
  const linked=new Set(profile.value.courses.flatMap(item=>item.books.flatMap(book=>(book.chapterTasks||[]).map(link=>link.taskId))));
- return props.tasks.filter(task=>task.subject===course.subject&&!linked.has(task.id)).sort((a,b)=>b.due.localeCompare(a.due)).slice(0,50);
+ const now=Date.parse(today.value);
+ const distance=task=>Math.abs(Date.parse(task.due)-now);
+ return props.tasks.filter(task=>task.subject===course.subject&&!linked.has(task.id))
+   .sort((a,b)=>distance(a)-distance(b)||a.due.localeCompare(b.due));
 });
 const scoreDifference=computed(()=>{
  const {score,courses}=profile.value;

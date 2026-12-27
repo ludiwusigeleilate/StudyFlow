@@ -21,7 +21,7 @@ const server=http.createServer((req,res)=>{
     localStorage.setItem('bugfix-seeded','1');
     const day=new Date().toLocaleDateString('sv-SE');
     result.data.page='focus';result.data.profile.examYear=2027;
-    result.data.tasks=[{...result.data.tasks[0],id:7,title:'旧任务',actual:15},{...result.data.tasks[1],id:8,title:'新任务'}];
+    result.data.tasks=[{...result.data.tasks[0],id:7,title:'旧任务',actual:15},{...result.data.tasks[1],id:8,title:'新任务',due:day}];
     result.data.sessions=[{id:1,taskId:7,subject:'408',date:day,minutes:25},{id:2,taskId:99,subject:'数学',date:day,minutes:10}];
     result.data.focusDraft={taskId:99,subject:'数学',status:'idle',segments:[]};return result;
    };

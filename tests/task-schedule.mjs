@@ -5,6 +5,8 @@ import {detectConflict,createTaskInstances} from '../src/lib/planner.mjs';
 import {validateScheduleCapacity,dayCapacity} from '../src/lib/schedule-capacity.mjs';
 const task={id:1,title:'复习',subject:'408',priority:'中',minutes:60,due:'2030-01-01',scheduleBlocks:[{id:'a',date:'2030-01-01',start:'09:00',end:'09:30'},{id:'b',date:'2030-01-02',start:'10:00',end:'10:30'}]};
 assert.equal(taskOccursOn(task,'2030-01-02'),true);
+assert.equal(taskTimingState(task,'2030-01-01'),'today','today includes work scheduled today even if the final block is later');
+assert.equal(taskTimingState(task,'2030-01-03'),'overdue');
 assert.equal(normalizeTaskSchedule(task).minutes,60);
 assert.equal(isTaskActive({...task,status:'paused'}),false);
 assert.equal(taskTimingState({...task,due:'2029-12-31'},'2029-12-31'),'upcoming','a task with a future scheduled session is upcoming even when its legacy due is stale');

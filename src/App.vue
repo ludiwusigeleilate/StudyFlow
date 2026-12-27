@@ -120,7 +120,8 @@ function openAccountSection(section){
 }
 
 const timerNow = ref(Date.now());
-provide(DAY_CLOCK,computed(()=>localDay(new Date(timerNow.value))));
+const currentDay=computed(()=>localDay(new Date(timerNow.value)));
+provide(DAY_CLOCK,currentDay);
 const backupFileInput=ref(null);
 const eventEditorOpen=ref(false),editingEvent=ref(null),eventEditorDate=ref(localDay()),eventEditorError=ref('');
 const externalBusy=ref(false);
@@ -211,7 +212,7 @@ const navGroups=computed(()=>[{name:'我的计划',ids:['home','today']},{name:'
 const appearance=computed(()=>normalizeAppearance(state.value?.settings?.appearance));
 const sidebarCompact=computed(()=>!!state.value?.compactSidebar);
 const isDark = computed(() => state.value?.theme === 'dark');
-const focusDraft = computed(() => normalizeFocus(state.value?.focusDraft, state.value?.tasks));
+const focusDraft = computed(() => normalizeFocus(state.value?.focusDraft, state.value?.tasks, currentDay.value));
 const profile=computed(()=>({nickname:state.value?.profile?.nickname||'学习同学',examYear:state.value?.profile?.examYear||2028,avatar:state.value?.profile?.avatar||''}));
 
 function queueDesktopSave(snapshot,base=null){
@@ -476,7 +477,7 @@ async function applyAgentTool(payload){
   const result=applyWriteTool(state.value,payload.proposal,{workspaceId:String(plannerEpoch.value),requestId:payload.proposal.request.requestId,confirmed:true,userTriggered:true,onFocusAction:()=>{}});
   if(window.studyflowDesktop?.workspaceCheckpoint){const backup=await window.studyflowDesktop.workspaceCheckpoint('manual');if(!backup?.ok)throw Error('本地备份失败，未执行工具');}
   check();const fresh=applyWriteTool(state.value,payload.proposal,{workspaceId:String(plannerEpoch.value),requestId:payload.proposal.request.requestId,confirmed:true,userTriggered:true,onFocusAction:()=>{}});
-  if(fresh.focusAction){if(fresh.focusAction.name==='start_study_session'){focusTask(fresh.focusAction.taskId);startFocusSession();if(focusDraft.value.status!=='running')throw Error('未能开始专注，请检查前置任务');}else finishFocusSession();}
+  if(fresh.focusAction){if(fresh.focusAction.name==='start_study_session'){focusTask(fresh.focusAction.taskId);if(focusDraft.value.taskId!==fresh.focusAction.taskId)throw Error('专注任务发生变化，请重新选择');startFocusSession();if(focusDraft.value.status!=='running')throw Error('未能开始专注，请检查前置任务');}else finishFocusSession();}
   if(!fresh.focusAction)assistantHistory.value=[...assistantHistory.value.slice(-19),copyStudySnapshot(payload.proposal)];
   commit(fresh.updates,'确认智能体工具操作');await saveQueue.flush();
   if(dataError.value)throw Error('修改已保留，但本地保存失败，请先重试保存，不要重复确认');
@@ -717,13 +718,13 @@ function calendarNavigate(page){navigate(page);}
 function focusTask(id) {
   if (!state.value) return;
   const task = state.value.tasks.find(t => t.id === id);
-  if (!task) return;
+  if (!task||!isTaskActive(task)) return;
   if (focusDraft.value.status === 'running' || focusElapsedSeconds(focusDraft.value) > 0) {
     navigate('focus');
     if (focusDraft.value.taskId !== id) notify('请先结束或舍弃正在进行的计时，再切换任务');
     return;
   }
-  commit({ page:'focus', focusDraft:emptyFocus(task.id,task.subject||'其他',focusDraft.value.mode,false,focusDraft.value.customMinutes) });
+  commit({ page:'focus', focusDraft:{...emptyFocus(task.id,task.subject||'其他',focusDraft.value.mode,false,focusDraft.value.customMinutes),selectedOn:localDay()} });
 }
 
 function selectFocusTask(id) {
@@ -732,11 +733,11 @@ function selectFocusTask(id) {
   const task=state.value.tasks.find(t=>t.id===id);
   if (task) commit({focusDraft:emptyFocus(task.id,task.subject,focusDraft.value.mode,false,focusDraft.value.customMinutes)});
 }
-function selectFocusSubject(subject){if(focusDraft.value.free&&subjects.value.includes(subject)&&focusDraft.value.status!=='running'&&focusElapsedSeconds(focusDraft.value)===0)commit({focusDraft:emptyFocus(null,subject,focusDraft.value.mode,true)});}
+function selectFocusSubject(subject){if(focusDraft.value.free&&subjects.value.includes(subject)&&focusDraft.value.status!=='running'&&focusElapsedSeconds(focusDraft.value)===0)commit({focusDraft:{...focusDraft.value,subject}});}
 function changeFocusMode(mode) {
   if (!['stopwatch','pomodoro','task-countdown','countdown'].includes(mode) || focusDraft.value.status === 'running' || focusElapsedSeconds(focusDraft.value) > 0) return;
   if(mode==='task-countdown'&&(!focusDraft.value.taskId||!state.value.tasks.find(task=>task.id===focusDraft.value.taskId)))return;
-  commit({focusDraft:emptyFocus(focusDraft.value.taskId,focusDraft.value.subject,mode,focusDraft.value.free,focusDraft.value.customMinutes)});
+  commit({focusDraft:{...focusDraft.value,mode}});
 }
 function changeFocusDuration(minutes){if(focusDraft.value.status==='running'||focusElapsedSeconds(focusDraft.value)>0)return;commit({focusDraft:{...focusDraft.value,customMinutes:Math.max(5,Math.min(600,Math.round(Number(minutes)||25)))}});}
 function startFocusSession() {
@@ -808,7 +809,7 @@ function deleteFocusSession(id){
  rememberDelete('sessions',[session],copyStudySnapshot({taskBefore,taskAfter}));commit(updates);notify('已删除专注记录，统计时长已更新，可撤销');
 }
 function discardFocusConfirmed() {
-  commit({focusDraft:emptyFocus(focusDraft.value.taskId,focusDraft.value.subject,focusDraft.value.mode,focusDraft.value.free)});
+  commit({focusDraft:emptyFocus(focusDraft.value.taskId,focusDraft.value.subject,focusDraft.value.mode,focusDraft.value.free,focusDraft.value.customMinutes)});
   confirmDiscard.value=false;
   notify('本次未保存的计时已舍弃');
 }

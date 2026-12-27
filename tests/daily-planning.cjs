@@ -32,6 +32,14 @@ const {chromium} = require('playwright');
       await page.getByText(/还需 50 分钟/).first().waitFor();
       const next=page.locator('.next-focus');
       assert.match(await next.innerText(),/数学练习.*20 分钟/);
+      await nav.getByRole('button',{name:width<600?'计划':'计划与日历',exact:true}).click();
+      await page.getByRole('button',{name:'日历视图'}).click();
+      assert.match(await page.locator('.calendar-task-row').filter({hasText:'数学练习'}).innerText(),/当日剩余 20 分钟/);
+      if(width>600){
+        await nav.getByRole('button',{name:'小砚',exact:true}).click();
+        assert.match(await page.locator('.agent-task').filter({hasText:'数学练习'}).innerText(),/今日剩余 20 分钟/);
+      }
+      await nav.getByRole('button',{name:width<600?'今天':'今日总览',exact:true}).click();
       await next.click();
       await page.getByRole('heading',{name:'专注计时'}).first().waitFor();
       await page.evaluate(()=>{

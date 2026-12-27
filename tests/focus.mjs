@@ -48,8 +48,23 @@ assert.equal(startFocus(emptyFocus(),base).status,'idle','missing subject is not
 console.log('PASS free focus: no dummy task, subject preserved, checkpoint/restart and finish');
 
 assert.equal(normalizeFocus(emptyFocus(7,'408'),[]).taskId,null,'deleted idle selection must be cleared');
-assert.equal(normalizeFocus(emptyFocus(7,'408'),[{id:8,subject:'英语',done:false}]).taskId,8,'idle selection follows remaining task');
+const date='2030-01-02';
+const todayTask={id:8,due:date,subject:'英语',done:false};
+const tomorrowTask={id:9,due:'2030-01-03',subject:'数学',done:false};
+const late={id:7,due:'2030-01-01',subject:'408'};
+assert.equal(normalizeFocus(idle,[late,todayTask],date).taskId,8,'idle selection follows today');
+assert.equal(normalizeFocus(null,[late,tomorrowTask],date).taskId,null,'no implicit past or future selection');
+assert.equal(normalizeFocus(null,[{...todayTask,done:true}],date).taskId,null);
+const explicit={...emptyFocus(9,'数学','countdown',false,45),selectedOn:date};
+assert.equal(normalizeFocus(explicit,[todayTask,tomorrowTask],date).taskId,9);
+assert.equal(normalizeFocus(explicit,[todayTask,tomorrowTask],todayTask.due).subject,'数学');
+assert.equal(normalizeFocus(explicit,[todayTask,tomorrowTask],'2030-01-04').taskId,null);
+assert.equal(normalizeFocus({...explicit,status:'paused',segments:[[base,base+1000]]},[todayTask,tomorrowTask],'2030-01-04').taskId,9);
+assert.equal(finishFocus(startFocus(explicit,base),base+60000).draft.customMinutes,45);
+assert.equal(normalizeFocus({...explicit,taskId:7},[todayTask],date).subject,'英语');
 assert.equal(normalizeFocus(paused,[]).taskId,7,'unfinished time survives deletion of its task');
+const interrupted=restoreFocus(startFocus(explicit,base),[todayTask,tomorrowTask]);
+assert.equal(normalizeFocus(interrupted,[todayTask,tomorrowTask],date).taskId,9,'an interrupted timer is never reassigned');
 const {removeFocusSession}=await import('../src/lib/focus-core.mjs');
 const history={tasks:[{id:7,actual:90}],sessions:[{id:1,taskId:7,minutes:25},{id:2,taskId:7,minutes:30}]};
 const removed=removeFocusSession(history,1);

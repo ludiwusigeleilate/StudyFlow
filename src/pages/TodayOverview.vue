@@ -1,7 +1,5 @@
 <script setup>
-import {taskRemainingMinutes} from '../lib/task-progress.mjs';
-import {isTaskActive,taskOccursOn,taskTimingState,taskBlocks,taskScheduledDate,taskDayView} from '../lib/task-schedule.mjs';
-import {toMinute} from '../lib/planner.mjs';
+import {isTaskActive,taskOccursOn,taskTimingState,remainingOnDay,taskScheduledDate,taskDayView} from '../lib/task-schedule.mjs';
 import {daysUntilExam,examText} from '../lib/exam.mjs';
 import {useToday} from '../lib/day-clock.mjs';
 import {computed,ref} from 'vue';
@@ -20,14 +18,9 @@ const examDays=computed(()=>examEnabled.value?daysUntilExam(props.state.examDate
 const tasks=computed(()=>props.state.tasks.filter(t=>taskOccursOn(t,today.value)));
 const overdue=computed(()=>props.state.tasks.filter(t=>taskTimingState(t,today.value)==='overdue'));
 const pending=computed(()=>tasks.value.filter(t=>isTaskActive(t)));
-const workload=computed(()=>pending.value.map(task=>{
- const blocks=taskBlocks(task).filter(b=>b.date===today.value);
- const remaining=taskRemainingMinutes(task);
- const planned=blocks.reduce((sum,b)=>sum+toMinute(b.end)-toMinute(b.start),0);
- const recorded=props.state.sessions.filter(s=>s.taskId===task.id&&s.date===today.value).reduce((sum,s)=>sum+(s.taskProgressMinutes??s.minutes),0);
- return {task,minutes:blocks.length?Math.min(remaining,Math.max(0,planned-recorded)):remaining,
-   start:blocks.map(b=>b.start).sort()[0]||''};
-}).filter(item=>item.minutes>0));
+const workload=computed(()=>pending.value.map(task=>({
+ task,minutes:remainingOnDay(task,today.value,props.state.sessions),start:taskDayView(task,today.value).start
+})).filter(item=>item.minutes>0));
 const remainingToday=computed(()=>workload.value.reduce((sum,item)=>sum+item.minutes,0));
 const nextItem=computed(()=>workload.value.filter(({task})=>(task.dependsOn||[]).every(id=>props.state.tasks.some(t=>t.id===id&&t.done)))
  .sort((a,b)=>a.start.localeCompare(b.start))[0]);

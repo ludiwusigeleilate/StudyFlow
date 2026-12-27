@@ -1,3 +1,4 @@
+import {taskRemainingMinutes} from './task-progress.mjs';
 const clock=value=>typeof value==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(value)?Number(value.slice(0,2))*60+Number(value.slice(3)):null;
 export function taskStatus(task){return task.done?'done':['paused','skipped'].includes(task.status)?task.status:'pending';}
 export function isTaskActive(task){return taskStatus(task)==='pending';}
@@ -9,6 +10,7 @@ export function taskScheduledDate(task){
 export function taskTimingState(task,today){
  const status=taskStatus(task);
  if(status!=='pending')return status==='done'?'completed':status;
+ if(today&&taskOccursOn(task,today))return 'today';
  const date=taskScheduledDate(task);
  return !date?'undated':date<today?'overdue':date===today?'today':'upcoming';
 }
@@ -38,6 +40,15 @@ export function normalizeTaskSchedule(task){
 export function shiftTaskSchedule(task,date){
  const delta=(Date.parse(date)-Date.parse(task.due))/86400000;
  return normalizeTaskSchedule({...task,due:date,...(Array.isArray(task.scheduleBlocks)?{scheduleBlocks:task.scheduleBlocks.map(b=>({...b,date:new Date(Date.parse(b.date)+delta*86400000).toISOString().slice(0,10)}))}:{})});
+}
+
+// A split task has a day allocation in addition to its overall remaining effort.
+export function remainingOnDay(task,date,sessions=[]){
+ if(!isTaskActive(task)||!taskOccursOn(task,date))return 0;
+ const remaining=taskRemainingMinutes(task);
+ if(!task.scheduleBlocks?.length)return remaining;
+ const recorded=sessions.reduce((sum,s)=>s.taskId===task.id&&s.date===date?sum+(s.taskProgressMinutes??s.minutes):sum,0);
+ return Math.min(remaining,Math.max(0,taskDayView(task,date).minutes-recorded));
 }
 
 // A view of one day's work. Keep the original task for editing and actions.

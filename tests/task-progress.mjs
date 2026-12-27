@@ -84,6 +84,12 @@ function record(snapshot,id,minutes){
   const session={id,taskId:current.id,minutes,taskProgressMinutes:taskProgressMinutes(current,minutes)};
   return {tasks:[applyTaskFocusMinutes(current,minutes),next],sessions:[...snapshot.sessions,session]};
 }
+const historical={tasks:[{...todayInstance,actual:15}],sessions:[{id:700,taskId:1,minutes:25}]};
+const afterDelete={tasks:[removeTaskFocusMinutes(historical.tasks[0],historical.sessions[0])],sessions:[]};
+for(const [base,a,b] of [[historical,historical,historical],[afterDelete,historical,afterDelete],[afterDelete,afterDelete,historical],[null,historical,null]]){
+  assert.equal(desktopMerge(base,a,b).snapshot.tasks[0].actual,15,'legacy totals survive one-sided changes and first upload');
+  if(base)assert.equal(rebaseStudyState(base,a,b).tasks[0].actual,15);
+}
 const common=record(start,100,40);
 const left=record(common,101,20),right=record(common,102,15);
 const deleted={tasks:[removeTaskFocusMinutes(common.tasks[0],common.sessions[0]),tomorrowInstance],sessions:[]};

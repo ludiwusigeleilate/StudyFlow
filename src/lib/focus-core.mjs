@@ -1,3 +1,4 @@
+import {isTaskActive,taskOccursOn} from './task-schedule.mjs';
 import {validSubject} from './subjects.mjs';
 import { localDay } from './planner.mjs';
 import {taskRemainingMinutes,removeTaskFocusMinutes} from './task-progress.mjs';
@@ -18,17 +19,10 @@ function validTimestamp(value) {
   return Number.isSafeInteger(value) && value > 0 && value < 8_640_000_000_000_000;
 }
 
-export function normalizeFocus(raw, tasks) {
-  const safeTasks = Array.isArray(tasks) ? tasks : [];
-  const today=localDay();
-  const preferred = safeTasks.find(t => !t.done&&t.status!=='paused'&&t.status!=='skipped'&&(t.scheduleBlocks?.some(block=>block.date===today)||(!t.scheduleBlocks?.length&&t.due===today))) || safeTasks.find(t => !t.done&&t.status!=='paused'&&t.status!=='skipped') || safeTasks[0];
+export function normalizeFocus(raw, tasks, today=localDay()) {
   const free=raw?.free===true&&validSubject(raw?.subject);
-  let taskId = free?null:Number.isSafeInteger(raw?.taskId) && raw.taskId > 0 ? raw.taskId : preferred?.id ?? null;
-  let match = safeTasks.find(t => t.id === taskId);
-  const hasProgress=Array.isArray(raw?.segments)&&raw.segments.length>0;
-  const occursToday=task=>task&&(task.scheduleBlocks?.some(block=>block.date===today)||(!task.scheduleBlocks?.length&&task.due<=today));
-  if(!free&&raw?.status==='idle'&&!hasProgress&&match&&!occursToday(match)&&preferred){taskId=preferred.id;match=preferred;}
-  const subject = validSubject(raw?.subject) ? raw.subject : match?.subject || '';
+  const taskId = !free&&Number.isSafeInteger(raw?.taskId)&&raw.taskId>0?raw.taskId:null;
+  const subject = validSubject(raw?.subject) ? raw.subject : '';
   const mode = ['pomodoro','task-countdown','countdown'].includes(raw?.mode) ? raw.mode : 'stopwatch';
   const customMinutes=normalizeMinutes(raw?.customMinutes);
   const status = ['idle','paused','running'].includes(raw?.status) ? raw.status : 'idle';
@@ -42,8 +36,14 @@ export function normalizeFocus(raw, tasks) {
     if (end>start) segments.push([start,end]);
   }
   const activeStart = validTimestamp(raw?.activeStart) ? raw.activeStart : null;
-  if(Array.isArray(tasks)&&!free&&status!=='running'&&!segments.length&&!match){
-    return emptyFocus(preferred?.id??null,preferred?.subject||'',mode);
+  // Idle defaults follow today. Explicit starts and unfinished sessions keep their own task.
+  if(Array.isArray(tasks)&&!free&&status!=='running'&&!segments.length&&!raw?.interrupted){
+    const eligible=t=>isTaskActive(t)&&taskOccursOn(t,today);
+    const selected=tasks.find(t=>t.id===taskId&&isTaskActive(t)&&(raw?.selectedOn===today||taskOccursOn(t,today)));
+    const task=selected||tasks.find(eligible);
+    const idle=emptyFocus(task?.id??null,task?.subject||(task?'其他':''),!task&&mode==='task-countdown'?'stopwatch':mode,false,customMinutes);
+    if(selected&&raw?.selectedOn===today)idle.selectedOn=today;
+    return idle;
   }
   return { taskId, subject, mode, free, status: status === 'running' && activeStart === null ? 'paused' : status,
     segments, activeStart: status === 'running' ? activeStart : null, customMinutes, interrupted: !!raw?.interrupted };
@@ -143,6 +143,6 @@ export function finishFocus(raw, now = Date.now()) {
   return {
     minutes: minutesByLocalDay(stopped.segments),
     elapsedSeconds: focusElapsedSeconds(stopped, now),
-    draft: emptyFocus(stopped.taskId, stopped.subject, stopped.mode, stopped.free),
+    draft: emptyFocus(stopped.taskId, stopped.subject, stopped.mode, stopped.free, stopped.customMinutes),
   };
 }

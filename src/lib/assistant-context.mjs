@@ -1,5 +1,7 @@
-import {taskBlocks,isTaskActive,taskOccursOn,taskTimingState,taskScheduledDate} from './task-schedule.mjs';
-import {recentStudyEvidence,subjectsInLearningRequest} from './learning-profile.mjs';
+import {focusElapsedSeconds} from './focus-core.mjs';
+import {taskRemainingMinutes} from './task-progress.mjs';
+import {taskBlocks,remainingOnDay,isTaskActive,taskOccursOn,taskTimingState,taskScheduledDate} from './task-schedule.mjs';
+import {recentStudyEvidence,subjectsInLearningRequest,bookTaskProgress} from './learning-profile.mjs';
 import {buildExamPreparation} from './kaoyan-guide.mjs';
 import {canonicalDate} from './growth-contract.mjs';
 import {localDay,shiftDay,toClock} from './planner.mjs';
@@ -108,13 +110,27 @@ export function assistantReview(state,request,now=new Date()){
 
 function taskRecord(state,task,today){
   const blocked=!!(task.locked||!isTaskActive(task)||task.actual>0||task.checklist?.some(s=>s.done)||(state.sessions||[]).some(s=>s.taskId===task.id)||(state.focusDraft?.taskId===task.id&&state.focusDraft.status!=='idle'));
-  return {...pick(task,['id','title','category','subject','due','minutes','actual','done','priority','start','end','goalId','examId','chapterId','lossId','reviewWeek','reviewAction','seriesId','seriesIndex','seriesRule','planningOrigin','locked','deadline','remainingMinutes','completionCriteria','description','checklist','dependsOn','status','scheduleBlocks']),title:clip(task.title,100),scheduledDate:taskScheduledDate(task),timingState:taskTimingState(task,today),canMove:!blocked};
+  return {...pick(task,['id','title','category','subject','due','minutes','actual','done','priority','start','end','goalId','examId','chapterId','lossId','reviewWeek','reviewAction','seriesId','seriesIndex','seriesRule','planningOrigin','locked','deadline','remainingMinutes','completionCriteria','description','checklist','dependsOn','status','scheduleBlocks']),title:clip(task.title,100),
+    totalRemainingMinutes:task.done?0:taskRemainingMinutes(task),
+    ...(taskOccursOn(task,today)?{remainingTodayMinutes:remainingOnDay(task,today,state.sessions)}:{}),
+    scheduledDate:taskScheduledDate(task),timingState:taskTimingState(task,today),canMove:!blocked};
 }
 
 export function assistantDayCapacity(state,date,now){
  const day=dayCapacity(state,date,{},now),slots=freeSlots(day);
  const remaining=Math.min(day.remaining,slots.reduce((sum,[a,b])=>sum+b-a,0));
  return {date,load:day.load,budget:day.budget,remaining,enabled:day.enabled,freeWindows:slots.map(([a,b])=>[toClock(a),toClock(b)])};
+}
+
+function profileWithProgress(state){
+ const profile=state.settings?.learningProfile;
+ if(!Array.isArray(profile?.courses)||!profile.courses.length)return profile||null;
+ const tasks=new Map((state.tasks||[]).map(task=>[task.id,task]));
+ return {...profile,courses:profile.courses.map(course=>!Array.isArray(course?.books)?course:{...course,books:course.books.map(book=>{
+   if(!Array.isArray(book?.chapterTasks)||!book.chapterTasks.length)return book;
+   const {completed,pending}=bookTaskProgress(book,tasks);
+   return {...book,completedChapters:completed,pendingChapters:pending};
+ })})};
 }
 
 function allLearningData(state,request,now,history){
@@ -139,8 +155,8 @@ function allLearningData(state,request,now,history){
   tasks:allTasks,notes,sessions,studyHistory:sessions,recentStudyBySubject:recentStudyEvidence(state,subjects,now),
   goals:state.goals||[],events,habits,habitLogs,checkins:state.checkins||[],subjects,preparation,
   profile:pick(state.profile,examEnabled?['nickname','examYear']:['nickname']),examDate:examEnabled?(state.examDate||''):'',
-  focus:state.focusDraft?pick(state.focusDraft,['taskId','status','mode','startedAt','elapsedSeconds']):null,
-  learningProfile:state.settings?.learningProfile||null,settings:pick(state.settings,['examToolsEnabled','planningBufferPercent','studyTimetable']),
+  focus:state.focusDraft?{...pick(state.focusDraft,['taskId','status','mode','free','subject']),elapsedSeconds:focusElapsedSeconds(state.focusDraft,+now)}:null,
+  learningProfile:profileWithProgress(state),settings:pick(state.settings,['examToolsEnabled','planningBufferPercent','studyTimetable']),
   capacity:capacityDates.map(date=>assistantDayCapacity(state,date,now)),
   planHistory:(state.settings?.planHistory||[]).map(({preferenceChanges=[],...record})=>({...record,preferenceChanges:preferenceChanges.filter(change=>change.key!=='studyPreference')}))};
 }
