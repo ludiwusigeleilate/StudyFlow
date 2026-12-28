@@ -25,7 +25,9 @@ const server=http.createServer((req,res)=>{
     result.data.sessions=[{id:1,taskId:7,subject:'408',date:day,minutes:25},{id:2,taskId:99,subject:'数学',date:day,minutes:10}];
     result.data.focusDraft={taskId:99,subject:'数学',status:'idle',segments:[]};return result;
    };
-   window.studyflowDesktop.widgetOpen=async()=>({ok:true,message:'已向系统请求添加，请在系统弹窗中确认。若无弹窗，请长按桌面添加 StudyFlow。'});
+   window.__ui.widgetCount=0;
+   window.studyflowDesktop.widgetStatus=async()=>({available:true,supported:true,installedCount:window.__ui.widgetCount});
+   window.studyflowDesktop.widgetOpen=async()=>({ok:true,requested:true,installedCount:0,message:'已向系统请求添加，请在系统弹窗中确认。若无弹窗，请长按桌面添加 StudyFlow。'});
   },mobile);
   const page=await context.newPage(),errors=[];page.setDefaultTimeout(10000);page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept());
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
@@ -79,7 +81,12 @@ const server=http.createServer((req,res)=>{
   await page.evaluate(()=>{window.studyflowDesktop.examCalendar=async()=>({ok:true,record:{year:2027,date:'2026-12-19',endDate:'2026-12-20',source:'https://yz.chsi.com.cn/yzwb/',checkedAt:'2026-10-28'}});});
   await page.getByRole('button',{name:'联网更新考试日期',exact:true}).click();await page.getByText('已联网核对官方公告。',{exact:true}).waitFor();
   await page.screenshot({path:path.resolve(__dirname,`../test-results/bugfix-${mobile?'mobile':'desktop'}.png`),fullPage:true});
-  if(mobile){await page.getByRole('button',{name:'添加小组件',exact:true}).click();await page.getByRole('status').filter({hasText:'系统弹窗'}).waitFor();}
+  if(mobile){await page.getByRole('button',{name:'添加小组件',exact:true}).click();await page.getByRole('status').filter({hasText:'系统弹窗'}).waitFor();
+   await page.evaluate(()=>window.__ui.widgetCount=1);
+   await page.getByRole('button',{name:'检查添加结果'}).click({timeout:1500});
+   await page.getByText('桌面已添加小组件。',{exact:true}).waitFor();
+   assert.equal(await page.getByText(/系统弹窗/).count(),0);
+  }
   assert.deepEqual(errors,[]);await context.close();
  }
  console.log('PASS bugfix UI desktop/mobile: task and orphan-history deletion, exact undo, persistence, year-only official dates and refresh');

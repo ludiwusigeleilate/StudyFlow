@@ -13,23 +13,34 @@ import {useToday} from '../lib/day-clock.mjs';
 import {resolveExamCalendar} from '../lib/exam.mjs';
 const mobile=window.studyflowDesktop?.platform==='mobile';
 const widgetStatus=ref(null),widgetMessage=ref(''),widgetBusy=ref(false);
-let removeWidgetLifecycle;
-async function refreshWidgetStatus(){
+let removeWidgetLifecycle,widgetCheck,initialCount=null;
+async function refreshWidgetStatus(check=false){
  if(!mobile)return;
- try{widgetStatus.value=await window.studyflowDesktop?.widgetStatus?.()||null;}catch{}
+ try{
+  widgetStatus.value=await window.studyflowDesktop?.widgetStatus?.()||null;
+  if(initialCount===null)return;
+  if(widgetStatus.value?.installedCount>initialCount){
+   widgetMessage.value='';initialCount=null;clearTimeout(widgetCheck);
+  }else if(check)widgetMessage.value='还没检测到新增组件。若桌面没有弹窗，请长按桌面空白处手动添加。';
+ }catch{if(check)widgetMessage.value='未能检查添加结果，请返回桌面查看。';}
 }
 onMounted(()=>{
  if(!mobile)return;
  void refreshWidgetStatus();
- removeWidgetLifecycle=window.studyflowDesktop?.onLifecycle?.(active=>{if(active)return refreshWidgetStatus();});
+ removeWidgetLifecycle=window.studyflowDesktop?.onLifecycle?.(active=>{if(active)return refreshWidgetStatus(true);});
 });
-onBeforeUnmount(()=>removeWidgetLifecycle?.());
+onBeforeUnmount(()=>{clearTimeout(widgetCheck);removeWidgetLifecycle?.();});
 async function addHomeWidget(){
  if(widgetBusy.value)return;
+ clearTimeout(widgetCheck);initialCount=null;
  widgetBusy.value=true;
  try{
   const result=await window.studyflowDesktop?.widgetOpen?.();
   widgetMessage.value=result?.message||'当前无法从应用内添加，请试试手动添加。';
+  if(result?.requested){
+   initialCount=result.installedCount??widgetStatus.value?.installedCount??0;
+   widgetCheck=setTimeout(()=>refreshWidgetStatus(true),5000);
+  }
   await refreshWidgetStatus();
  }catch{widgetMessage.value='系统未能发起请求，请试试手动添加。';}
  finally{widgetBusy.value=false;}
@@ -113,10 +124,11 @@ function saveProfile(){emit('profile',{nickname:nickname.value.slice(0,24).trim(
   </p>
   <div class="settings-actions">
    <button class="sf-button secondary" :disabled="widgetBusy" @click="addHomeWidget">{{widgetBusy?'正在向系统请求…':'添加小组件'}}</button>
+   <button v-if="widgetStatus&&widgetMessage" class="link-button" @click="refreshWidgetStatus(true)">检查添加结果</button>
    <button v-if="widgetStatus" class="link-button" @click="goToHomeScreen">返回桌面手动添加</button>
   </div>
   <p v-if="widgetMessage" class="setting-hint" role="status">{{widgetMessage}}</p>
-  <p class="setting-hint">手动添加：长按手机桌面空白处 → 小组件／桌面工具 → 研序 → 任务组件。</p>
+  <p class="setting-hint">手动添加：长按手机桌面空白处 → 小组件／桌面工具 → 研序 → 研序 · 学习任务（4 × 3）。</p>
  </div>
  <template v-else>
   <div class="settings-row"><span>任务与倒计时</span><button class="sf-button secondary" @click="emit('widget')">打开桌面浮窗</button></div>

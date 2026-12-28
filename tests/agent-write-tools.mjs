@@ -30,7 +30,27 @@ assert.throws(()=>previewWriteTool({...withTask,tasks:[{...task,locked:true}]},{
 const focus=previewWriteTool(withTask,{...request,name:'start_study_session',args:{taskId:task.id}},options);
 assert.throws(()=>applyWriteTool(withTask,focus,confirmed),/主动触发/);let called=0;
 applyWriteTool(withTask,focus,{...confirmed,userTriggered:true,onFocusAction:()=>called++});assert.equal(called,1);
-assert.equal(WRITE_TOOLS.length,10);
+{
+ const clear={...request,name:'delete_overdue_tasks',args:{}};
+ const task={id:1,title:'逾期数学',subject:'数学',due:'2026-11-02',minutes:45,actual:15};
+ const data={...state,tasks:[task,{...task,id:2,due:'2026-11-03'},{...task,id:3,due:'2026-11-04',dependsOn:[7]},{...task,id:4,done:true},{...task,id:5,status:'paused'},{...task,id:6,locked:true},{...task,id:7,dependsOn:[8]},{...task,id:8},{...task,id:9,subject:'英语'},{...task,id:10,status:'skipped'},{...task,id:11,scheduleBlocks:[{date:task.due},{date:'2026-11-05'}]},{...task,id:12}],focusDraft:{taskId:12,status:'running'},sessions:[{taskId:1,minutes:15}],settings:{taskReminders:[{taskId:1,minutesBefore:10},{taskId:2,minutesBefore:5}]}};
+ const deletion=previewWriteTool(data,clear,options);
+ assert.deepEqual(deletion.changes.map(c=>c.id),[1,9]);
+ assert.equal(deletion.counts.skipped,4);
+ assert.deepEqual(previewWriteTool(data,{...clear,args:{subject:'数学'}},options).changes.map(c=>c.id),[1]);
+ assert.throws(()=>previewWriteTool(data,{...clear,args:{all:true}},options));
+ assert.throws(()=>applyWriteTool(data,deletion,options));
+ assert.throws(()=>applyWriteTool(data,deletion,{...confirmed,now:new Date('2026-11-04T09:00:00')}),/变化/);
+ const after={...data,...applyWriteTool(data,deletion,confirmed).updates};
+ assert.deepEqual(after.tasks.map(t=>t.id),[2,3,4,5,6,7,8,10,11,12]);
+ assert.equal(after.sessions,data.sessions);
+ assert.deepEqual(after.settings.taskReminders.map(r=>r.taskId),[2]);
+ const undo=undoWriteTool(after,deletion);
+ assert.deepEqual(undo.updates.tasks,data.tasks);
+ assert.deepEqual(undo.updates.settings.taskReminders,data.settings.taskReminders);
+ assert.equal(undoWriteTool({...after,tasks:[...after.tasks,task]},deletion).restored,0);
+}
+assert.equal(WRITE_TOOLS.length,11);
 console.log('PASS write tools: daily-series previews, immutability, validation, workspace, confirmation, undo and explicit focus');
 const reminder=previewWriteTool(withTask,{...request,name:'create_reminder',args:{taskId:task.id,minutesBefore:15}},options);
 assert.deepEqual(reminder.updates.settings.taskReminders,[{taskId:task.id,minutesBefore:15}]);
@@ -57,7 +77,7 @@ assert.equal(previewWriteTool({...withTask,settings:{taskReminders:Array.from({l
 console.log('PASS write review: replacement capacity, stable confirmation, focus prerequisites, reopening guard, safe IDs and bounded audit');
 assert.throws(()=>previewWriteTool({...withTask,tasks:[{...task,start:'',end:''}]},{...request,name:'create_reminder',args:{taskId:task.id,minutesBefore:10}},options),/开始时间/);
 assert.throws(()=>previewWriteTool({...withTask,tasks:[{...task,due:'2026-02-30'}]},{...request,name:'create_reminder',args:{taskId:task.id,minutesBefore:10}},options),/有效日期/);
-assert.equal(Object.keys(WRITE_TOOL_SCHEMAS).length,10);
+assert.equal(Object.keys(WRITE_TOOL_SCHEMAS).length,11);
 for(const schema of Object.values(WRITE_TOOL_SCHEMAS))assert.equal(schema.additionalProperties,false);
 assert.throws(()=>previewWriteTool(state,{...request,name:'apply_schedule_changes',args:{actions:[{type:'update_timetable',mode:'merge',windows:[{label:'课',kind:'busy',weekdays:[1],start:'08:00',end:'09:00',injected:true}]}]}},options),/白名单/);
 assert.throws(()=>previewWriteTool(state,{...request,args:{values:{...request.args.values,completionCriteria:'x'.repeat(501)}}},options),/完成标准/);

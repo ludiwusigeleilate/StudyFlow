@@ -1,3 +1,27 @@
+import {isTaskActive,taskScheduledDate,taskOccursOn} from '../lib/task-schedule.mjs';
+
+export function widgetSummary(state,workspaceId,today){
+ const examEnabled=state.settings?.examToolsEnabled===true;
+ const current=[],past=[],upcoming=[];
+ let pendingCount=0;
+ for(const task of state.tasks){
+  if(!isTaskActive(task))continue;
+  const due=taskOccursOn(task,today)?today:taskScheduledDate(task);
+  if(!due)continue;
+  if(due<=today)pendingCount++;
+  const bucket=due===today?current:due<today?past:upcoming;
+  if(bucket.length<60)bucket.push({id:task.id,title:task.title,due});
+  else if(bucket===upcoming){
+   const last=bucket.reduce((i,t,j)=>t.due>bucket[i].due?j:i,0);
+   if(due<bucket[last].due)bucket[last]={id:task.id,title:task.title,due};
+  }
+ }
+ upcoming.sort((a,b)=>a.due.localeCompare(b.due));
+ // Keep a few overdue entries visible, reserving space for offline date changes.
+ const pendingTasks=[...current,...past.slice(0,4),...upcoming,...past.slice(4)].slice(0,60);
+ return {workspaceId,today,examEnabled,examDate:examEnabled?state.examDate||'':'',examDateEstimated:examEnabled&&state.examDateEstimated===true,pendingCount,pendingTasks};
+}
+
 export async function requestHomeWidget(native){
  const fallback='返回手机桌面，长按空白处 → 小组件／桌面工具 → 研序（旧版名 StudyFlow）→ 学习任务。';
  try{

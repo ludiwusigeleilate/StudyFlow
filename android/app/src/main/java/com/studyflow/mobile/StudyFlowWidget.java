@@ -29,10 +29,20 @@ public class StudyFlowWidget extends AppWidgetProvider {
             countdown=days>0?"距考研 "+days+" 天":days==0?"今天考试":"考试已结束";
             if(summary.optBoolean("examDateEstimated",false))countdown=days>0?"预计距考研 "+days+" 天":days==0?"预计考研日":"参考日期已过";
         }catch(Exception ignored){}
-        view.setTextViewText(R.id.widget_countdown,countdown);
+        view.setTextViewText(R.id.widget_countdown,summary.optBoolean("examEnabled",!exam.isEmpty())?countdown:"今日待办");
         JSONArray tasks=summary.optJSONArray("pendingTasks");StringBuilder text=new StringBuilder();int count=0;
-        if(tasks!=null)for(int i=0;i<tasks.length();i++){JSONObject task=tasks.optJSONObject(i);if(task!=null&&task.optString("due","9999").compareTo(today)<=0){if(count++<4){if(text.length()>0)text.append("\n");text.append("• ").append(task.optString("title").replace('\n',' '));}}}
-        view.setTextViewText(R.id.widget_tasks,text.length()>0?text.toString():"暂无待办，打开 StudyFlow 安排学习");
+        if(tasks!=null)for(int pass=0;pass<2;pass++)for(int i=0;i<tasks.length();i++){
+            JSONObject task=tasks.optJSONObject(i);
+            if(task==null)continue;
+            int day=task.optString("due","9999").compareTo(today);
+            if(pass==0?day!=0:day>=0)continue;
+            if(count++<4){
+                if(text.length()>0)text.append("\n");
+                text.append(day==0?"• ":"逾期 · ").append(task.optString("title").replace('\n',' '));
+            }
+        }
+        if(today.equals(summary.optString("today")))count=summary.optInt("pendingCount",count);
+        view.setTextViewText(R.id.widget_tasks,text.length()>0?text.toString():"暂无待办，打开研序查看安排");
         view.setTextViewText(R.id.widget_status,count>4?"还有 "+(count-4)+" 项 · 点击查看":"任务来自上次保存 · 点击打开");
         Intent intent=new Intent(context,MainActivity.class).setAction(Intent.ACTION_VIEW).setData(Uri.parse("studyflow://home?workspaceId="+Uri.encode(workspace))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent pending=PendingIntent.getActivity(context,widgetId,intent,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);

@@ -478,10 +478,13 @@ async function applyAgentTool(payload){
   if(window.studyflowDesktop?.workspaceCheckpoint){const backup=await window.studyflowDesktop.workspaceCheckpoint('manual');if(!backup?.ok)throw Error('本地备份失败，未执行工具');}
   check();const fresh=applyWriteTool(state.value,payload.proposal,{workspaceId:String(plannerEpoch.value),requestId:payload.proposal.request.requestId,confirmed:true,userTriggered:true,onFocusAction:()=>{}});
   if(fresh.focusAction){if(fresh.focusAction.name==='start_study_session'){focusTask(fresh.focusAction.taskId);if(focusDraft.value.taskId!==fresh.focusAction.taskId)throw Error('专注任务发生变化，请重新选择');startFocusSession();if(focusDraft.value.status!=='running')throw Error('未能开始专注，请检查前置任务');}else finishFocusSession();}
-  if(!fresh.focusAction)assistantHistory.value=[...assistantHistory.value.slice(-19),copyStudySnapshot(payload.proposal)];
+  if(!fresh.focusAction){
+    const {updates,...undoEntry}=payload.proposal;
+    assistantHistory.value=[...assistantHistory.value.slice(-19),copyStudySnapshot(undoEntry)];
+  }
   commit(fresh.updates,'确认智能体工具操作');await saveQueue.flush();
   if(dataError.value)throw Error('修改已保留，但本地保存失败，请先重试保存，不要重复确认');
-  payload.done({message:result.focusAction?'已执行专注操作。':'已确认保存工具修改。'});
+  payload.done({message:result.focusAction?'已执行专注操作。':payload.proposal.request.name==='delete_overdue_tasks'?'已删除 '+payload.proposal.changes.length+' 项逾期任务。':'已确认保存工具修改。'});
  }catch(error){payload.done({error:error.message});}finally{applyingAssistant=false;}
 }
 async function undoAssistantProposal(){

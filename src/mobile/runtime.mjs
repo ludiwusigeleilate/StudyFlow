@@ -10,7 +10,7 @@ import {nativeStorage,previewStorage} from './storage.mjs';
 import {localDay} from '../lib/planner.mjs';
 import {scheduledTaskReminders} from '../lib/task-reminders.mjs';
 import {focusElapsedSeconds,focusTargetSeconds} from '../lib/focus-core.mjs';
-import {requestHomeWidget} from './widget.mjs';
+import {requestHomeWidget,widgetSummary} from './widget.mjs';
 import configuration from '../../cloud/studyflow-cloud.json';
 const Native=registerPlugin('StudyFlowNative');
 export async function installMobileRuntime(){
@@ -80,8 +80,7 @@ export async function installMobileRuntime(){
   previewReminder:async()=>{if(!await granted(true))return {ok:false,error:'请在系统设置中允许通知'};await LocalNotifications.schedule({notifications:[{id:900,title:'StudyFlow',body:'学习提醒已开启',schedule:{at:new Date(Date.now()+1500)}}]});return {ok:true};},
   widget:async(state,workspaceId)=>{
    if(!native)return;
-   const examEnabled=state.settings?.examToolsEnabled===true;
-   const summary={workspaceId,examDate:examEnabled?state.examDate||'':'',examDateEstimated:examEnabled&&state.examDateEstimated===true,savedAt:Date.now(),pendingTasks:state.tasks.filter(t=>!t.done).map(t=>({id:t.id,title:t.title,subject:t.subject,due:t.due})).sort((a,b)=>a.due.localeCompare(b.due)).slice(0,60)};
+   const summary=widgetSummary(state,workspaceId,localDay());
    try{await Native.widget({summary:JSON.stringify(summary)});}catch{/* A widget capability must never prevent local study persistence. */}
    try{await focus(state);}catch{/* Notification failures must not fail a saved study record. */}
   },

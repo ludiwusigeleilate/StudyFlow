@@ -7,7 +7,7 @@ export const AGENT_SKILLS=Object.freeze([
  {id:'organize-notes',command:'整理',title:'整理错题与笔记',icon:'notes',hint:'粘贴题目或上传图片，按格式归档',prefix:'请把我提供的错题或学习内容整理成可直接保存的笔记。先判断属于错题复盘还是知识笔记，按“题目与条件／我的错误／正确思路／关键结论／下次检查”或“核心概念／知识要点／例子与应用／复习检查”输出。严格保留原文中的数学符号、上下标、正负号、括号、分数、积分、求和、矩阵和 LaTeX 公式，不要猜测或改写公式；图片中无法辨认的符号必须标记“[公式待核对]”，同时保留可辨认的原始片段。公式用独立代码块原样呈现，确保保存时不会丢失上下标或转义符。只整理用户提供的内容，不补造题目、条件或答案。'},
  {id:'review',command:'复盘',title:'复盘学习进度',icon:'stats',hint:'分析偏差，找到下一步',prefix:'请结合我的学习记录进行复盘，区分已读取和缺失的资料。'},
  {id:'check',command:'检查',title:'检查安排与风险',icon:'search',hint:'检查冲突、容量与截止日期',prefix:'请检查我的学习任务安排的时间冲突、可用容量与计划风险，先给建议。'},
- {id:'task',command:'任务',title:'创建或修改任务',icon:'notes',hint:'任务、章节与完成标准',prefix:'请处理我的学习任务需求，写入前生成具体字段预览。'},
+ {id:'task',command:'任务',title:'创建或修改任务',icon:'notes',hint:'新建、修改任务或清理逾期任务',prefix:'请处理我的学习任务需求，写入前生成具体字段预览。'},
  {id:'focus',command:'专注',title:'专注计时',icon:'focus',hint:'关联任务，主动确认计时',prefix:'请处理我的学习任务专注计时需求，开始或结束之前让我确认。'},
  {id:'preference',command:'偏好',title:'调整学习偏好',icon:'settings',hint:'计划缓冲与偏好备注',prefix:'请按我的要求设置学习偏好，先展示修改预览。'},
 ]);
@@ -39,7 +39,7 @@ export function dailyTaskRequest(value,today=localDay()){
 }
 const allowedTools={
  plan:['rolling_plan','create_plan'],reschedule:['rolling_plan','edit_times','move_tasks','replan'],timetable:['update_timetable','replan','move_tasks'],
- task:['edit_times','task_batch','create_task','update_task','update_task_status','create_reminder'],focus:['start_study_session','finish_study_session'],
+ task:['edit_times','delete_overdue_tasks','task_batch','create_task','update_task','update_task_status','create_reminder'],focus:['start_study_session','finish_study_session'],
  preference:['save_user_preference'],review:['rolling_plan'],check:[],'organize-notes':[],
 };
 export function skillAcceptsAction(skill,action){

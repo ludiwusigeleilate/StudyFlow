@@ -203,6 +203,10 @@ function chooseSkill(skill,example=false){prepare(example?skillExample(skill.id,
 const toolFieldLabels={title:'任务名称',subject:'科目',minutes:'预计分钟',priority:'优先级',due:'安排日期',start:'开始时间',end:'结束时间',description:'任务说明',deadline:'截止日期',dependsOn:'前置任务',remainingMinutes:'剩余分钟',completionCriteria:'完成标准',done:'完成状态',status:'任务状态',scheduleBlocks:'分段学习安排'};
 const repeatRuleLabels={daily:'每天',weekdays:'每个工作日',weekly:'每周'};
 function toolValue(key,value){if(key==='scheduleBlocks')return value?.map(b=>`${b.date} ${b.start}–${b.end}`).join('；')||'未安排分段';if(key==='status')return ({pending:'待完成',paused:'暂停',skipped:'跳过',done:'已完成'})[value]||'待完成';if(key==='dependsOn')return value?.map(id=>props.state.tasks.find(task=>task.id===id)?.title||'范围外任务').join('、')||'无';if(key==='done')return value?'已完成':'待完成';return value===undefined||value===null||value===''?'未设置':String(value);}
+const deletion=computed(()=>toolDraft.value?.proposal.request.name==='delete_overdue_tasks'?toolDraft.value.proposal:null);
+const cleanupPage=ref(0),cleanupSize=40;
+watch(deletion,()=>{cleanupPage.value=0;});
+function cleanupRows(items){return items.slice(cleanupPage.value*cleanupSize,(cleanupPage.value+1)*cleanupSize);}
 const toolFieldChanges=computed(()=>{if(!toolDraft.value)return [];const args=toolDraft.value.proposal.request.args,before=props.state.tasks.find(task=>task.id===args.taskId)||{};return Object.entries(args.values||(typeof args.done==='boolean'?{done:args.done}:args.status?{status:args.status}:{})).filter(([key,value])=>JSON.stringify(before[key])!==JSON.stringify(value)).map(([key,value])=>({key,label:toolFieldLabels[key]||key,before:toolValue(key,before[key]),after:toolValue(key,value)}));});
 watch(busy,value=>{if(!value&&pendingEntry.value){const entry=pendingEntry.value;pendingEntry.value=null;prepare(entry.prompt);}});
 const assistantHistory=()=>messages.value.filter(m=>!m.preferenceTurn).map(m=>({role:m.role==='you'?'user':'assistant',content:(m.contextRequest||m.content)+(m.actionStatus?`\n[调整状态：${m.actionStatus}]`:'')}));
@@ -268,7 +272,7 @@ async function getStudyAgentGraph(){
       let question=turn.payload.question;
       if(feedback||toolResults.length){
         try{
-          question=serializeAssistantQuestion({...JSON.parse(question),...(feedback?{validationError:feedback}:{}),...(toolResults.length?{toolResults}:{})});
+          question=serializeAssistantQuestion({...turn.questionData,...(feedback?{validationError:feedback}:{}),...(toolResults.length?{toolResults}:{})});
         }catch(e){turn.sizeError=e;throw e;}
       }
       const response=await turn.askModel({...turn.payload,question});
@@ -314,6 +318,11 @@ async function restorePendingApproval(){
       restoredWorkspace=workspaceId;return;
     }
     const action=proposal.actions?.find(item=>item.type!=='query');
+    if(action?.tool==='delete_overdue_tasks'){
+      await graph.clear(entry.threadId);
+      appendMessage({role:'ai',content:'上次的删除清单已失效，未删除任何任务。请重新提出清理需求。'});
+      restoredWorkspace=workspaceId;return;
+    }
     if(!action&&!(proposal.draft?.mode==='revise'&&Array.isArray(proposal.baseChanges))){await graph.clear(entry.threadId);restoredWorkspace=workspaceId;return;}
     const message={role:'ai',service:'已恢复待确认操作',content:proposal.reply||'已恢复上次中断的操作，请核对预览后决定。',question:'上次中断的待确认操作',actionStatus:'尚未应用'};
     if(action.type==='create_plan'&&proposal.planAnswer){
@@ -580,7 +589,7 @@ async function ask(text=question.value,retry=null){
     const graph=await getStudyAgentGraph();
     if(!currentRequest())return;
     graph.setQueryResults(requestId,results);
-    const turn={id:requestId,payload,askModel,current:currentRequest,learning:questionData.learning,prompt:scopedRequest,pendingDraft:internalPendingDraft(prior)};
+    const turn={id:requestId,payload,questionData,askModel,current:currentRequest,learning:questionData.learning,prompt:scopedRequest,pendingDraft:internalPendingDraft(prior)};
     graphTurnRuntime=turn;
     const graphResult=await graph.invoke({runId:requestId,request:scopedRequest,history:questionData.history,skill:skill?.id||'',baselineVersion:scheduleVersion(props.state),profileVersion:profileVersion(props.state.settings?.learningProfile),...(parsed?{parsed}: {})},graph.configFor(requestId));
     if(!currentRequest()){await graph.clear(requestId);return;}
@@ -670,7 +679,7 @@ async function ask(text=question.value,retry=null){
       draft.value={proposal,fullProposal:proposal,baselineState:draftBaseline(props.state),scope,token,threadId:requestId,message,skill,original:prior&&revising?prior.original:prompt};
     }
     question.value='';
-    if(parsed.actions.length||draftRevision||(routed.skill?.id!=='timetable'&&JSON.parse(payload.question).learning?.scope.kind!=='timetable'))images.value=[];
+    if(parsed.actions.length||draftRevision||(routed.skill?.id!=='timetable'&&questionData.learning?.scope.kind!=='timetable'))images.value=[];
     if(![draft.value,planDraft.value,toolDraft.value].some(item=>item?.threadId===requestId))await graph.clear(requestId);
   }catch(e){if(![draft.value,planDraft.value,toolDraft.value].some(item=>item?.threadId===requestId))agentGraph?.clear(requestId).catch(()=>{});if(currentRequest()){
     error.value=e.message;
@@ -863,7 +872,19 @@ function windowText(window){return `${window.label} · ${window.kind==='busy'?'�
            <p class="setting-hint">重复任务只调整勾选的那一次。分段任务保留原有时段结构。</p>
            <div class="assistant-actions"><button class="sf-button primary" type="submit" :disabled="busy||!moveEdit.ids.length">重新核对</button><button class="sf-button secondary" type="button" @click="moveEdit=null">返回</button></div>
          </form>
-        <section v-if="toolDraft" class="assistant-preview" aria-label="智能体工具操作预览"><h3>{{toolDraft.proposal.request.name==='create_task_series'?'重复任务清单':'确认工具操作'}}</h3><p class="setting-hint">尚未保存，确认时会再次核对日程。</p><p v-if="toolDraft.proposal.request.name==='create_task_series'" class="setting-hint">{{repeatRuleLabels[toolDraft.proposal.request.args.rule]}} {{toolDraft.proposal.request.args.items?.length||1}} 项 × {{toolDraft.proposal.request.args.count}} 次 · 共 {{toolDraft.proposal.changes.length}} 项任务；可逐项核对日期、科目和时长。</p><dl class="tool-field-changes"><div v-for="field in toolFieldChanges" :key="field.key"><dt>{{field.label}}</dt><dd>{{field.before}} → {{field.after}}</dd></div></dl><template v-if="toolDraft.proposal.updates.tasks"><article v-for="task in toolDraft.proposal.changes.map(change=>change.after)" :key="task.id" class="assistant-change"><strong>{{task.title}}</strong><p>{{state.tasks.some(before=>before.id===task.id)?'修改任务':'新增任务'}} · {{task.subject||taskCategoryLabel(task)}} · {{task.due}} {{task.start||'未固定时段'}}–{{task.end||''}} · {{task.minutes}}分钟 · {{task.done?'已完成':'待完成'}}</p><p v-if="task.description">{{task.description}}</p><p v-if="task.deadline">截止：{{task.deadline}}</p><p v-if="task.completionCriteria">完成标准：{{task.completionCriteria}}</p></article></template><p v-if="toolDraft.proposal.request.name==='create_reminder'">任务：{{state.tasks.find(task=>task.id===toolDraft.proposal.request.args.taskId)?.title}}；开始前 {{toolDraft.proposal.request.args.minutesBefore}} 分钟提醒。请保持通知权限开启。</p><p v-if="focusPreviewTask">{{toolDraft.proposal.focusAction.name==='start_study_session'?'开始':'结束并保存'}}「{{focusPreviewTask.title}}」的专注计时。<br>计划日期 · {{previewTime(focusPreviewTask)}}</p><div class="assistant-actions"><button class="sf-button primary" :disabled="busy||expiredDraft||!!moveEdit" @click="confirmTool">确认执行工具</button><button class="sf-button secondary" :disabled="busy" @click="cancel">取消工具操作</button></div></section>
+        <section v-if="toolDraft" class="assistant-preview" aria-label="智能体工具操作预览"><h3>{{deletion?'清理逾期任务':toolDraft.proposal.request.name==='create_task_series'?'重复任务清单':'确认工具操作'}}</h3>
+          <template v-if="deletion">
+            <p>{{deletion.changes.length?'仅删除今天之前已逾期的未完成任务及其提醒，保留历史专注记录。':'没有可删除的逾期任务。'}}</p>
+            <article v-for="change in cleanupRows(deletion.changes)" :key="change.id" class="assistant-change">
+              <strong>{{change.before.title}}</strong> · {{previewTime(change.before)}} {{change.before.subject}}
+            </article>
+            <p v-for="item in cleanupRows(deletion.skipped)" :key="item.id">保留「{{item.title}}」 · {{item.reason}}</p>
+            <div v-if="Math.max(deletion.changes.length,deletion.skipped.length)>cleanupSize" class="assistant-actions">
+              <button class="link-button" :disabled="!cleanupPage" @click="cleanupPage--">上一页</button>
+              第 {{cleanupPage+1}} 页 · 共删除 {{deletion.changes.length}} 项，保留 {{deletion.skipped.length}} 项
+              <button class="link-button" :disabled="(cleanupPage+1)*cleanupSize>=Math.max(deletion.changes.length,deletion.skipped.length)" @click="cleanupPage++">下一页</button>
+            </div>
+          </template><p class="setting-hint">尚未保存，确认时会再次核对日程。</p><p v-if="toolDraft.proposal.request.name==='create_task_series'" class="setting-hint">{{repeatRuleLabels[toolDraft.proposal.request.args.rule]}} {{toolDraft.proposal.request.args.items?.length||1}} 项 × {{toolDraft.proposal.request.args.count}} 次 · 共 {{toolDraft.proposal.changes.length}} 项任务；可逐项核对日期、科目和时长。</p><dl class="tool-field-changes"><div v-for="field in toolFieldChanges" :key="field.key"><dt>{{field.label}}</dt><dd>{{field.before}} → {{field.after}}</dd></div></dl><template v-if="toolDraft.proposal.updates.tasks"><article v-for="task in toolDraft.proposal.changes.map(change=>change.after)" :key="task.id" class="assistant-change"><strong>{{task.title}}</strong><p>{{state.tasks.some(before=>before.id===task.id)?'修改任务':'新增任务'}} · {{task.subject||taskCategoryLabel(task)}} · {{task.due}} {{task.start||'未固定时段'}}–{{task.end||''}} · {{task.minutes}}分钟 · {{task.done?'已完成':'待完成'}}</p><p v-if="task.description">{{task.description}}</p><p v-if="task.deadline">截止：{{task.deadline}}</p><p v-if="task.completionCriteria">完成标准：{{task.completionCriteria}}</p></article></template><p v-if="toolDraft.proposal.request.name==='create_reminder'">任务：{{state.tasks.find(task=>task.id===toolDraft.proposal.request.args.taskId)?.title}}；开始前 {{toolDraft.proposal.request.args.minutesBefore}} 分钟提醒。请保持通知权限开启。</p><p v-if="focusPreviewTask">{{toolDraft.proposal.focusAction.name==='start_study_session'?'开始':'结束并保存'}}「{{focusPreviewTask.title}}」的专注计时。<br>计划日期 · {{previewTime(focusPreviewTask)}}</p><div class="assistant-actions"><button class="sf-button primary" :disabled="busy||expiredDraft||!!moveEdit||(deletion&&!deletion.changes.length)" @click="confirmTool">{{deletion?'确认删除 '+deletion.changes.length+' 项':'确认执行工具'}}</button><button class="sf-button secondary" :disabled="busy" @click="cancel">取消工具操作</button></div></section>
                  <section v-if="draft" class="assistant-preview" role="region" aria-label="助手调整预览">
           <div class="panel-heading"><div><h3>助手调整预览</h3><p>以下内容尚未写入，确认后才会修改任务和常用时间表。</p></div></div>
           <section v-if="draft.proposal.conflicts?.length" class="assistant-conflicts" aria-label="时间冲突与可选方案">

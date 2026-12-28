@@ -5,7 +5,8 @@ import {recentStudyEvidence,subjectsInLearningRequest,bookTaskProgress} from './
 import {buildExamPreparation} from './kaoyan-guide.mjs';
 import {canonicalDate} from './growth-contract.mjs';
 import {localDay,shiftDay,toClock} from './planner.mjs';
-import {dayCapacity,freeSlots} from './schedule-capacity.mjs';
+import {dayCapacity} from './schedule-capacity.mjs';
+import {assistantFreeSlots} from './agent-conflict.mjs';
 import {getSubjects} from './subjects.mjs';
 import {weeklyReview} from './growth.mjs';
 import {agentDate,dateWord} from './agent-language.mjs';
@@ -83,7 +84,7 @@ export function assistantAvailability(state,request,now=new Date()){
   }else if(/本周|这周|未来七天|接下来七天|最近七天/.test(request))range=Array.from({length:7},(_,index)=>shiftDay(today,index));
   else if(dates.length===1)range=dates;
   if(!range.length||range.some(date=>date<today))return null;
-  const days=range.map(date=>{const capacity=dayCapacity(state,date,{},now);return {date,remaining:capacity.remaining,slots:freeSlots(capacity).map(([start,end])=>`${toClock(start)}–${toClock(end)}`)};});
+  const days=range.map(date=>{const capacity=dayCapacity(state,date,{},now);return {date,remaining:capacity.remaining,slots:assistantFreeSlots(state,capacity).map(([start,end])=>`${toClock(start)}–${toClock(end)}`)};});
   return days.length===1?days[0]:{days};
 }
 
@@ -109,8 +110,8 @@ export function assistantReview(state,request,now=new Date()){
   return null;
 }
 
-function taskRecord(state,task,today){
-  const blocked=!!(task.locked||!isTaskActive(task)||task.actual>0||task.checklist?.some(s=>s.done)||(state.sessions||[]).some(s=>s.taskId===task.id)||(state.focusDraft?.taskId===task.id&&state.focusDraft.status!=='idle'));
+function taskRecord(state,task,today,recorded){
+  const blocked=!!(task.locked||!isTaskActive(task)||task.actual>0||task.checklist?.some(s=>s.done)||(recorded?recorded.has(task.id):(state.sessions||[]).some(s=>s.taskId===task.id))||(state.focusDraft?.taskId===task.id&&state.focusDraft.status!=='idle'));
   return {...pick(task,['id','title','category','subject','due','minutes','actual','done','priority','start','end','goalId','examId','chapterId','lossId','reviewWeek','reviewAction','seriesId','seriesIndex','seriesRule','planningOrigin','locked','deadline','remainingMinutes','completionCriteria','description','checklist','dependsOn','status','scheduleBlocks']),title:clip(task.title,100),
     totalRemainingMinutes:task.done?0:taskRemainingMinutes(task),
     ...(taskOccursOn(task,today)?{remainingTodayMinutes:remainingOnDay(task,today,state.sessions)}:{}),
@@ -118,7 +119,7 @@ function taskRecord(state,task,today){
 }
 
 export function assistantDayCapacity(state,date,now){
- const day=dayCapacity(state,date,{},now),slots=freeSlots(day);
+ const day=dayCapacity(state,date,{},now),slots=assistantFreeSlots(state,day);
  const remaining=Math.min(day.remaining,slots.reduce((sum,[a,b])=>sum+b-a,0));
  return {date,load:day.load,budget:day.budget,remaining,enabled:day.enabled,freeWindows:slots.map(([a,b])=>[toClock(a),toClock(b)])};
 }
@@ -146,7 +147,8 @@ function allLearningData(state,request,now,history){
  const dates=datesIn(request,today);
  const span=taskRange?(Date.parse(taskRange.end)-Date.parse(taskRange.start))/86400000+1:0;
  const widePlanRange=/重排|重新规划|制定计划|生成计划|安排任务/.test(request)&&!destination&&span>14;
- const allTasks=(state.tasks||[]).map(task=>taskRecord(state,task,today));
+ const recorded=new Set(sessions.map(session=>session.taskId));
+ const allTasks=(state.tasks||[]).map(task=>taskRecord(state,task,today,recorded));
  const rangeTasks=taskRange?allTasks.filter(task=>taskBlocks(task).some(block=>block.date>=taskRange.start&&block.date<=taskRange.end)||(!taskBlocks(task).length&&task.due>=taskRange.start&&task.due<=taskRange.end)):allTasks;
  const temporalCounts=Object.fromEntries(['overdue','today','upcoming','undated','paused','skipped','completed'].map(status=>[`${status}Tasks`,allTasks.filter(task=>task.timingState===status).length]));
  const nearestMove=!destination&&(!!taskRange||/逾期/.test(request))&&/最近(?:的|有|可用的?)?(?:空闲|空档|有空|空余|可用时段|空)/.test(nearestText)&&!/(?:全放在|都放在|放到)同一天|一天内|一起放|待确认草稿/.test(request);

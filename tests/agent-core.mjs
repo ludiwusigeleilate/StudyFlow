@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {agentPlanInput} from '../src/lib/agent-core.mjs';
-import {parseAssistantAnswer} from '../src/lib/assistant-actions.mjs';
+import {parseAssistantAnswer,applyAssistantActions,undoAssistantActions} from '../src/lib/assistant-actions.mjs';
 import {initialState} from '../src/lib/initial-state.mjs';
 import {buildAssistantContext} from '../src/lib/assistant-context.mjs';
 import {planningPrompt,scheduleAIPlan} from '../src/lib/ai-planner.mjs';
@@ -52,6 +52,30 @@ assert.doesNotMatch(flexiblePreview.reply,/2026-11-14/,'the assistant summary mu
 const sameDayState={...rangeState,tasks:rangeState.tasks.map(task=>task.id===22?{...task,due:'2026-11-11'}:task)};
 const splitGroupPreview=previewAssistantActionsInNearestSlots(sameDayState,{reply:'按最近空档安排',actions:[{type:'move_tasks',ids:[21,22,23],dateMap:[{id:21,date:'2026-11-15'},{id:22,date:'2026-11-16'},{id:23,date:'2026-11-16'}]}]},now,{allowSearch:true});
 assert.deepEqual(splitGroupPreview.changes.map(change=>[change.id,change.after.due]),[[21,'2026-11-15'],[22,'2026-11-15'],[23,'2026-11-16']],'same-source-day tasks stay together and later source dates advance');
+{
+ const day='2026-11-15',base={id:1,title:'先复习',due:'2026-11-10',minutes:60,done:false};
+ const batch={tasks:[base,{...base,id:2,title:'再练习',due:day,start:'08:00',end:'09:00',dependsOn:[1]}],sessions:[],settings:{}};
+ const search=(s,ids=[1,2],opts={})=>previewAssistantActionsInNearestSlots(s,{reply:'最近空档',actions:[{type:'move_tasks',ids,date:day,...opts}]},lateNow,{allowSearch:true});
+ const swap=search(batch,[2,1],{timeWindow:{start:'08:00',end:'09:00'}});
+ assert.deepEqual(swap.changes.map(c=>c.after.due),[day,'2026-11-16'],'release later source slots before trying earlier days');
+ const moved=applyAssistantActions(batch,swap,lateNow);
+ assert.deepEqual(undoAssistantActions({...batch,...moved},swap).updates.tasks,batch.tasks);
+ const events=[{date:day,time:'08:25'},{date:day,time:'09:10',done:true}];
+ const planned={...batch,tasks:[base],events};
+ const capacity=buildAssistantContext(planned,'看看明天空档',{},lateNow).capacity.find(d=>d.date===day);
+ assert(!capacity.freeWindows.some(([a,b])=>a<='08:25'&&'08:25'<b),'read tool avoids events just like the preview');
+ const placed=search(planned,[1]);
+ assert.equal(placed.changes[0].after.start,'08:30','avoid unfinished events without losing the whole morning');
+ const same={...batch,tasks:[{...base,id:2},{...base,id:1,dependsOn:[2]}]};
+ const later={...batch,tasks:[{...base,id:2,due:day,start:'09:30',end:'10:30'},{...base,dependsOn:[2]}]};
+ const dependent=search(later,[1]).changes[0].after;
+ assert.deepEqual([dependent.due,dependent.start],[day,'10:40']);
+ const ordered=search(same);
+ assert.deepEqual(ordered.changes.map(c=>[c.id,c.after.start]),[[2,'08:00'],[1,'09:10']]);
+ assert.throws(()=>search({...batch,tasks:[{...base,locked:true}]},[1]),/锁定|学习记录/);
+ assert.throws(()=>search({...batch,tasks:[{...base,deadline:'2026-11-14'}]},[1]),/截止/);
+ assert.equal(batch.tasks[1].due,day);
+}
 const selectedState=initialState({tasks:[
  {id:31,title:'数学基础',subject:'数学',due:'2026-11-11',minutes:60},
  {id:32,title:'英语阅读',subject:'英语',due:'2026-11-11',minutes:45},

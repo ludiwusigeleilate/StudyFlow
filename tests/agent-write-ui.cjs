@@ -3,7 +3,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),http=require('n
 const {chromium}=require('playwright'),root=path.resolve(__dirname,'../dist');
 const server=http.createServer((req,res)=>{const target=path.resolve(root,'.'+(new URL(req.url,'http://localhost').pathname.replace(/^\/$/,'/index.html')));if(!target.startsWith(root+path.sep)){res.writeHead(403).end();return;}try{res.setHeader('Content-Type',({'.html':'text/html','.js':'text/javascript','.css':'text/css'})[path.extname(target)]||'application/octet-stream');res.end(fs.readFileSync(target));}catch{res.writeHead(404).end();}});
 (async()=>{let browser;try{await new Promise(r=>server.listen(0,'127.0.0.1',r));browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_EXECUTABLE_PATH||undefined});
- for(const width of [1440,390]){const context=await browser.newContext({viewport:{width,height:1000},timezoneId:'Asia/Shanghai'});await context.addInitScript(require('./ui-fixture.cjs'));await context.addInitScript(()=>{const initial=window.__ui.get();initial.page='home';initial.tasks=[{...initial.tasks[0],title:'今天的练习',id:71}];initial.sessions=[];initial.goals=[];initial.examDate='2030-12-21';initial.settings.dailyBudget=360;window.studyflowDesktop.loadData=async()=>({ok:true,data:initial,workspaceId:'ui-account'});window.__ui.freeConfigured=true;window.studyflowDesktop.askAI=async()=>({ok:true,answer:JSON.stringify(window.__ui.nextAnswer)});});
+ for(const width of [1440,390]){const context=await browser.newContext({viewport:{width,height:1000},timezoneId:'Asia/Shanghai'});await context.addInitScript(require('./ui-fixture.cjs'));await context.addInitScript(()=>{const initial=window.__ui.get();initial.page='home';initial.tasks=[{...initial.tasks[0],title:'今天的练习',id:71}];if(location.search)initial.tasks=(location.search==='?many'?Array.from({length:41},(_,i)=>i-41):[-2,-1,0,1]).map((offset,i)=>{const d=new Date();d.setDate(d.getDate()+offset);return {...initial.tasks[0],id:71+i,title:'测试'+i,due:d.toLocaleDateString('sv-SE'),done:false};});
+ initial.sessions=[];initial.goals=[];initial.examDate='2030-12-21';initial.settings.dailyBudget=360;window.studyflowDesktop.loadData=async()=>({ok:true,data:initial,workspaceId:'ui-account'});window.__ui.freeConfigured=true;window.studyflowDesktop.askAI=async()=>({ok:true,answer:JSON.stringify(window.__ui.nextAnswer)});});
  const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto(`http://127.0.0.1:${server.address().port}/`);const guide=page.getByRole('dialog',{name:'互动使用指引'});if(await guide.isVisible().catch(()=>false))await guide.getByRole('button',{name:'不再提示'}).click();if(width<760)await page.getByRole('navigation',{name:'手机学习导航'}).getByRole('button',{name:'小砚',exact:true}).click();else await page.getByRole('navigation',{name:'学习空间'}).getByRole('button',{name:'小砚',exact:true}).click();await page.getByRole('heading',{name:'小砚',exact:true}).waitFor();
  const tomorrow=new Date();tomorrow.setDate(tomorrow.getDate()+1);const due=tomorrow.toLocaleDateString('sv-SE');
  async function ask(action,text){await page.evaluate(action=>window.__ui.nextAnswer={reply:'已准备候选修改，等待确认。',actions:[action]},action);await page.getByLabel('学习问题',{exact:true}).fill(text);await page.getByRole('button',{name:'发送',exact:true}).click();await page.getByRole('region',{name:'智能体工具操作预览'}).waitFor();}
@@ -19,7 +20,21 @@ const server=http.createServer((req,res)=>{const target=path.resolve(root,'.'+(n
  assert.equal(await page.getByLabel('选择今天的任务').inputValue(),String(id));
  await home();
  await ask({type:'tool',tool:'finish_study_session',args:{taskId:id}},'请调用 finish_study_session 工具，结束当前专注计时。');await page.getByRole('button',{name:'确认执行工具'}).click();await page.waitForFunction(()=>window.__ui.get().focusDraft.status==='idle');
- await ask({type:'tool',tool:'update_task_status',args:{taskId:id,done:true}},'请调用 update_task_status 工具，将关联任务标记为已完成。');await page.getByRole('button',{name:'确认执行工具'}).click();await page.waitForFunction(()=>window.__ui.get().tasks.find(t=>t.id!==71).done);assert.equal(await page.evaluate(()=>window.__ui.get().settings.agentToolRuns.filter(run=>run.idempotencyKey).length),5);await page.getByRole('button',{name:'撤销上次助手调整',exact:true}).click();await page.waitForFunction(()=>!window.__ui.get().tasks.find(t=>t.id!==71).done);assert.deepEqual(errors,[]);await context.close();
+ await ask({type:'tool',tool:'update_task_status',args:{taskId:id,done:true}},'请调用 update_task_status 工具，将关联任务标记为已完成。');await page.getByRole('button',{name:'确认执行工具'}).click();await page.waitForFunction(()=>window.__ui.get().tasks.find(t=>t.id!==71).done);assert.equal(await page.evaluate(()=>window.__ui.get().settings.agentToolRuns.filter(run=>run.idempotencyKey).length),5);await page.getByRole('button',{name:'撤销上次助手调整',exact:true}).click();await page.waitForFunction(()=>!window.__ui.get().tasks.find(t=>t.id!==71).done);await page.goto(new URL('?overdue',page.url()).href);await home();
+ await ask({type:'tool',tool:'delete_overdue_tasks',args:{}},'帮我把帮我把逾期的任务删掉');
+ const list=await preview.innerText();assert(list.includes('测试0')&&list.includes('测试1')&&!list.includes('测试2')&&!list.includes('测试3'));
+ await page.getByRole('button',{name:'确认删除 2 项'}).click();
+ await page.waitForFunction(()=>window.__ui.get().settings.agentToolRuns?.some(r=>r.name==='delete_overdue_tasks'));
+ assert.deepEqual(await page.evaluate(()=>window.__ui.get().tasks.map(t=>t.id)),[73,74]);
+ await page.getByRole('button',{name:'撤销上次助手调整',exact:true}).click();
+ await page.waitForFunction(()=>window.__ui.get().tasks.length===4);
+ await page.goto(new URL('?many',page.url()).href);await home();
+ await ask({type:'tool',tool:'delete_overdue_tasks',args:{}},'清理逾期任务');
+ assert.equal(await preview.locator('article').count(),40);
+ await preview.getByRole('button',{name:'下一页'}).click();
+ assert.equal(await preview.locator('article').count(),1);
+ await preview.getByRole('button',{name:'取消工具操作'}).click();
+ assert.deepEqual(errors,[]);await context.close();
  }
  console.log('PASS agent write UI: desktop/mobile assistant entry, create/preview/confirm, cancelled update, task reminder and completion');
  }finally{await browser?.close();await new Promise(r=>server.close(r));}})().catch(e=>{console.error(e);process.exitCode=1;});

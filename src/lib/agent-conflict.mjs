@@ -299,6 +299,23 @@ function explainFromPrep(prep){
   };
 }
 
+// Split at unfinished one-time reminders without treating them as full appointments.
+export function assistantFreeSlots(state,day){
+  const slots=freeSlots(day);
+  const times=eventsOn(state,day.date).filter(({event})=>!event.done).map(item=>item.minutes).sort((a,b)=>a-b);
+  if(!times.length)return slots;
+  const available=[];
+  for(let [start,end] of slots){
+    for(const time of times){
+      if(time<start||time>=end)continue;
+      if(time-start>=5)available.push([start,time]);
+      start=Math.ceil((time+1)/5)*5;
+    }
+    if(end-start>=5)available.push([start,end]);
+  }
+  return available;
+}
+
 function nextEventFreeStart(a,b,duration,eventTimes,from){
   let start=Math.ceil(Math.max(a,from)/5)*5;
   while(start+duration<=b){

@@ -16,7 +16,7 @@ export const TOOL_REGISTRY=Object.freeze([
  ...COMPUTE_TOOLS.map(name=>({name,kind:'compute',status:'available',schema:filterSchema,modelRoute:modelRoute('query',{tool:name})})),
  {name:'decompose_goal',kind:'compute',status:'workflow',schema:{type:'object',additionalProperties:false,properties:{goal:{type:'string',maxLength:1000}}},modelRoute:modelRoute('create_plan'),reason:'通过创建计划流程调用真实规划服务'},
  {name:'organize_notes',kind:'skill',status:'available',schema:{type:'object',additionalProperties:false,properties:{}},modelRoute:modelRoute('tool',{tool:'organize_notes'})},
- ...['task_batch','create_task','create_task_series','update_task','update_task_status','start_study_session','finish_study_session','create_reminder'].map(name=>({name,kind:'write',status:'workflow',schema:WRITE_TOOL_SCHEMAS[name],modelRoute:modelRoute('tool',{tool:name}),reason:'需通过用户确认及当前工作区保存流程'})),
+ ...['delete_overdue_tasks','task_batch','create_task','create_task_series','update_task','update_task_status','start_study_session','finish_study_session','create_reminder'].map(name=>({name,kind:'write',status:'workflow',schema:WRITE_TOOL_SCHEMAS[name],modelRoute:modelRoute('tool',{tool:name}),reason:'需通过用户确认及当前工作区保存流程'})),
  {name:'apply_schedule_changes',kind:'write',status:'workflow',schema:WRITE_TOOL_SCHEMAS.apply_schedule_changes,modelRoute:modelRoute('schedule_actions',{modelActions:['rolling_plan','edit_times','move_tasks','replan','update_timetable']}),reason:'通过安排预览流程执行任务改期、重排或课表变更'},
  {name:'save_user_preference',kind:'write',status:'workflow',schema:WRITE_TOOL_SCHEMAS.save_user_preference,modelRoute:modelRoute('save_user_preference'),reason:'需通过偏好预览及用户确认流程'},
 ].map(tool=>Object.freeze(tool)));
@@ -47,7 +47,7 @@ function capacityFor(learning,args,now){
  if(!start||!end||!learning.scope?.recordsComplete)return days;
  const count=(Date.parse(end)-Date.parse(start))/86400000+1;
  if(count>14)throw Error('一次最多核算连续 14 天空档，请分段查询');
- const state={tasks:learning.tasks,sessions:learning.studyHistory,settings:learning.settings};
+ const state={tasks:learning.tasks,sessions:learning.studyHistory,settings:learning.settings,events:learning.events};
  return Array.from({length:count},(_,i)=>{
   const date=shiftDay(start,i);
   return days.find(d=>d.date===date)||assistantDayCapacity(state,date,now);

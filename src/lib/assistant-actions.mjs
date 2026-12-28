@@ -1,12 +1,12 @@
 import {buildRollingPlan,applyRollingPlan,undoRollingPlan} from './agent-rolling-plan.mjs';
 import {matchesTask} from './agent-compute.mjs';
-import {suggestConflictAlternatives} from './agent-conflict.mjs';
+import {suggestConflictAlternatives,assistantFreeSlots} from './agent-conflict.mjs';
 import {ASSISTANT_REQUEST_LIMIT} from '../../shared/assistant-request.mjs';
 import assistantRouting from '../../shared/assistant-routing.json' with {type:'json'};
 import {normalizeTaskSchedule,scheduleError,taskBlocks,isTaskActive,shiftTaskSchedule} from './task-schedule.mjs';
 import {previewPreferences,patchPreferences,preferenceValue} from './agent-preferences.mjs';
 import {scheduleVersion} from './plan-history.mjs';
-import {taskConstraintError} from './task-constraints.mjs';
+import {taskConstraintError,orderByDependencies} from './task-constraints.mjs';
 import {canonicalDate,cleanTimetable} from './growth-contract.mjs';
 import {localDay,shiftDay,toClock,toMinute,detectConflict} from './planner.mjs';
 import {dayCapacity,findFreeSlot,timetableOccursOn,validateScheduleCapacity} from './schedule-capacity.mjs';
@@ -173,6 +173,8 @@ function compactQuery(result){
 }
 
 export function serializeAssistantQuestion(data){
+  // studyHistory already contains every session. Avoid a second copy on the wire.
+  if(data.learning?.studyHistory===data.learning?.sessions&&data.learning?.sessions)data={...data,learning:{...data.learning,sessions:undefined}};
   const full=JSON.stringify(data);
   if(full.length<=ASSISTANT_REQUEST_LIMIT)return full;
   const compact={...data};
@@ -336,6 +338,41 @@ function applyOverrideTask(task,patch,working,now){
   return after;
 }
 
+function checkMovable(state,task){
+  if(!task)throw Error('待调整任务已不存在，请重新生成');
+  if(!task.done&&!isTaskActive(task))throw Error(`「${task.title}」已暂停或跳过，请先恢复任务`);
+  if(progressed(state,task))throw Error(`「${task.title}」已完成或已有学习记录，请保留原记录并单独安排剩余学习`);
+  if(!Number.isFinite(task.minutes)||task.minutes<5||task.minutes>960)throw Error(`「${task.title}」的预计时长无法排入时段，请先编辑任务`);
+}
+function checkMoveWindow(timeWindow){
+  if(timeWindow!==undefined&&(!timeWindow||!['start','end'].every(key=>typeof timeWindow[key]==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(timeWindow[key]))||timeWindow.start>=timeWindow.end))throw Error('请提供有效的学习时段');
+}
+function moveDeadline(state,before){
+  return [before.deadline,state.settings?.examToolsEnabled?state.examDate:'',state.goals?.find(g=>g.id===before.goalId)?.deadline].filter(Boolean).sort()[0];
+}
+function placeOnDay(working,task,due,now,timeWindow,deadline){
+  if(task.scheduleBlocks?.length){
+    const shifted=shiftTaskSchedule(task,due),blocks=taskBlocks(shifted);
+    if(blocks.some(b=>deadline&&b.date>deadline||timeWindow&&(b.start<timeWindow.start||b.end>timeWindow.end)
+      ||b.date===localDay(now)&&toMinute(b.start)<=now.getHours()*60+now.getMinutes()
+      ||(working.events||[]).some(event=>!event.done&&event.date===b.date&&event.time>=b.start&&event.time<b.end)))return null;
+    return detectConflict(shifted,working.tasks)||validateScheduleCapacity(working,shifted)?null:shifted;
+  }
+  const capacity=dayCapacity(working,due,{},now);
+  if(timeWindow)capacity.windows=capacity.windows.map(([a,b])=>[Math.max(a,clockMinute(timeWindow.start)),Math.min(b,clockMinute(timeWindow.end))]).filter(([a,b])=>a<b);
+  let minStart=0;
+  for(const id of task.dependsOn||[]){
+    const previous=working.tasks.find(t=>t.id===id);
+    if(!previous||previous.done)continue;
+    for(const block of taskBlocks(previous)){
+      if(block.date>due)return null;
+      if(block.date===due)minStart=Math.max(minStart,toMinute(block.end));
+    }
+  }
+  const slot=findFreeSlot({...capacity,windows:assistantFreeSlots(working,capacity),busy:[]},task.minutes,{minStart});
+  return slot?{...task,due,start:toClock(slot.start),end:toClock(slot.end)}:null;
+}
+
 export function previewAssistantActions(state,response,now=new Date(),options={}){
   const parsed=options.parsed||parseAssistantAnswer(JSON.stringify(response));const {reply,actions}=parsed,today=localDay(now);
   if(actions[0]?.type==='save_user_preference')return copy({reply,actions,changes:[],timetable:null,preferences:previewPreferences(state,actions[0].values),baseScheduleVersion:scheduleVersion(state)});
@@ -343,8 +380,9 @@ export function previewAssistantActions(state,response,now=new Date(),options={}
   const overrides=options.overrides||{};
   let working={...state,tasks:[...state.tasks],settings:{...state.settings}};
   const conflicts=[];let timetable=null;
-  const originalTasks=options.originalTasks||new Map(state.tasks.map(task=>[task.id,task]));
-  const currentTasks=new Map(state.tasks.map(task=>[task.id,task]));
+  const baseline=new Map(state.tasks.map(task=>[task.id,task]));
+  const originalTasks=options.originalTasks||baseline;
+  const currentTasks=new Map(baseline);
   const order=[];
   const allActionIds=new Set(actions.filter(action=>Array.isArray(action.ids)).flatMap(action=>action.ids));
   // Release every task touched by this batch up front. A batch can swap slots
@@ -373,19 +411,19 @@ export function previewAssistantActions(state,response,now=new Date(),options={}
     const start=dateMap?dateMap.map(item=>item.date).sort()[0]:action.type==='move_tasks'?action.date:action.startDate,end=dateMap?dateMap.map(item=>item.date).sort().at(-1):action.type==='move_tasks'?action.date:action.endDate;
     const {timeWindow}=action;
     if(action.allowNextDay!==undefined&&typeof action.allowNextDay!=='boolean')throw Error('是否允许次日候选需为布尔值');
-    if(timeWindow!==undefined&&(!timeWindow||!['start','end'].every(key=>typeof timeWindow[key]==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(timeWindow[key]))||timeWindow.start>=timeWindow.end))throw Error('请提供有效的学习时段');
+    checkMoveWindow(timeWindow);
     if(action.type!=='edit_times'&&(!canonicalDate(start)||!canonicalDate(end)||start<today||end<start))throw Error('调整日期需为今天或之后的有效日期');
     if(action.type==='replan'&&end>shiftDay(start,13))throw Error('每次时间重排最多覆盖 14 天');
     const records=action.ids.map(id=>{
       const task=currentTasks.get(id);
-      if(!task)throw Error('待调整任务已不存在，请重新生成');
-      if(!task.done&&!isTaskActive(task))throw Error(`「${task.title}」已暂停或跳过，请先恢复任务`);
-      if(progressed(state,task))throw Error(`「${task.title}」已完成或已有学习记录，请保留原记录并单独安排剩余学习`);
-      if(!Number.isFinite(task.minutes)||task.minutes<5||task.minutes>960)throw Error(`「${task.title}」的预计时长无法排入时段，请先编辑任务`);
+      checkMovable(state,task);
       if(!order.includes(id))order.push(id);
       return task;
     });
-    working={...working,tasks:working.tasks.filter(t=>!action.ids.includes(t.id))};
+    if(actions.length>1){
+      const moving=new Set(action.ids);
+      working.tasks=working.tasks.filter(t=>!moving.has(t.id));
+    }
     for(const before of records){
       const chosen=choices[`${actionIndex}:${before.id}`];
       let after=null;
@@ -395,21 +433,12 @@ export function previewAssistantActions(state,response,now=new Date(),options={}
         if(chosen){after=applyChosenSlot(before,chosen,action,working,now);}
         else{
           const exactDate=dateMap?.find(item=>item.id===before.id)?.date;
-          const deadline=[before.deadline,state.settings?.examToolsEnabled?state.examDate:'',state.goals?.find(g=>g.id===before.goalId)?.deadline].filter(Boolean).sort()[0];
+          const deadline=moveDeadline(state,before);
           if(deadline&&(exactDate||start)>deadline)throw Error(`「${before.title}」的目标或考试截止日期早于所选日期`);
+          const lastDay=action.type==='replan'&&(!deadline||end<deadline)?end:deadline;
           for(let due=exactDate||start;due<=(exactDate||end)&&(!deadline||due<=deadline);due=shiftDay(due,1)){
-            if(before.scheduleBlocks?.length){
-              const shifted=shiftTaskSchedule(before,due),blocks=taskBlocks(shifted);
-              if(timeWindow&&blocks.some(b=>b.start<timeWindow.start||b.end>timeWindow.end))continue;
-              if(action.type==='replan'&&blocks.some(b=>b.date>end))continue;
-              if(deadline&&blocks.some(b=>b.date>deadline))continue;
-              if(detectConflict(shifted,working.tasks)||validateScheduleCapacity(working,shifted))continue;
-              after=shifted;break;
-            }
-            const capacity=dayCapacity(working,due,{},now);
-            if(timeWindow)capacity.windows=capacity.windows.map(([a,b])=>[Math.max(a,clockMinute(timeWindow.start)),Math.min(b,clockMinute(timeWindow.end))]).filter(([a,b])=>a<b);
-            const slot=findFreeSlot(capacity,before.minutes);
-            if(slot){after={...before,due,start:toClock(slot.start),end:toClock(slot.end)};break;}
+            after=placeOnDay(working,before,due,now,timeWindow,lastDay);
+            if(after)break;
           }
           if(!after){
             if(timeWindow&&action.type==='move_tasks'){
@@ -436,11 +465,12 @@ export function previewAssistantActions(state,response,now=new Date(),options={}
   }
   const changes=[];
   for(const id of order){
-    const before=state.tasks.find(task=>task.id===id),after=working.tasks.find(task=>task.id===id);
+    const before=baseline.get(id),after=currentTasks.get(id);
     if(before&&after&&!sameRecord(before,after))changes.push({id,before:copy(before),after:copy(after)});
   }
-  for(const task of working.tasks){if(changes.some(change=>change.id===task.id)||(task.dependsOn||[]).some(id=>changes.some(change=>change.id===id))){const invalid=taskConstraintError(task,working.tasks);if(invalid)throw Error(invalid);}}
-  const matchedIds=new Set(order),changedIds=new Set(changes.map(change=>change.id)),conflictIds=new Set(conflicts.map(conflict=>conflict.taskId));
+  const changedIds=new Set(changes.map(change=>change.id));
+  for(const task of working.tasks){if(changedIds.has(task.id)||(task.dependsOn||[]).some(id=>changedIds.has(id))){const invalid=taskConstraintError(task,working.tasks);if(invalid)throw Error(invalid);}}
+  const matchedIds=new Set(order),conflictIds=new Set(conflicts.map(conflict=>conflict.taskId));
   const counts={matched:matchedIds.size,changed:changedIds.size,unchanged:[...matchedIds].filter(id=>!changedIds.has(id)&&!conflictIds.has(id)).length,skipped:0,conflicts:conflicts.length};
   return copy({reply,actions,changes,timetable,baseScheduleVersion:scheduleVersion(state),conflicts,counts,skipped:[],...(Object.keys(choices).length?{selectedChoices:copy(choices)}:{}),...(Object.keys(overrides).length?{overrides:copy(overrides)}:{})});
 }
@@ -512,22 +542,41 @@ export function previewAssistantActionsInNearestSlots(state,response,now=new Dat
   if(!Array.isArray(action.ids)||!action.ids.length)return previewAssistantActions(state,response,now,{choices});
   const originalMap=Array.isArray(action.dateMap)?action.dateMap:action.ids.map(id=>({id,date:action.date}));
   if(new Set(originalMap.map(item=>item?.id)).size!==action.ids.length||originalMap.length!==action.ids.length||originalMap.some(item=>!item||!action.ids.includes(item.id)||!canonicalDate(item.date)))throw Error('逐项改期日期无效，无法继续寻找空档');
+  if(action.ids.length>365||new Set(action.ids).size!==action.ids.length)throw Error('请选择 1–365 项不重复的任务');
+  checkMoveWindow(action.timeWindow);
+  const byId=new Map(state.tasks.map(task=>[task.id,task])),targets=new Map(originalMap.map(item=>[item.id,item.date]));
+  const working={...state,tasks:state.tasks.filter(task=>!targets.has(task.id))};
   const records=action.ids.map(id=>{
-    const task=state.tasks.find(item=>item.id===id);if(!task)throw Error('待调整任务已不存在，请重新生成');
+    const task=byId.get(id);
+    checkMovable(state,task);
     const source=(task.scheduleBlocks||[]).map(block=>block.date).filter(canonicalDate).sort()[0]||task.due;
-    return {id,source,desired:originalMap.find(item=>item.id===id).date};
+    return {id,task,source,dependsOn:task.dependsOn,deadline:moveDeadline(state,task),desired:targets.get(id)};
   }).sort((a,b)=>a.source.localeCompare(b.source)||a.id-b.id);
   const groups=[];for(const record of records){const group=groups.at(-1);if(!group||group[0].source!==record.source)groups.push([record]);else group.push(record);}
-  const today=localDay(now);let cursor=today;const dateMap=[];
+  let cursor=localDay(now);const dateMap=[];
   for(const group of groups){
-    const desired=group.map(item=>item.desired).sort()[0],start=desired>cursor?desired:cursor;let placed=false;
+    // Preserve original days, but put prerequisites before their dependents within a day.
+    const {ordered,pending}=orderByDependencies(group,(a,b)=>a.id-b.id);
+    if(pending.length)throw Error('任务依赖存在循环，请先修正前置任务');
+    const desired=group.map(item=>item.desired).sort()[0],start=desired>cursor?desired:cursor;
+    const checkpoint=working.tasks.length;
+    let placed=false;
     for(let offset=0;offset<366;offset++){
-      const date=shiftDay(start,offset),candidate=[...dateMap,...group.map(item=>({id:item.id,date}))],candidateAction={...action,ids:candidate.map(item=>item.id),dateMap:candidate};
-      try{const attempt=previewAssistantActions(state,{...parsed,actions:[candidateAction]},now);if(attempt.conflicts?.length)throw Error('候选日期仍有冲突');dateMap.push(...group.map(item=>({id:item.id,date})));cursor=shiftDay(date,1);placed=true;break;}catch{}
+      const date=shiftDay(start,offset);
+      working.tasks.length=checkpoint;
+      for(const {task,deadline} of ordered){
+        if(deadline&&date>deadline)throw Error('「'+task.title+'」在截止日期前找不到连续空档');
+        const after=placeOnDay(working,task,date,now,action.timeWindow,deadline);
+        if(!after||taskConstraintError(after,working.tasks))break;
+        working.tasks.push(after);
+      }
+      if(working.tasks.length===checkpoint+group.length){
+        dateMap.push(...ordered.map(({id})=>({id,date})));cursor=shiftDay(date,1);placed=true;break;
+      }
     }
-    if(!placed)throw Error(`「${state.tasks.find(task=>task.id===group[0].id)?.title||'任务'}」在接下来可用日期内找不到空档。`);
+    if(!placed)throw Error('「'+group[0].task.title+'」所在任务组找不到空档，请检查课表、前置任务和时段。');
   }
-  const adjusted={...action,ids:dateMap.map(item=>item.id),dateMap},changed=dateMap.some(item=>item.date!==originalMap.find(original=>original.id===item.id)?.date);
+  const adjusted={...action,ids:dateMap.map(item=>item.id),dateMap},changed=dateMap.some(item=>item.date!==targets.get(item.id));
   const preview=previewAssistantActions(state,{...parsed,...(changed?{reply:`${parsed.reply}\n\n本机已按原日期分组、目标日期递增和最近可用时段重新核对这份预览。`}:{}),actions:[adjusted]},now,{choices});
   return summarizeTaskMovePreview(preview,changed);
 }
