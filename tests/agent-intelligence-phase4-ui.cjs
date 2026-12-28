@@ -58,6 +58,31 @@ const server=http.createServer((req,res)=>{
   // 1) Waiting preview: synchronized external task takes the target slot; show the diff and re-preview at the next free slot.
   await send('把明天数学挪到后天，其他都别动');
   await dialog.waitFor();await page.waitForFunction(()=>document.querySelector('.assistant-change')?.innerText.includes('08:00')&&document.querySelector('.assistant-change')?.innerText.includes('09:00'),null,{timeout:8000});
+  assert(await dialog.evaluate(el=>el.contains(document.activeElement)),'opening preview moves keyboard focus into it');
+  await page.keyboard.press('Shift+Tab');
+  assert(await dialog.evaluate(el=>el.contains(document.activeElement)),'reverse tab stays inside the preview');
+  await page.keyboard.press('Tab');
+  assert(await dialog.evaluate(el=>el.contains(document.activeElement)),'tab stays inside the preview');
+  if(mobile){
+   for(const size of [{width:360,height:320},{width:800,height:215}]){
+    await page.setViewportSize(size);
+    await dialog.evaluate(el=>{el.scrollTop=el.scrollHeight;});
+    for(const button of [confirm,dialog.getByRole('button',{name:'取消调整'})]){
+     assert(await button.evaluate(el=>{
+      const r=el.getBoundingClientRect();
+      return r.height>=44&&el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+     }),'preview action must be reachable and at least 44px high');
+    }
+   }
+   await page.setViewportSize({width,height});
+   await page.evaluate(()=>window.__ui.widgetAction({type:'back'}));
+  }
+  else await page.keyboard.press('Escape');
+  await dialog.waitFor({state:'hidden',timeout:2000});
+  const reopen=page.getByRole('button',{name:/待确认清单/});
+  assert(await reopen.evaluate(el=>el===document.activeElement),'closing restores focus without opening the keyboard');
+  assert.equal((await task(101)).due,dates[0]);
+  await page.keyboard.press('Enter');await dialog.waitFor({timeout:2000});
   assert((await page.locator('.assistant-counts').innerText()).includes('匹配 1 项'),'real counts are visible');
   await page.evaluate(days=>{const before=window.__ui.get(),snapshot=JSON.parse(JSON.stringify(before));snapshot.tasks.push({id:199,title:'外部加入·数学模考',subject:'数学',due:days[1],minutes:60,priority:'中',start:'08:00',end:'09:00',done:false,actual:0});window.__ui.emit({workspaceId:'ui-account',before,snapshot});},dates);
   await alert.filter({hasText:'变化'}).waitFor({timeout:8000});

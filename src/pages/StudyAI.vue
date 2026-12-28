@@ -54,7 +54,11 @@ let agentGraph=null,agentGraphWorkspace='',graphTurnRuntime=null;
 const graphCommitCallbacks=new Map();
 const activeDraft=computed(()=>draft.value||planDraft.value||toolDraft.value);
 const planDisplayBasis=basis=>basis&&{reviewTopics:basis.reviewTopics,rules:basis.rules,profile:basis.profile,recentStudy:basis.recentStudy,preparation:basis.preparation,capacity:basis.capacity};
-const previewOpen=ref(false);
+const previewOpen=ref(false),previewClose=ref(null),previewReopen=ref(null);
+watch(previewClose,button=>{
+  if(button)button.focus({preventScroll:true});
+  else previewReopen.value?.focus();
+},{flush:'post'});
 const displayChanges=computed(()=>draft.value?.fullProposal?.changes||draft.value?.proposal.changes||[]);
 const selectedChangeSet=computed(()=>new Set((draft.value?.proposal.changes||[]).map(change=>change.id)));
 const groupedChanges=computed(()=>{
@@ -821,7 +825,7 @@ function windowText(window){return `${window.label} · ${window.kind==='busy'?'�
         </div>
          <div v-if="noteDraft"><button class="link-button" @click="noteDraft=null">关闭整理草稿</button><NoteAIOrganizer :subjects="getSubjects(state)" :initial-draft="noteDraft" @save="saveNoteDraft" @connected="refreshStatus(true)"/></div>
          <p v-if="loading" class="agent-thinking" role="status"><span class="agent-live-dot"></span>{{phase||'正在理解你的目标，整理相关学习资料…'}}<button class="link-button" @click="stop">停止</button></p>
-                   <button v-if="activeDraft&&!previewOpen" type="button" class="agent-preview-reopen" @click="previewOpen=true"><span><strong>待确认清单</strong><small>{{draftCount}} 项待检查 · 尚未写入</small></span><span aria-hidden="true">查看清单 ↗</span></button>
+                   <button v-if="activeDraft&&!previewOpen" type="button" ref="previewReopen" class="agent-preview-reopen" @click="previewOpen=true"><span><strong>待确认清单</strong><small>{{draftCount}} 项待检查 · 尚未写入</small></span><span aria-hidden="true">查看清单 ↗</span></button>
 <p v-if="resultMessage" class="good-status" role="status">{{resultMessage}}</p><p v-if="error" class="form-error" role="alert">{{error}}</p>
          <div v-if="retryTurn" class="assistant-actions"><button class="link-button" :disabled="busy||!configured" @click="ask(retryTurn.prompt,retryTurn)">{{retryTurn.offerIndex?'本次只附笔记目录继续':retryTurn.canUseBuiltIn&&provider==='deepseek'?'重试联网':'重试这条请求'}}</button><button v-if="retryTurn.canUseBuiltIn" class="link-button" :disabled="busy||!configured" @click="ask(retryTurn.prompt,{...retryTurn,builtIn:true})">用内置资料继续</button></div>
 
@@ -841,9 +845,9 @@ function windowText(window){return `${window.label} · ${window.kind==='busy'?'�
     </div>
   </div>
   <Teleport to=".app-shell">
-    <div v-if="activeDraft&&previewOpen" class="agent-preview-backdrop" @click.self="previewOpen=false" @keydown.esc="previewOpen=false">
+    <div v-if="active&&activeDraft&&previewOpen" class="agent-preview-backdrop" @click.self="previewOpen=false">
       <section class="agent-preview-dialog" role="dialog" aria-modal="true" aria-label="待确认任务清单">
-        <header class="agent-preview-heading"><div><span class="agent-section-label">小砚 · 等待确认</span><h2>调整清单</h2><p>检查下面的任务和安排；确认前不会写入日程。</p></div><button type="button" class="agent-preview-close" aria-label="关闭清单" @click="previewOpen=false">×</button></header><div v-if="activeDraft" class="agent-preview-options">
+        <header class="agent-preview-heading"><div><span class="agent-section-label">小砚 · 等待确认</span><h2>调整清单</h2><p>检查下面的任务和安排；确认前不会写入日程。</p></div><button type="button" ref="previewClose" class="agent-preview-close" aria-label="关闭清单" @click="previewOpen=false">×</button></header><div v-if="activeDraft" class="agent-preview-options">
            <span v-if="expiredDraft" class="setting-hint">日程或学习档案已变化，请重新核对预览。</span>
            <span v-if="loading" class="setting-hint">保留上次预览，等待本轮结果</span>
            <template v-else>

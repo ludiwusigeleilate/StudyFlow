@@ -1128,14 +1128,15 @@ function configureCloud(input){return cloudAction('configureCloud',input);}
 function onKeydown(event) {
  if(event.isComposing||event.keyCode===229)return;
  if(tourOpen.value||manualOpen.value){if((event.ctrlKey||event.metaKey)&&/^[nz123]$/i.test(event.key))event.preventDefault();return;}
- const modal=[...document.querySelectorAll('.modal-overlay')].at(-1);
+ const modal=[...document.querySelectorAll('.modal-overlay')].at(-1)||document.querySelector('.agent-preview-dialog');
  if(event.key==='Tab'&&modal){
-   const focusable=[...modal.querySelectorAll('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),[tabindex="0"]')];
+   const focusable=[...modal.querySelectorAll('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),summary,[tabindex="0"]')].filter(el=>el.getClientRects().length);
    const first=focusable[0],last=focusable.at(-1);
    if(event.shiftKey&&(document.activeElement===first||!modal.contains(document.activeElement))){event.preventDefault();last?.focus();}
    if(!event.shiftKey&&(document.activeElement===last||!modal.contains(document.activeElement))){event.preventDefault();first?.focus();}
  }
  if(event.key==='Escape'&&focusNotice.value){dismissFocusNotice();return;}
+ if(event.key==='Escape'&&modal?.matches('.agent-preview-dialog')){modal.querySelector('.agent-preview-close').click();return;}
  if(event.key==='Escape'){readingNoteId.value=null;reviewCandidate.value=null;editorOpen.value=false;deleteCandidate.value=null;noteEditorOpen.value=false;noteDeleteCandidate.value=null;confirmDiscard.value=false;return;}
  const typing=event.target?.closest?.('input,textarea,select,[contenteditable="true"]');
  if(!(event.ctrlKey||event.metaKey)||event.altKey)return;
@@ -1150,6 +1151,10 @@ function onKeydown(event) {
 
 
 function goBack(){
+ if(agentActive.value){
+  const dismiss=document.querySelector('.agent-preview-close')||document.querySelector('.agent-home .skill-menu-trigger[aria-expanded="true"]');
+  if(dismiss){dismiss.click();return;}
+ }
  const page=activePage.value;
  if(!startsOnToday){if(agentActive.value)window.studyflowDesktop?.minimizeApp?.();else navigate('home');return;}
  if(page==='focus'||page==='notes'||page==='square')navigate('learning');
