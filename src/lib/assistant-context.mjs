@@ -53,7 +53,8 @@ function taskDates(request,history,today){
 function independentQuestion(request){
   const knowledge=/(什么是|是什么|解释|讲解|如何计算|怎么计算|证明|原理|定义|推导|怎样制定|如何制定|怎么制定|如何安排|怎样安排|怎么安排)/.test(request);
   const personal=/(我的|我.*(笔记|任务|课表)|结合|根据|这份|这些|记录中|笔记中|错题中|移到|改到|重排|调整|识别|导入)/.test(request);
-  return knowledge&&!personal&&!/^(继续|再详细|再解释一下|再讲解一下)/.test(request)&&!/(今天|明天|后天|\d+[月/.]\d+)/.test(request);
+  const followUp=/(刚才|上一轮|上面提到|前面说的|你说的|[这那](些|[几一二两三四五六七八九十百\d]*[项个条份批]))/.test(request);
+  return knowledge&&!personal&&!followUp&&!/^(继续|再详细|再解释一下|再讲解一下)/.test(request)&&!/(今天|明天|后天|\d+[月/.]\d+)/.test(request);
 }
 
 function relevantHistory(history,request){
@@ -151,7 +152,7 @@ function allLearningData(state,request,now,history){
  const nearestMove=!destination&&(!!taskRange||/逾期/.test(request))&&/最近(?:的|有|可用的?)?(?:空闲|空档|有空|空余|可用时段|空)/.test(nearestText)&&!/(?:全放在|都放在|放到)同一天|一天内|一起放|待确认草稿/.test(request);
  const capacityDates=widePlanRange?[]:destination?[destination]:nearestMove||!dates.length&&!span?Array.from({length:14},(_,i)=>shiftDay(today,i)):
    span&&span<=14?Array.from({length:span},(_,i)=>shiftDay(taskRange.start,i)):dates.slice(-14);
- return {scope:{kind:'all',complete:true,nearestMove,recordsComplete:true,capacityComplete:!widePlanRange,counts:{tasks:allTasks.length,totalTasks:allTasks.length,...temporalCounts,notes:notes.length,sessions:sessions.length,goals:(state.goals||[]).length,events:events.length,habits:habits.length,habitLogs:habitLogs.length,checkins:(state.checkins||[]).length},...(taskRange?{taskRange:{...taskRange,matched:rangeTasks.length,total:allTasks.length}}:{}),omitted:{mockExams:true,attachmentImages:true,accountCredentials:true,modelKeys:true},clarification:widePlanRange?'日期范围超过 14 天。本次已读取全部学习资料，但没有生成不完整的逐日容量表；请缩小计划日期范围后再安排。':''},
+ return {scope:{kind:'all',complete:true,nearestMove,recordsComplete:true,capacityComplete:!widePlanRange,counts:{tasks:allTasks.length,totalTasks:allTasks.length,...temporalCounts,notes:notes.length,sessions:sessions.length,goals:(state.goals||[]).length,events:events.length,habits:habits.length,habitLogs:habitLogs.length,checkins:(state.checkins||[]).length},...(taskRange?{taskRange:{...taskRange,matched:rangeTasks.length,total:allTasks.length}}:{}),omitted:{mockExams:true,attachmentImages:true,accountCredentials:true,modelKeys:true},clarification:widePlanRange?'日期范围超过 14 天。本次已读取全部任务，但没有生成不完整的逐日容量表；请缩小计划日期范围后再安排。':''},
   tasks:allTasks,notes,sessions,studyHistory:sessions,recentStudyBySubject:recentStudyEvidence(state,subjects,now),
   goals:state.goals||[],events,habits,habitLogs,checkins:state.checkins||[],subjects,preparation,
   profile:pick(state.profile,examEnabled?['nickname','examYear']:['nickname']),examDate:examEnabled?(state.examDate||''):'',
@@ -208,7 +209,7 @@ export function buildAssistantContextSummary(state,request,options={},now=new Da
 export function describeAssistantContext(learning,history,includeContext=true){
   const historySummary=history.length?`；已附当前对话最近 ${history.length} 条消息（最多30轮）`:'';
   if(!learning)return (includeContext===false?'本次不读取学习资料':history.length?'本次不读取学习记录':'本次仅发送问题，不读取学习记录')+historySummary;
-  const {scope}=learning,labels={all:'全部学习资料',tasks:'任务与日期',timetable:'课表与近期安排',notes:'相关笔记片段',overview:'近期学习概况',preparation:'备考阶段与近期容量',creation:'新计划目标与可用容量'};
+  const {scope}=learning,labels={all:scope.omitted?.noteBodies?'学习资料（笔记仅含目录）':'全部学习资料',tasks:'任务与日期',timetable:'课表与近期安排',notes:'相关笔记片段',overview:'近期学习概况',preparation:'备考阶段与近期容量',creation:'新计划目标与可用容量'};
   const profileSummary=learning.learningProfile?' · 相关学习档案':'';
   if(learning.review)return `本次发送 ${learning.review.start} 至 ${learning.review.until} 的复盘摘要${profileSummary}${historySummary}`;
   const allCounts=scope.kind==='all'?` · ${scope.counts.sessions} 条专注 · ${scope.counts.goals} 个目标 · ${scope.counts.events} 个日历事件 · ${scope.counts.habits} 个习惯 · ${scope.counts.habitLogs} 条习惯记录 · ${scope.counts.checkins} 次打卡（不含模考、图片原文件、账号凭据和模型密钥）`:'';

@@ -1,6 +1,7 @@
 import {buildRollingPlan,applyRollingPlan,undoRollingPlan} from './agent-rolling-plan.mjs';
 import {matchesTask} from './agent-compute.mjs';
 import {suggestConflictAlternatives} from './agent-conflict.mjs';
+import {ASSISTANT_REQUEST_LIMIT} from '../../shared/assistant-request.mjs';
 import assistantRouting from '../../shared/assistant-routing.json' with {type:'json'};
 import {normalizeTaskSchedule,scheduleError,taskBlocks,isTaskActive,shiftTaskSchedule} from './task-schedule.mjs';
 import {previewPreferences,patchPreferences,preferenceValue} from './agent-preferences.mjs';
@@ -142,13 +143,49 @@ function resolveScheduleActions(parsed,learning,{tasks=null}={}){
  });
 }
 
-export function buildAssistantQuestion(state,request,{includeContext=true,history=[],hasImages=false,references=null}={},now=new Date()){
+export function buildAssistantQuestion(state,request,{includeContext=true,history=[],hasImages=false,references=null,noteIndex=false}={},now=new Date()){
   if(typeof request!=='string'||!request.trim()||request.length>8000)throw Error('问题或文字课表需在 1–8000 字之间');
   const messages=includeContext?compactAssistantHistory(history,request.trim()):[];
   const learning=buildAssistantContext(state,request.trim(),{includeContext,history:messages,hasImages},now);
-  const question=JSON.stringify({request:request.trim(),today:localDay(now),learning,history:messages,...(references?{references}:{})});
-  if(question.length>250000)throw Error('本次学习资料与聊天历史超过单次模型容量，完整内容没有发送。请按任务、笔记、专注记录、习惯等类别分次读取；不会用不完整内容冒充全部资料。');
-  return question;
+  const data={request:request.trim(),today:localDay(now),learning,history:messages};
+  if(includeContext&&references){
+    data.references=references;
+    if(references.pendingDraft)data.pendingDraft=references.pendingDraft;
+  }
+  return serializeAssistantQuestion(noteIndex?withNoteIndex(data):data);
+}
+
+function withNoteIndex(data){
+  const {learning}=data;
+  if(!learning?.notes.length)return data;
+  const notes=learning.notes.map(({id,type,subject,title,reviewed,reviewCount,intervalDays,nextReview})=>
+    ({id,type,subject,title,reviewed,reviewCount,intervalDays,nextReview}));
+  const scope={...learning.scope,complete:false,omitted:{...learning.scope.omitted,noteBodies:true}};
+  return {...data,learning:{...learning,notes,scope}};
+}
+
+// Keep local tool results intact. The model can look up each matching ID in learning.tasks.
+function compactQuery(result){
+  const key=result.tool==='list_tasks'?'items':result.tool==='get_schedule'?'tasks':null;
+  if(!key||!result.ok||!Array.isArray(result.data?.[key]))return result;
+  const {[key]:tasks,...data}=result.data;
+  return {...result,data:{...data,taskIds:tasks.map(task=>task.id)}};
+}
+
+export function serializeAssistantQuestion(data){
+  const full=JSON.stringify(data);
+  if(full.length<=ASSISTANT_REQUEST_LIMIT)return full;
+  const compact={...data};
+  if(data.learning?.studyHistory)compact.learning={...data.learning,sessions:undefined};
+  if(data.pendingDraft&&data.references?.pendingDraft)compact.references={...data.references,pendingDraft:undefined};
+  if(data.toolResults)compact.toolResults=data.toolResults.map(compactQuery);
+  const packed=JSON.stringify(compact);
+  if(packed.length<=ASSISTANT_REQUEST_LIMIT)return packed;
+  if(compact.learning?.notes.length&&!compact.learning.scope.omitted?.noteBodies
+    &&JSON.stringify(withNoteIndex(compact)).length<=ASSISTANT_REQUEST_LIMIT){
+    throw Object.assign(Error('资料超过单次容量。可保留全部任务和对话上下文，本次只附笔记目录，不附笔记正文。'),{code:'NOTE_INDEX_AVAILABLE'});
+  }
+  throw Error('本次资料超过单次容量，未修改数据。请尝试新对话或缩小查询范围。');
 }
 
 export function parseAssistantAnswer(answer){

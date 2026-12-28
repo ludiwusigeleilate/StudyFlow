@@ -24,7 +24,7 @@ import {getSubjects} from '../lib/subjects.mjs';
 import {subjectsInLearningRequest} from '../lib/learning-profile.mjs';
 import {shiftDay} from '../lib/planner.mjs';
 import {prepareNoteImage} from '../lib/note-images.mjs';
-import {buildAssistantQuestion,describeAssistantContext,parseAssistantAnswer,previewAssistantActions,previewAgentSchedule,revalidateAssistantProposal,selectScheduleConflictCandidate,refineScheduleSelection,overrideScheduleChange,describeScheduleStateChange} from '../lib/assistant-actions.mjs';
+import {buildAssistantQuestion,serializeAssistantQuestion,describeAssistantContext,parseAssistantAnswer,previewAssistantActions,previewAgentSchedule,revalidateAssistantProposal,selectScheduleConflictCandidate,refineScheduleSelection,overrideScheduleChange,describeScheduleStateChange} from '../lib/assistant-actions.mjs';
 
 import {documentText} from '../lib/study-document.mjs';
 const props=defineProps({state:{type:Object,required:true},desktop:{type:Boolean,default:false},workspaceKey:{type:Number,default:0},agentWorkspaceId:{type:String,default:'guest'},canUndo:Boolean,canUndoPlan:Boolean,entry:Object,active:{type:Boolean,default:true}});
@@ -173,12 +173,13 @@ function queryReference(results,requestText){
     const base={tool:result.tool,args:result.args||{},ok:result.ok===true};
     if(!result.ok)return {...base,error:String(result.error||'').slice(0,300)};
     const data=result.data||{};
+    const tasks=result.tool==='list_tasks'?data.items:result.tool==='get_schedule'?data.tasks:null;
+    if(tasks?.length>200)return {...base,matchedCount:tasks.length,taskIds:tasks.map(task=>task.id)};
     if(Array.isArray(data.items))return {...base,matchedCount:data.matchedCount??data.items.length,items:data.items.slice(0,200).map(slim)};
     if(Array.isArray(data.tasks))return {...base,matchedCount:data.matchedCount??data.tasks.length,items:data.tasks.slice(0,200).map(slim)};
     if(Array.isArray(data.events))return {...base,events:data.events.slice(0,100).map(slim)};
     if(Array.isArray(data.windows))return {...base,windows:data.windows.slice(0,30)};
     if(Array.isArray(data.days))return {...base,days:data.days.slice(0,14).map(day=>({date:day.date,remaining:day.remaining,enabled:day.enabled}))};
-    if(Array.isArray(data.items))return {...base,items:data.items.slice(0,100).map(slim)};
     return {...base,...(data.recentStudy?{summary:data.recentStudy}:{}),...(Array.isArray(data.assignments)?{assignments:data.assignments.slice(0,50).map(slim)}:{})};
   });
   return {request:requestText.slice(0,500),tools};
@@ -260,8 +261,13 @@ async function getStudyAgentGraph(){
       const turn=currentTurn(runId);
       if(feedback)phase.value='正在根据日程校验结果修正预览…';
       else if(toolResults.length)phase.value='已查询 '+toolResults.length+' 项资料，正在核对结果…';
-      const questionData=JSON.parse(turn.payload.question);
-      const response=await turn.askModel({...turn.payload,question:JSON.stringify({...questionData,...(feedback?{validationError:feedback}:{}),...(toolResults.length?{toolResults}:{})})});
+      let question=turn.payload.question;
+      if(feedback||toolResults.length){
+        try{
+          question=serializeAssistantQuestion({...JSON.parse(question),...(feedback?{validationError:feedback}:{}),...(toolResults.length?{toolResults}:{})});
+        }catch(e){turn.sizeError=e;throw e;}
+      }
+      const response=await turn.askModel({...turn.payload,question});
       if(!turn.current())throw Error('账号、页面或输入已变化，本轮没有应用');
       return response;
     },
@@ -544,17 +550,23 @@ async function ask(text=question.value,retry=null){
   const history=consent?(retry?.history||assistantHistory()):[],attachments=images.value.slice(),hasImages=attachments.length>0;
   let payload,questionData;
   try{
-    questionData=JSON.parse(buildAssistantQuestion(props.state,scopedRequest,{includeContext:consent,history,hasImages,references:modelReferences(prior)}));
-    if(prior)questionData.pendingDraft=pendingDraftContext(prior);
+    const serialized=buildAssistantQuestion(props.state,scopedRequest,{includeContext:consent,history,hasImages,references:modelReferences(prior),noteIndex:retry?.noteIndex});
+    questionData=JSON.parse(serialized);
     payload={provider:selectedProvider,purpose:'assistant',answerTemplate:'auto',includeContext:consent,
       actionRequest:true,
-      question:JSON.stringify(questionData),images:attachments.map(image=>image.data)};
-  }catch(e){error.value=e.message;return;}
+      question:serialized,images:attachments.map(image=>image.data)};
+  }catch(e){
+    error.value=e.message;
+    if(e.code==='NOTE_INDEX_AVAILABLE')retryTurn.value={prompt,history,noteIndex:true,offerIndex:true,beforeSend:true};
+    return;
+  }
   loading.value=true;committed.value=false;const token=++request,scope=props.workspaceKey;
   const requestId=crypto.randomUUID();activeRequestId=requestId;
   const currentRequest=()=>alive&&request===token&&scope===props.workspaceKey;
   const askModel=input=>window.studyflowDesktop.askAI({...input,requestId});
-  if(!retry)appendMessage({role:'you',content:prompt,contextRequest:routed.request,contextSummary:describeAssistantContext(questionData.learning,questionData.history,consent)});
+  const contextSummary=describeAssistantContext(questionData.learning,questionData.history,consent);
+  if(!retry||retry.beforeSend)appendMessage({role:'you',content:prompt,contextRequest:routed.request,contextSummary});
+  else if(retry.offerIndex&&messages.value.at(-1)?.role==='you')messages.value.at(-1).contextSummary=contextSummary;
   let activeTools=[];
   const resume=retry?.payloadKey===payload.question&&retry?.provider===selectedProvider?retry.resume:null;
   let results=[...(resume?.results||[])];
@@ -568,6 +580,7 @@ async function ask(text=question.value,retry=null){
     graphTurnRuntime=turn;
     const graphResult=await graph.invoke({runId:requestId,request:scopedRequest,history:questionData.history,skill:skill?.id||'',baselineVersion:scheduleVersion(props.state),profileVersion:profileVersion(props.state.settings?.learningProfile),...(parsed?{parsed}: {})},graph.configFor(requestId));
     if(!currentRequest()){await graph.clear(requestId);return;}
+    if(turn.sizeError)throw turn.sizeError;
     if(graphResult.error)throw Error(graphResult.error);
     parsed=graphResult.phase==='awaiting_confirmation'?graphResult.proposal:graphResult.result;
     results=graph.getQueryResults(requestId);
@@ -657,7 +670,8 @@ async function ask(text=question.value,retry=null){
     if(![draft.value,planDraft.value,toolDraft.value].some(item=>item?.threadId===requestId))await graph.clear(requestId);
   }catch(e){if(![draft.value,planDraft.value,toolDraft.value].some(item=>item?.threadId===requestId))agentGraph?.clear(requestId).catch(()=>{});if(currentRequest()){
     error.value=e.message;
-    retryTurn.value={prompt,history,revising,canUseBuiltIn,builtIn:retry?.builtIn,payloadKey:payload.question,provider:selectedProvider,message,
+    const offerIndex=e.code==='NOTE_INDEX_AVAILABLE';
+    retryTurn.value={prompt,history,offerIndex,noteIndex:offerIndex||retry?.noteIndex,revising,canUseBuiltIn,builtIn:retry?.builtIn,payloadKey:payload.question,provider:selectedProvider,message,
       resume:{results:parsed?.actions.some(action=>action.type==='query')?[]:results,parsed:parsed?.actions[0]?.type==='create_plan'?parsed:null}};
     if(activeTools.length)emit('tool-runs',activeTools.map(name=>({name,status:'failed'})));
   }}finally{if(graphTurnRuntime?.current===currentRequest)graphTurnRuntime=null;if(currentRequest()){activeRequestId=null;loading.value=false;}}
@@ -785,7 +799,7 @@ function windowText(window){return `${window.label} · ${window.kind==='busy'?'�
             <button type="button" :disabled="busy" @click="prepare('复盘上周的学习情况')">复盘上周的学习 <span aria-hidden="true">↗</span></button>
           </div>
          <div v-if="messages.length" class="ai-chat-log agent-chat" aria-live="polite">
-          <article v-for="(msg,index) in messages" :key="index" class="ai-chat-item" :class="msg.role"><div class="ai-message-meta"><strong>{{msg.role==='you'?'我':'小砚'}}</strong><span v-if="msg.role==='ai'">{{msg.service}}</span></div><StudyDocument v-if="msg.role==='ai'" class="ai-answer-document" :content="msg.content" :clean-decorations="true"/><p v-else>{{msg.content}}</p><details v-if="msg.sources?.length" class="agent-web-sources"><summary>联网参考 · {{msg.sources.length}} 条来源</summary><p class="setting-hint">检索词：{{msg.searchQuery}}</p><section v-for="kind in ['官方信息','公开备考参考']" :key="kind"><h4 v-if="msg.sources.some(source=>source.kind===kind)">{{kind}}</h4><a v-for="entry in msg.sources.map((source,index)=>({source,number:index+1})).filter(entry=>entry.source.kind===kind)" :key="entry.source.url" :href="entry.source.url" target="_blank" rel="noopener noreferrer"><span>来源 {{entry.number}}</span><strong>{{entry.source.title}}</strong><small>{{entry.source.date?.slice(0,10)}} · {{entry.source.url}}</small></a></section></details><details v-if="msg.role==='you'&&msg.contextSummary" class="agent-read-scope"><summary>本次读取：全部学习资料</summary><p>{{msg.contextSummary.replace(/^本次读取：全部学习资料 · /,'')}}</p></details><p v-else-if="msg.contextSummary" class="setting-hint">{{msg.contextSummary}}</p><p v-if="msg.toolSummary" class="setting-hint">{{msg.toolSummary}}</p><p v-if="msg.actionStatus" class="agent-action-status">{{msg.actionStatus}}</p>
+          <article v-for="(msg,index) in messages" :key="index" class="ai-chat-item" :class="msg.role"><div class="ai-message-meta"><strong>{{msg.role==='you'?'我':'小砚'}}</strong><span v-if="msg.role==='ai'">{{msg.service}}</span></div><StudyDocument v-if="msg.role==='ai'" class="ai-answer-document" :content="msg.content" :clean-decorations="true"/><p v-else>{{msg.content}}</p><details v-if="msg.sources?.length" class="agent-web-sources"><summary>联网参考 · {{msg.sources.length}} 条来源</summary><p class="setting-hint">检索词：{{msg.searchQuery}}</p><section v-for="kind in ['官方信息','公开备考参考']" :key="kind"><h4 v-if="msg.sources.some(source=>source.kind===kind)">{{kind}}</h4><a v-for="entry in msg.sources.map((source,index)=>({source,number:index+1})).filter(entry=>entry.source.kind===kind)" :key="entry.source.url" :href="entry.source.url" target="_blank" rel="noopener noreferrer"><span>来源 {{entry.number}}</span><strong>{{entry.source.title}}</strong><small>{{entry.source.date?.slice(0,10)}} · {{entry.source.url}}</small></a></section></details><details v-if="msg.role==='you'&&msg.contextSummary" class="agent-read-scope"><summary>{{msg.contextSummary.split(' · ',1)[0]}}</summary><p>{{msg.contextSummary.replace(/^.*? · /,'')}}</p></details><p v-else-if="msg.contextSummary" class="setting-hint">{{msg.contextSummary}}</p><p v-if="msg.toolSummary" class="setting-hint">{{msg.toolSummary}}</p><p v-if="msg.actionStatus" class="agent-action-status">{{msg.actionStatus}}</p>
             <p v-if="msg.sourceMode" class="setting-hint">计划依据 · {{msg.sourceMode}}</p>
             <section v-if="msg.review" class="agent-review">
               <h3>学习复盘 · {{msg.review.scopeSubjects?.join('、')||'全部科目'}}</h3>
@@ -809,7 +823,7 @@ function windowText(window){return `${window.label} · ${window.kind==='busy'?'�
          <p v-if="loading" class="agent-thinking" role="status"><span class="agent-live-dot"></span>{{phase||'正在理解你的目标，整理相关学习资料…'}}<button class="link-button" @click="stop">停止</button></p>
                    <button v-if="activeDraft&&!previewOpen" type="button" class="agent-preview-reopen" @click="previewOpen=true"><span><strong>待确认清单</strong><small>{{draftCount}} 项待检查 · 尚未写入</small></span><span aria-hidden="true">查看清单 ↗</span></button>
 <p v-if="resultMessage" class="good-status" role="status">{{resultMessage}}</p><p v-if="error" class="form-error" role="alert">{{error}}</p>
-         <div v-if="retryTurn" class="assistant-actions"><button class="link-button" :disabled="busy||!configured" @click="ask(retryTurn.prompt,retryTurn)">{{retryTurn.canUseBuiltIn&&provider==='deepseek'?'重试联网':'重试这条请求'}}</button><button v-if="retryTurn.canUseBuiltIn" class="link-button" :disabled="busy||!configured" @click="ask(retryTurn.prompt,{...retryTurn,builtIn:true})">用内置资料继续</button></div>
+         <div v-if="retryTurn" class="assistant-actions"><button class="link-button" :disabled="busy||!configured" @click="ask(retryTurn.prompt,retryTurn)">{{retryTurn.offerIndex?'本次只附笔记目录继续':retryTurn.canUseBuiltIn&&provider==='deepseek'?'重试联网':'重试这条请求'}}</button><button v-if="retryTurn.canUseBuiltIn" class="link-button" :disabled="busy||!configured" @click="ask(retryTurn.prompt,{...retryTurn,builtIn:true})">用内置资料继续</button></div>
 
         <div class="agent-undo"><button v-if="canUndo" class="link-button" :disabled="busy" @click="undoActions">撤销上次助手调整</button><button v-if="canUndoPlan" class="link-button" :disabled="busy" @click="emit('undo-plan')">撤销上次生成计划</button></div>
         </div>

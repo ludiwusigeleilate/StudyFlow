@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {previewAgentSchedule,buildAssistantQuestion,buildAssistantContextSummary,parseAssistantAnswer,previewAssistantActions,applyAssistantActions,undoAssistantActions} from '../src/lib/assistant-actions.mjs';
+import {previewAgentSchedule,buildAssistantQuestion,serializeAssistantQuestion,describeAssistantContext,buildAssistantContextSummary,parseAssistantAnswer,previewAssistantActions,applyAssistantActions,undoAssistantActions} from '../src/lib/assistant-actions.mjs';
 import {initialState} from '../src/lib/initial-state.mjs';
 import {validateGrowthSnapshot} from '../src/lib/growth-contract.mjs';
 import {runReadTool} from '../src/lib/agent-tools.mjs';
@@ -11,6 +11,37 @@ assert(question.includes('完整知识点'),'task moves include all saved study 
 assert(!question.includes('private-image'),'image file bytes are never sent with study context');
 assert.equal(JSON.parse(buildAssistantQuestion(state,'解释一下二叉树的遍历',{includeContext:true},now)).learning.scope.complete,true,'knowledge questions still receive the complete learning snapshot');
 const scoped=JSON.parse(question);
+{
+ const full={...state,notes:Array.from({length:6},(_,id)=>({id:id+1,title:'错题'+id,content:'正文'.repeat(22000),reason:'错因示例'}))};
+ const references={pendingDraft:{kind:'schedule',changes:[{id:1}]},lastExecuted:{kind:'schedule',changes:[{id:2}]}};
+ assert.throws(()=>buildAssistantQuestion(full,'继续调整',{references},now),{code:'NOTE_INDEX_AVAILABLE'});
+ const small=JSON.parse(buildAssistantQuestion(full,'继续调整',{references,noteIndex:true},now));
+ assert.deepEqual(small.references,references);
+ assert.deepEqual(small.pendingDraft,references.pendingDraft);
+ assert.deepEqual(small.learning.tasks,scoped.learning.tasks);
+ assert.equal(small.learning.notes.length,6);
+ assert.equal(small.learning.notes[5].title,'错题5');
+ assert(!JSON.stringify(small).includes('正文')&&!JSON.stringify(small).includes('错因示例'));
+ assert.equal(small.learning.scope.complete,false);
+ assert.match(describeAssistantContext(small.learning,[]),/笔记仅含目录/);
+ assert.equal(full.notes[0].content.length,44000);
+ const privateTurn=JSON.parse(buildAssistantQuestion(full,'继续',{references,includeContext:false},now));
+ assert(!privateTurn.references&&!privateTurn.pendingDraft);
+ const sessions=Array.from({length:1800},(_,i)=>({id:i+1,taskId:1,subject:'数学',date:'2026-10-23',minutes:5}));
+ const longDraft={kind:'schedule',changes:Array.from({length:500},(_,i)=>({id:i+1,title:'复习数学',after:{due:'2026-10-24'}}))};
+ const daily=JSON.parse(buildAssistantQuestion({...state,sessions},'上次的方案继续',{references:{pendingDraft:longDraft}},now));
+ assert.deepEqual(daily.learning.studyHistory,sessions);
+ assert.deepEqual(daily.pendingDraft,longDraft);
+ assert.equal(daily.learning.notes[0].content,'完整知识点');
+ assert.equal(daily.learning.scope.complete,true);
+ const tasks=Array.from({length:350},(_,i)=>({...scoped.learning.tasks[0],id:i+1,description:'题'.repeat(160)}));
+ const data={...scoped,learning:{...scoped.learning,tasks},toolResults:[{tool:'list_tasks',ok:true,data:{matchedCount:350,items:tasks}}]};
+ assert(JSON.stringify(data).length>250000);
+ const packed=JSON.parse(serializeAssistantQuestion(data));
+ assert.deepEqual(packed.toolResults[0].data.taskIds,tasks.map(t=>t.id));
+ assert.equal(data.toolResults[0].data.items.length,350);
+ assert.throws(()=>serializeAssistantQuestion({...data,learning:{...data.learning,tasks:tasks.concat(tasks)}}),/超过/);
+}
 {
  const sample={...state,tasks:[2,3,4,5].map(id=>({...state.tasks[1],id,priority:'中',remainingMinutes:30,due:'2026-10-'+(23+id),subject:id===4?'数学':'英语',locked:id===5}))};
  sample.tasks[1].scheduleBlocks=[{id:'first',date:'2026-10-26',start:'08:00',end:'08:30'}];
@@ -113,6 +144,13 @@ const historyRangeState=initialState({tasks:[
 const inheritedRange=JSON.parse(buildAssistantQuestion(historyRangeState,'就先数学和408，英语先不动，找最近空档',{history:[{role:'user',content:'10月20号到24号的任务都没做完'}]},now));
 assert.deepEqual(inheritedRange.learning.scope.taskRange,{start:'2026-10-20',end:'2026-10-24',matched:4,total:5},'a short follow-up inherits the complete prior task-date range');
 assert(inheritedRange.learning.capacity.some(day=>day.date==='2026-10-25'),'nearest-slot follow-ups receive future capacity, not only the past source range');
+const priorTasks=[{role:'user',content:'只看没做完的数学和英语，周末有空。'},{role:'assistant',content:'找到了两项未完成任务。'}];
+for(const request of ['刚才那两项怎么安排','那两个如何安排','你上面提到的任务怎么安排','再解释一下刚才的方案']){
+ const next=JSON.parse(buildAssistantQuestion(state,request,{history:priorTasks},now));
+ assert.deepEqual(next.history,priorTasks,request);
+ const later=JSON.parse(buildAssistantQuestion(state,'就按这个来',{history:[...priorTasks,{role:'user',content:request}]},now));
+ assert.deepEqual(later.history.slice(0,2),priorTasks,'a follow-up cannot become a new topic boundary');
+}
 const privateHistory=[{role:'user',content:'结合我的笔记解释考研错题'},{role:'assistant',content:'你的私人笔记写着 PRIVATE_NOTE_EXCERPT'}];
 const independent=JSON.parse(buildAssistantQuestion(state,'解释二叉树的遍历',{history:privateHistory},now));
 assert.deepEqual(independent.history,[],'independent questions drop unrelated private conversation history');

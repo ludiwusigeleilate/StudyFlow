@@ -41,6 +41,20 @@ async function contracts(createService){
  const scopedQuestion=buildAssistantQuestion(scopedState,'把10.15的任务移到10.29',{includeContext:true},new Date(2026,9,24,10));
  assert.equal((await service.ask({purpose:'assistant',question:scopedQuestion})).ok,true);
  assert(seen.init.body.includes('PRIVATE_UNRELATED_BODY'),'both transports preserve all opted-in study notes');
+ const references={
+  lastQuery:{request:'查任务',tools:[{tool:'list_tasks',ok:true,matchedCount:1,items:[{id:7}]}]},
+  lastExecuted:{kind:'schedule',changes:[{id:7}]},
+  pendingDraft:{kind:'schedule',changes:[{id:7}]}
+ };
+ const continuation=buildAssistantQuestion(scopedState,'只改刚才那项',{references});
+ const followUp=await service.ask({purpose:'assistant',question:continuation});
+ assert.equal(followUp.ok,true,followUp.error);
+ assert.deepEqual(JSON.parse(seen.payload.messages[1].content).references,references);
+ const beforeInvalid=calls;
+ for(const invalid of [null,[],{system:{}},{lastQuery:'bad'},{lastExecuted:[]},{pendingDraft:{body:'x'.repeat(100001)}}]){
+  assert.equal((await service.ask({purpose:'assistant',question:JSON.stringify({...JSON.parse(continuation),references:invalid})})).ok,false);
+ }
+ assert.equal(calls,beforeInvalid);
  const general=buildAssistantQuestion(scopedState,'解释二叉树的遍历',{includeContext:true},new Date(2026,9,24,10));
  assert.equal((await service.ask({purpose:'assistant',question:general})).ok,true);
  assert.equal(JSON.parse(seen.payload.messages[1].content).learning.scope.complete,true,'knowledge requests carry the full learning context over both transports');
@@ -92,7 +106,7 @@ async function contracts(createService){
  const unsupported=createService({fetchImpl:async()=>({ok:false,status:400})});
  unsupported.configure({provider:'custom',apiKey:'fixture-custom-secret',endpoint:'https://example.org/chat/completions',model:'selected-model'});
  assert.match((await unsupported.ask({provider:'custom',purpose:'assistant',question,images:[photo]})).error,/图片|视觉/,'capability error is actionable');
- for(const [code,status] of [['1113',429],['1302',429],['1315',429],['1211',400]]){
+ for(const [code,status] of [['402',402],['1113',429],['1302',429],['1315',429],['1211',400]]){
   let count=0;
   const broken=createService({fetchImpl:async()=>{count++;return {ok:false,status,json:async()=>({error:{code,message:'server echo sk-fixture-assistant-key'}})};}});
   broken.configure({apiKey:'sk-fixture-assistant-key'});
@@ -100,6 +114,7 @@ async function contracts(createService){
   const failed=await broken.ask({question:'连接检查'});
   assert.equal(failed.ok,false);assert.match(failed.error,new RegExp(`HTTP ${status}`));assert.match(failed.error,/DeepSeek/);
   assert.equal(failed.httpStatus,status);assert.equal(failed.providerCode,code);assert(failed.error.includes(code),'retain provider business error code');
+  if(status===402)assert.match(failed.error,/余额不足.*未修改学习数据/);
   if(status===429)assert.match(failed.error,/限制|额度/);
   assert(!failed.error.includes('sk-fixture-assistant-key'),'never echo a key from an upstream error');assert.equal(count,1,'no automatic provider switch or repeated call');
  }
