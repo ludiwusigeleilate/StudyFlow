@@ -52,4 +52,13 @@ assert.equal(recovery.assignments[0].due,'2026-10-14','existing next-day capacit
 assert.equal(recovery.assignments[1].due,'2026-10-15','daily budget respected');
 assert.equal(recovery.skipped.length,1,'fixed time blocks require manual changes');
 assert.equal(JSON.stringify(missed),original,'preview must not mutate plans');
+for (const weekend of ['2026-10-17', '2026-10-18']) {
+  assert.deepEqual(repeatDates(weekend, 'weekdays', 2), ['2026-10-19', '2026-10-20']);
+}
+assert.throws(() => repeatDates('9999-12-31', 'daily', 2), /范围/);
+assert.match(validateTaskFields({ ...fields, due: '2026-02-29' }), /日期/);
+const clash = createTaskInstances([{...previous, due: '2026-10-20'}],
+  { ...previous, due: '2026-10-17' }, 'weekdays', 3);
+assert.equal(clash.created.length, 0, 'a conflict on a later date rejects the entire batch');
+assert.match(clash.error, /2026-10-20/);
 console.log('PASS PLANNER: recurring tasks, conflict checks, scheduling and overdue recovery');

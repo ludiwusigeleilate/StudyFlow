@@ -17,7 +17,7 @@ const chars = computed(() => Array.from(props.label));
 
 // 动态插入的弹窗不会自动处理 autofocus 属性，这里在挂载后主动聚焦。
 onMounted(() => {
-  if (attrs.autofocus) inputEl.value?.focus();
+  if (attrs.autofocus === '' || attrs.autofocus === true) inputEl.value?.focus();
 });
 </script>
 
@@ -25,6 +25,7 @@ onMounted(() => {
   <label class="lbi">
     <input
       ref="inputEl"
+      :aria-label="label"
       v-bind="$attrs"
       :type="type"
       :value="modelValue"

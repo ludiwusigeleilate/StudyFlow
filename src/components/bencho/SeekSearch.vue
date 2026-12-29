@@ -1,6 +1,6 @@
 <script setup>
 // 交互概念移植自 Bencho 的 Seek（MIT，见同目录 NOTICE.md）。
-import { nextTick, onBeforeUnmount, ref } from 'vue';
+import { nextTick, ref } from 'vue';
 
 const props = defineProps({
   modelValue: { type: String, default: '' },
@@ -11,15 +11,12 @@ const emit = defineEmits(['update:modelValue', 'search']);
 
 const open = ref(false);
 const inputEl = ref(null);
-let focusTimer = null;
+const button = ref(null);
 
 function onButton() {
   if (!open.value) {
     open.value = true;
-    nextTick(() => {
-      clearTimeout(focusTimer);
-      focusTimer = setTimeout(() => inputEl.value?.focus(), 180);
-    });
+    nextTick(() => inputEl.value?.focus());
     return;
   }
   if (props.modelValue.trim()) emit('search', props.modelValue.trim());
@@ -27,7 +24,6 @@ function onButton() {
 }
 
 function close() {
-  clearTimeout(focusTimer);
   open.value = false;
 }
 
@@ -35,25 +31,24 @@ function onInput(event) {
   emit('update:modelValue', event.target.value);
 }
 
-function onBlur() {
-  if (!props.modelValue.trim()) close();
+function onBlur(event) {
+  if (!props.modelValue.trim() && !event.currentTarget.contains(event.relatedTarget)) close();
 }
 
 function onKeydown(event) {
+  if (event.isComposing) return;
   if (event.key === 'Enter' && props.modelValue.trim()) emit('search', props.modelValue.trim());
   if (event.key === 'Escape') {
     emit('update:modelValue', '');
     close();
-    inputEl.value?.blur();
+    button.value?.focus();
   }
 }
-
-onBeforeUnmount(() => clearTimeout(focusTimer));
 </script>
 
 <template>
-  <div class="seek" :class="{ open }">
-    <button class="seek-btn" type="button" :aria-label="ariaLabel" :aria-expanded="open" @click="onButton">
+  <div class="seek" :class="{ open }" @focusout="onBlur">
+    <button ref="button" class="seek-btn" type="button" :aria-label="ariaLabel" :aria-expanded="open" @click="onButton">
       <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
         <circle cx="11" cy="11" r="7" />
         <path d="m20 20-3.6-3.6" />
@@ -67,7 +62,7 @@ onBeforeUnmount(() => clearTimeout(focusTimer));
       :aria-label="ariaLabel"
       autocomplete="off"
       @input="onInput"
-      @blur="onBlur"
+      :disabled="!open"
       @keydown="onKeydown"
     />
   </div>

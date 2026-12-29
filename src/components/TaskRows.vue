@@ -1,4 +1,5 @@
 <script setup>
+import { ref } from 'vue';
 import ChecklistRow from './bencho/ChecklistRow.vue';
 import { SUBJECT_COLORS } from '../lib/palette.mjs';
 
@@ -7,13 +8,14 @@ defineProps({
   showDate: { type: Boolean, default: false },
   emptyText: { type: String, default: '还没有任务，点右上角「新建任务」开始安排。' },
 });
+const limit = ref(50);
 const emit = defineEmits(['toggle', 'edit', 'delete', 'focus']);
 </script>
 
 <template>
   <TransitionGroup v-if="tasks.length" name="cl" tag="div" class="task-rows">
     <ChecklistRow
-      v-for="task in tasks"
+      v-for="task in tasks.slice(0, limit)"
       :key="task.id"
       :checked="task.done"
       :label="task.title"
@@ -60,4 +62,7 @@ const emit = defineEmits(['toggle', 'edit', 'delete', 'focus']);
     </ChecklistRow>
   </TransitionGroup>
   <div v-else class="empty-state">{{ emptyText }}</div>
+  <button v-if="tasks.length > limit" class="sf-button secondary block-btn" type="button" @click="limit += 50">
+    加载更多任务（已显示 {{ limit }} / {{ tasks.length }}）
+  </button>
 </template>

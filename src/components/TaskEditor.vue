@@ -1,6 +1,7 @@
 <script setup>
 import { computed, reactive, ref, watch } from 'vue';
 import { SUBJECTS, toClock, toMinute } from '../lib/planner.mjs';
+import LiquidToggle from './bencho/LiquidToggle.vue';
 import LabelInput from './bencho/LabelInput.vue';
 import WakeSlider from './bencho/WakeSlider.vue';
 
@@ -12,6 +13,15 @@ const props = defineProps({
 });
 const emit = defineEmits(['close', 'save']);
 const form = reactive({ title: '', subject: '408', minutes: 45, priority: '中', due: '', start: '', end: '' });
+const fixed = ref(false);
+const timeError = computed(() => {
+  if (!fixed.value) return '';
+  const start = toMinute(form.start);
+  if (start === null) return '';
+  if (form.end && toMinute(form.end) <= start) return '结束时间必须晚于开始时间。';
+  if (start + Number(form.minutes) >= 1440) return '时段不能跨到次日，请提前开始或缩短时长。';
+  return '';
+});
 const repeat = ref('none');
 const count = ref(7);
 const editing = computed(() => !!props.task);
@@ -19,27 +29,35 @@ const editing = computed(() => !!props.task);
 function initialize() {
   const task = props.task;
   const duration = task?.minutes || 45;
-  const defaultStart = props.mode === 'fixed' ? (duration > 230 ? '08:00' : '20:00') : '';
+  fixed.value = task ? !!(task.start || task.end) : props.mode === 'fixed';
+  const defaultStart = duration >= 240 ? '08:00' : '20:00';
   Object.assign(form, {
     title: task?.title || '',
     subject: task?.subject || '408',
     minutes: duration,
     priority: task?.priority || '中',
     due: task?.due || props.date,
-    start: task?.start || defaultStart,
-    end: task?.end || (props.mode === 'fixed' ? toClock(toMinute(defaultStart) + duration) : ''),
+    start: task?.start || (fixed.value ? defaultStart : ''),
+    end: task?.end || '',
   });
-  if (form.start && form.end) form.minutes = toMinute(form.end) - toMinute(form.start);
+  if (form.end) updateDurationFromTime();
+  else if (fixed.value) updateEndFromDuration();
   repeat.value = 'none';
   count.value = 7;
 }
 watch(() => [props.task, props.date, props.mode], initialize, { immediate: true });
 
+function setFixed(value) {
+  fixed.value = value;
+  if (value && !form.start) form.start = form.minutes >= 240 ? '08:00' : '20:00';
+  if (value) updateEndFromDuration();
+}
 function updateEndFromDuration() {
+  if (!fixed.value) return;
   const start = toMinute(form.start);
-  if (start !== null && Number(form.minutes) > 0 && start + Number(form.minutes) < 24 * 60) {
-    form.end = toClock(start + Number(form.minutes));
-  }
+  if (start !== null && Number.isInteger(form.minutes) && form.minutes > 0 && start + Number(form.minutes) < 24 * 60) {
+    form.end = toClock(start + form.minutes);
+  } else form.end = '';
 }
 function updateDurationFromTime() {
   const start = toMinute(form.start);
@@ -51,8 +69,10 @@ function setMinutes(value) {
   updateEndFromDuration();
 }
 function save() {
+  if (timeError.value) return;
   emit('save', {
-    fields: { ...form, minutes: Number(form.minutes) },
+    fields: { ...form, minutes: Number(form.minutes),
+      start: fixed.value ? form.start : '', end: fixed.value ? form.end : '' },
     repeat: repeat.value,
     count: Number(count.value),
     editId: props.task?.id ?? null,
@@ -95,7 +115,7 @@ function save() {
           </label>
           <label class="field">
             计划日期
-            <input v-model="form.due" type="date" required />
+            <input v-model="form.due" type="date" min="0001-01-01" max="9999-12-31" required />
           </label>
         </div>
 
@@ -126,7 +146,11 @@ function save() {
           />
         </div>
 
-        <div v-if="props.mode === 'fixed' || form.start || form.end" class="form-grid">
+        <div class="duration-head">
+          <span class="field-label">固定时间段</span>
+          <LiquidToggle :model-value="fixed" aria-label="固定时间段" @update:model-value="setFixed" />
+        </div>
+        <div v-if="fixed" class="form-grid">
           <label class="field">
             开始时间
             <input v-model="form.start" type="time" required @change="updateEndFromDuration" />
@@ -136,6 +160,8 @@ function save() {
             <input v-model="form.end" type="time" required @change="updateDurationFromTime" />
           </label>
         </div>
+
+        <p v-if="timeError" class="form-error" role="alert">{{ timeError }}</p>
 
         <div v-if="!editing" class="repeat-panel">
           <label class="field">
@@ -148,12 +174,13 @@ function save() {
             </select>
           </label>
           <label v-if="repeat !== 'none'" class="field">
-            生成次数（含首日，最多 30 次）
+            生成次数（最多 30 次）
             <input v-model.number="count" type="number" min="2" max="30" required />
           </label>
         </div>
 
-        <p v-if="error" class="form-error" role="alert">{{ error }}</p>
+        <p v-if="repeat === 'weekdays'" class="setting-hint">仅安排周一至周五，首日遇周末顺延到下周一。</p>
+        <p v-if="error && !timeError" class="form-error" role="alert">{{ error }}</p>
         <div class="dialog-actions">
           <button type="button" class="sf-button secondary" @click="emit('close')">取消</button>
           <button class="sf-button primary" type="submit">

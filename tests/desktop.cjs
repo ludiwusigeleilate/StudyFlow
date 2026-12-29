@@ -98,6 +98,7 @@ async function run() {
     const valid={tasks:[],notes:[],sessions:[],checkins:[],theme:'dark'};
     assert.equal(ipcHandlers.get('studyflow:data:save')(sender,valid).ok,true);
     assert.equal((await ipcHandlers.get('studyflow:data:load')(sender)).data.theme,'dark');
+    assert.equal((await ipcHandlers.get('studyflow:data:load')(sender)).workspaceKind,'guest');
     assert.equal((await ipcHandlers.get('studyflow:data:load')({sender:{}})).ok,false,'untrusted IPC sender rejected');
     assert.equal(ipcHandlers.get('studyflow:ai:status')(sender).configured,false,'API key empty on boot');
     const bundledConfig=require('../electron/public-cloud-config.cjs').readPublicCloudConfig(

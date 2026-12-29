@@ -14,4 +14,9 @@ const poisoned=parseBackup(JSON.stringify({format:'studyflow-backup-v1',state:{.
 assert.equal(poisoned.profile.nickname,'考研同学');
 assert.equal(poisoned.settings.reminderTime,'10:00');
 assert.equal(poisoned.cloudConfig,undefined,'remote backup never configures a cloud destination');
+for (const due of ['2026-02-29', '2026-04-31', '2026-13-10', ['2026-03-10']]) {
+  assert.throws(() => parseBackup(createBackup({ ...source, tasks: [{ ...source.tasks[0], due }] })), /格式/);
+}
+const aliases = [...source.tasks, { ...source.tasks[0], id: '01' }];
+assert.throws(() => parseBackup(createBackup({ ...source, tasks: aliases })), /重复/);
 console.log('PASS BACKUP: round-trip, malformed data, duplicates and focus safety');

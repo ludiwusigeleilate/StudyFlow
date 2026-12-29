@@ -58,11 +58,13 @@ async function ask(text = question.value) {
   const prompt = String(text || '').trim();
   if (!prompt || loading.value || !configured.value) return;
   error.value = ''; question.value = ''; loading.value = true;
+  const shareToday = includeContext.value;
+  includeContext.value = false;
   const selectedProvider = provider.value;
   const service = providerOptions.find(item => item.id === selectedProvider)?.label || selectedProvider;
   messages.value.push({ role: 'you', content: prompt });
   try {
-    const result = await window.studyflowDesktop.askAI({ provider: selectedProvider, question: prompt, includeContext: includeContext.value, context: todaySummary(props.state) });
+    const result = await window.studyflowDesktop.askAI({ provider: selectedProvider, question: prompt, includeContext: shareToday, context: shareToday ? todaySummary(props.state) : '' });
     if (!result?.ok) throw new Error(result?.error || 'AI 暂时不可用');
     messages.value.push({ role: 'ai', content: result.answer, service });
   } catch (e) { error.value = e.message; } finally { loading.value = false; }
@@ -103,7 +105,7 @@ const question = ref('');
           <button type="submit" class="sf-button primary" :disabled="!configured || !question.trim() || loading">{{ loading ? '思考中…' : '发送问题 →' }}</button>
         </form>
         <label class="native-check">
-          <input v-model="includeContext" type="checkbox" :disabled="!configured">
+          <input v-model="includeContext" type="checkbox" :disabled="!configured || loading">
           <span>允许本次提问附带今日任务标题、完成数和学习时长摘要</span>
         </label>
         <p v-if="error" class="form-error" role="alert">{{ error }}</p>

@@ -33,6 +33,11 @@ const deleteConfirm = ref('');
 const eraseLocal = ref(false);
 const historyOpen = ref(false);
 const conflictChoices = ref({});
+const conflictError = ref('');
+watch(() => props.syncStatus.conflicts, () => {
+  conflictChoices.value = {};
+  conflictError.value = '';
+});
 watch(() => props.state.cloudConfig, config => {
   envId.value = config?.envId || '';
   publishableKey.value = config?.anonKey || '';
@@ -104,9 +109,9 @@ function deleteAccount() {
 }
 function resolveSync() {
   if (!props.syncStatus.conflicts?.every(item => ['local', 'remote'].includes(conflictChoices.value[item.key]))) {
-    formError.value = '请为每项冲突选择保留本机或云端版本'; return;
+    conflictError.value = '请为每项冲突选择保留本机或云端版本'; return;
   }
-  formError.value = ''; emit('sync-resolve', { ...conflictChoices.value });
+  conflictError.value = ''; emit('sync-resolve', { ...conflictChoices.value });
 }
 </script>
 
@@ -140,7 +145,8 @@ function resolveSync() {
                 <label><input v-model="conflictChoices[item.key]" type="radio" :name="item.key" value="local">本机：{{ JSON.stringify(item.local)?.slice(0, 90) || '已删除' }}</label>
                 <label><input v-model="conflictChoices[item.key]" type="radio" :name="item.key" value="remote">云端：{{ JSON.stringify(item.remote)?.slice(0, 90) || '已删除' }}</label>
               </div>
-              <button type="button" class="sf-button primary" :disabled="busy" @click="resolveSync">合并已选版本</button>
+              <p v-if="conflictError" class="account-validation" role="alert">{{ conflictError }}</p>
+              <button type="button" class="sf-button primary" :disabled="busy || syncStatus.state === 'syncing'" @click="resolveSync">合并已选版本</button>
             </section>
           </div>
 

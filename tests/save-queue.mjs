@@ -42,4 +42,16 @@ broken.retry(plain);
 await broken.flush();
 assert.equal(attempts, 2);
 assert.equal(broken.failed, false);
+let writes = 0;
+const disconnected = createSaveQueue(() => {
+  if (!writes++) throw new Error('IPC unavailable');
+  return { ok: true };
+}, error => { failed = error.message; });
+disconnected.enqueue(plain);
+await disconnected.flush();
+assert.equal(failed, 'IPC unavailable');
+disconnected.retry(plain);
+await disconnected.flush();
+assert.equal(writes, 2);
+assert.equal(disconnected.failed, false);
 console.log('PASS SAVE QUEUE: Vue Proxy isolation, coalescing, error recovery');

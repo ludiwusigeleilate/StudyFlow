@@ -7,11 +7,17 @@ export function localDay(date = new Date()) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
+export function isDay(day) {
+  if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day) || day.startsWith('0000')) return false;
+  const date = new Date(day + 'T12:00:00Z');
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === day;
+}
+
 export function shiftDay(day, delta) {
-  if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new Error('日期格式无效');
+  if (!isDay(day) || !Number.isInteger(delta)) throw new Error('日期格式无效');
   const date = new Date(`${day}T12:00:00Z`);
-  if (Number.isNaN(date.getTime())) throw new Error('日期格式无效');
   date.setUTCDate(date.getUTCDate() + delta);
+  if (!Number.isFinite(date.getTime()) || date.getUTCFullYear() < 1 || date.getUTCFullYear() > 9999) throw new Error('日期超出支持范围');
   return date.toISOString().slice(0, 10);
 }
 
@@ -36,9 +42,7 @@ export function validateTaskFields(data) {
   if (!title || title.length > 60) return '任务名称需填写，最多 60 字。';
   if (!SUBJECTS.includes(data.subject)) return '请选择有效科目。';
   if (!PRIORITIES.includes(data.priority)) return '请选择有效优先级。';
-  try {
-    if (shiftDay(data.due, 0) !== data.due) return '请选择有效日期。';
-  } catch { return '请选择有效日期。'; }
+  if (!isDay(data.due)) return '请选择有效日期。';
   if (!Number.isInteger(duration) || duration < 5 || duration > 600) return '预计时长需为 5–600 分钟。';
   if (data.start || data.end) {
     const a = toMinute(data.start), b = toMinute(data.end);
@@ -56,9 +60,14 @@ export function detectConflict(candidate, tasks, ignoreId = null) {
 export function repeatDates(day, rule, count) {
   if (!['none', 'daily', 'weekdays', 'weekly'].includes(rule)) throw new Error('不支持的重复方式');
   if (!Number.isInteger(count) || count < 1 || count > 30) throw new Error('重复次数必须为 1–30');
+  if (!isDay(day)) throw new Error('请选择有效日期。');
   if (rule === 'none') return [day];
-  const result = [day];
   let cursor = day;
+  if (rule === 'weekdays') {
+    const weekday = new Date(day + 'T12:00:00Z').getUTCDay();
+    if (weekday === 0 || weekday === 6) cursor = shiftDay(day, weekday === 6 ? 2 : 1);
+  }
+  const result = [cursor];
   while (result.length < count) {
     cursor = shiftDay(cursor, rule === 'weekly' ? 7 : 1);
     if (rule === 'weekdays') {
@@ -81,9 +90,9 @@ export function createTaskInstances(tasks, fields, rule = 'none', count = 1, edi
     minutes: Number(fields.minutes), done: false, actual: 0, priority: fields.priority,
     due, start: fields.start || '', end: fields.end || '',
   }));
-  const withoutEdited = tasks.filter(t => t.id !== editId);
+  // Repeat dates are distinct, so only existing records can conflict.
   for (const candidate of created) {
-    const conflict = detectConflict(candidate, [...withoutEdited, ...created.filter(t => t.id !== candidate.id)]);
+    const conflict = detectConflict(candidate, tasks, editId);
     if (conflict) return { created: [], error: `${candidate.due} 的 ${candidate.start}–${candidate.end} 与「${conflict.title}」冲突。` };
   }
   return { created, error: '' };
@@ -140,7 +149,7 @@ export function suggestRecovery(tasks, today = localDay(), { dailyBudget = 360, 
       skipped.push({...task,reason:'预计时长无效'});continue;
     }
     const day = days.find(date => usage.get(date)+duration <= dailyBudget);
-    if (!day) {skipped.push({...task,reason:'未来 7 天容量不足'});continue;}
+    if (!day) {skipped.push({...task,reason:`未来 ${horizon} 天容量不足`});continue;}
     usage.set(day,usage.get(day)+duration);
     assignments.push({id:task.id,title:task.title,subject:task.subject,from:task.due,due:day,minutes:duration});
   }

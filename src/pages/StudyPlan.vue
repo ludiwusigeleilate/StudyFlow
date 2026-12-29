@@ -1,26 +1,33 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
 import TaskRows from '../components/TaskRows.vue';
-import { localDay, shiftDay, suggestSchedule, suggestRecovery, SUBJECTS } from '../lib/planner.mjs';
+import { localDay, isDay, shiftDay, suggestSchedule, suggestRecovery, SUBJECTS } from '../lib/planner.mjs';
 
 const props = defineProps({ state: { type: Object, required: true } });
 const emit = defineEmits(['create', 'mode', 'date', 'filter', 'toggle', 'edit', 'delete', 'focus', 'apply-schedule', 'apply-recovery']);
 const previewOpen = ref(false);
 const recoveryOpen = ref(false);
-const day = computed(() => props.state.selectedDate || localDay());
+const day = computed(() => isDay(props.state.selectedDate) ? props.state.selectedDate : localDay());
+function offsetDate(delta) {
+  try { return shiftDay(day.value, delta); }
+  catch { return null; }
+}
 const dayTasks = computed(() => props.state.tasks.filter(t => t.due === day.value));
 const visibleTasks = computed(() => dayTasks.value.filter(t => props.state.filter === '全部' || t.subject === props.state.filter));
 const sortedTasks = computed(() => [...visibleTasks.value].sort((a, b) => (a.start || '99:99').localeCompare(b.start || '99:99')));
+const timelineLimit = ref(50);
+const timeline = computed(() => dayTasks.value.filter(t => t.start && t.end).sort((a, b) => a.start.localeCompare(b.start)));
+watch(day, () => { timelineLimit.value = 50; });
 const done = computed(() => dayTasks.value.filter(t => t.done).length);
 const progress = computed(() => dayTasks.value.length ? Math.round(100 * done.value / dayTasks.value.length) : 0);
 const week = computed(() => {
   const dayOfWeek = (new Date(`${day.value}T12:00:00Z`).getUTCDay() + 6) % 7;
-  return Array.from({ length: 7 }, (_, i) => shiftDay(day.value, i - dayOfWeek));
+  return Array.from({ length: 7 }, (_, i) => offsetDate(i - dayOfWeek));
 });
 const draftSchedule = computed(() => suggestSchedule(props.state.tasks, day.value));
 const recovery = computed(() => suggestRecovery(props.state.tasks, localDay()));
 watch(() => [props.state.selectedDate, props.state.mode, props.state.tasks], () => { previewOpen.value = false; recoveryOpen.value = false; });
-function chooseDate(date) { previewOpen.value = false; emit('date', date); }
+function chooseDate(date) { if (isDay(date)) { previewOpen.value = false; emit('date', date); } }
 function apply() { emit('apply-schedule', draftSchedule.value.assignments); previewOpen.value = false; }
 function applyRecovery() { emit('apply-recovery', recovery.value.assignments); recoveryOpen.value = false; }
 </script>
@@ -42,9 +49,9 @@ function applyRecovery() { emit('apply-recovery', recovery.value.assignments); r
         <button type="button" :class="{ active: state.mode === 'fixed' }" @click="emit('mode', 'fixed')">固定时间安排</button>
       </div>
       <div class="plan-week-controls">
-        <button type="button" class="tiny-action" aria-label="上一周" @click="chooseDate(shiftDay(day, -7))">‹</button>
-        <input :value="day" type="date" aria-label="选择日期" @change="chooseDate($event.target.value)" />
-        <button type="button" class="tiny-action" aria-label="下一周" @click="chooseDate(shiftDay(day, 7))">›</button>
+        <button type="button" class="tiny-action" aria-label="上一周" :disabled="!offsetDate(-7)" @click="chooseDate(offsetDate(-7))">‹</button>
+        <input :value="day" type="date" aria-label="选择日期" min="0001-01-01" max="9999-12-31" @change="isDay($event.target.value) ? chooseDate($event.target.value) : $event.target.value = day" />
+        <button type="button" class="tiny-action" aria-label="下一周" :disabled="!offsetDate(7)" @click="chooseDate(offsetDate(7))">›</button>
         <button type="button" class="tiny-action today-btn" @click="chooseDate(localDay())">今天</button>
       </div>
     </div>
@@ -52,14 +59,17 @@ function applyRecovery() { emit('apply-recovery', recovery.value.assignments); r
     <div class="date-strip">
       <button
         v-for="(date, index) in week"
-        :key="date"
+        :key="date || index"
+        :disabled="!date"
+        :aria-pressed="date === day"
+        :aria-label="date || '超出日期范围'"
         type="button"
         class="date-cell"
         :class="{ selected: date === day, today: date === localDay() }"
         @click="chooseDate(date)"
       >
         <span>周{{ ['一', '二', '三', '四', '五', '六', '日'][index] }}</span>
-        <strong>{{ Number(date.slice(-2)) }}</strong>
+        <strong>{{ date ? Number(date.slice(-2)) : '—' }}</strong>
         <i v-if="state.tasks.some(t => t.due === date)"></i>
       </button>
     </div>
@@ -86,8 +96,9 @@ function applyRecovery() { emit('apply-recovery', recovery.value.assignments); r
             >{{ subject }}</button>
           </div>
           <TaskRows
+            :key="day + state.filter"
             :tasks="sortedTasks"
-            empty-text="这一天还没有任务，点右上角「新建学习任务」开始安排。"
+            :empty-text="dayTasks.length ? '该科目当天没有任务，切换到「全部」查看其他科目。' : '这一天还没有任务，点「新建学习任务」开始安排。'"
             @toggle="id => emit('toggle', id)"
             @edit="task => emit('edit', task)"
             @delete="task => emit('delete', task)"
@@ -100,15 +111,18 @@ function applyRecovery() { emit('apply-recovery', recovery.value.assignments); r
             <div class="ph-title"><i class="num">02</i><h3>当日时间轴</h3></div>
             <span class="ph-meta">仅显示已设置时段的任务</span>
           </div>
-          <div v-if="!dayTasks.some(t => t.start && t.end)" class="empty-state">还没有固定时段，创建任务或试试智能排期。</div>
+          <div v-if="!timeline.length" class="empty-state">还没有固定时段，创建任务或试试智能排期。</div>
           <div
-            v-for="task in [...dayTasks].filter(t => t.start && t.end).sort((a, b) => a.start.localeCompare(b.start))"
+            v-for="task in timeline.slice(0, timelineLimit)"
             :key="task.id"
             class="timeline-entry"
           >
             <span>{{ task.start }}<br />{{ task.end }}</span>
             <div><strong>{{ task.title }}</strong><small>{{ task.subject }} · {{ task.minutes }} 分钟</small></div>
           </div>
+          <button v-if="timeline.length > timelineLimit" type="button" class="sf-button secondary block-btn" @click="timelineLimit += 50">
+            加载更多时段（已显示 {{ timelineLimit }} / {{ timeline.length }}）
+          </button>
         </section>
       </div>
 
@@ -127,7 +141,8 @@ function applyRecovery() { emit('apply-recovery', recovery.value.assignments); r
             {{ previewOpen ? '收起排期预览' : '预览当日排期' }}
           </button>
           <p v-if="!draftSchedule.assignments.length" class="setting-hint">
-            {{ dayTasks.length ? '所选日期没有待排期任务。' : '请先添加学习任务。' }}
+            <template v-if="draftSchedule.unscheduled.length">有 {{ draftSchedule.unscheduled.length }} 项任务放不进可用时段，请缩短时长或手动安排。</template>
+            <template v-else>{{ dayTasks.length ? '所选日期没有待排期任务。' : '请先添加学习任务。' }}</template>
           </p>
           <div v-if="previewOpen" class="schedule-preview">
             <h4>拟安排的时间（尚未保存）</h4>

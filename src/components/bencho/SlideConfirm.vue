@@ -15,7 +15,7 @@ const progress = ref(0);
 const dragging = ref(false);
 const done = ref(false);
 let startX = 0;
-let startProgress = 0;
+let pointerId = null;
 let resetTimer = null;
 
 function triggerConfirm() {
@@ -35,29 +35,32 @@ function maxTravel() {
 }
 
 function onPointerDown(event) {
-  if (props.disabled || done.value || !event.target.closest('.sc-handle')) return;
+  if (props.disabled || done.value || dragging.value || event.button !== 0 ||
+      !event.isPrimary || !event.target.closest('.sc-handle')) return;
   dragging.value = true;
   startX = event.clientX;
-  startProgress = progress.value;
+  pointerId = event.pointerId;
   root.value?.setPointerCapture?.(event.pointerId);
 }
 
 function onPointerMove(event) {
-  if (!dragging.value) return;
-  const next = startProgress + (event.clientX - startX) / maxTravel();
+  if (!dragging.value || pointerId !== event.pointerId) return;
+  const next = (event.clientX - startX) / maxTravel();
   progress.value = Math.min(1, Math.max(0, next));
 }
 
 function release(event) {
-  if (!dragging.value) return;
+  if (!dragging.value || pointerId !== event.pointerId) return;
+  if (event.type === 'pointerup') onPointerMove(event);
   dragging.value = false;
+  pointerId = null;
   try { root.value?.releasePointerCapture?.(event.pointerId); } catch { /* 指针已释放时忽略 */ }
-  if (progress.value >= 0.78) triggerConfirm();
+  if (event.type === 'pointerup' && progress.value >= 0.78) triggerConfirm();
   else progress.value = 0;
 }
 
 function onHandleKeydown(event) {
-  if (props.disabled || done.value) return;
+  if (props.disabled || done.value || dragging.value || event.repeat) return;
   if (['ArrowRight', 'End', 'Enter', ' '].includes(event.key)) {
     event.preventDefault();
     triggerConfirm();
@@ -85,6 +88,7 @@ onBeforeUnmount(() => clearTimeout(resetTimer));
     @pointermove="onPointerMove"
     @pointerup="release"
     @pointercancel="release"
+    @lostpointercapture="release"
   >
     <span class="sc-text">{{ done ? doneLabel : label }}</span>
     <span class="sc-fill" aria-hidden="true"></span>
@@ -94,7 +98,9 @@ onBeforeUnmount(() => clearTimeout(resetTimer));
       :aria-label="done ? doneLabel : label"
       :aria-disabled="disabled || done"
       :disabled="disabled || done"
+      aria-keyshortcuts="ArrowRight Enter Space"
       @keydown="onHandleKeydown"
+      @click="$event.detail === 0 && triggerConfirm()"
     >{{ done ? '✓' : '→' }}</button>
   </div>
 </template>

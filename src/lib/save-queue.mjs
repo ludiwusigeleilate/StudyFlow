@@ -23,8 +23,6 @@ export function createSaveQueue(write, onError) {
       failed = true;
       pending = null;
       onError(error);
-    } finally {
-      running = null;
     }
   }
 
@@ -32,7 +30,13 @@ export function createSaveQueue(write, onError) {
     enqueue(snapshot) {
       if (failed) return;
       pending = copyStudySnapshot(snapshot);
-      if (!running) running = drain();
+      if (!running) {
+        // Also clear the marker when the IPC bridge throws before returning a Promise.
+        running = drain().finally(() => {
+          running = null;
+          if (pending && !failed) this.enqueue(pending);
+        });
+      }
     },
     async flush() {
       while (running) await running;

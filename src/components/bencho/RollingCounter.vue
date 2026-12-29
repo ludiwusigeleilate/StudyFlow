@@ -60,6 +60,7 @@ function paint(roll, value, animate = true) {
 
   if (animate) {
     requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (roll._roll.text !== text) return;
       let index = 0;
       for (const ch of text) {
         if (/\d/.test(ch)) {

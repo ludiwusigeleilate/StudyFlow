@@ -5,4 +5,5 @@ assert.match(offlineAdvice(state,'2026-10-12'),/408 网络/);
 assert.match(offlineAdvice(state,'2026-10-12'),/到期错题/);
 assert.match(todaySummary(state,'2026-10-12'),/25 分钟/);
 assert.match(todaySummary(state,'2026-10-12'),/408 网络/);
+assert.match(offlineAdvice({notes:[{type:'mistake', reviewed:false}]}), /1 道到期错题/);
 console.log('PASS ASSISTANT: local private summary and actionable offline advice');

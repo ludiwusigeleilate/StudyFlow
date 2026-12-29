@@ -330,6 +330,7 @@ button:disabled { opacity: .55; cursor: not-allowed; }
 
 /* ── 弹窗 ─────────────────────────────────────────────── */
 .modal-overlay {
+  grid-template-columns: minmax(0, 1fr);
   position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 24px;
   background: rgba(16, 18, 17, .55); backdrop-filter: blur(3px);
   animation: overlay-in .18s ease both;
@@ -341,6 +342,10 @@ button:disabled { opacity: .55; cursor: not-allowed; }
   background: var(--surface); color: var(--ink); box-shadow: 0 30px 80px -30px rgba(0, 0, 0, .55);
   animation: dialog-in .24s cubic-bezier(.22, 1, .36, 1) both;
 }
+.edit-dialog, .confirm-dialog { overscroll-behavior: contain; min-width: 0; }
+.confirm-dialog p, .form-error, .knowledge-tags span, .timeline-entry > div,
+.ai-offline-advice, .native-toast, .fs-top, .knowledge-type { overflow-wrap: anywhere; min-width: 0; }
+.knowledge-tags span, .fs-task { max-width: 100%; }
 .note-edit-dialog { width: min(580px, 100%); }
 @keyframes dialog-in { from { opacity: 0; transform: translateY(8px) scale(.985); } }
 .dialog-title { display: flex; align-items: flex-start; justify-content: space-between; gap: 15px; }
@@ -385,7 +390,7 @@ button:disabled { opacity: .55; cursor: not-allowed; }
 .rd-strip > span { display: block; height: 1em; line-height: 1em; }
 .rd-mark { display: inline-block; height: 1em; line-height: 1em; }
 .rd-mark.dot { width: .26em; text-align: center; }
-.rd-mark.sep { width: .34em; text-align: center; opacity: .55; }
+.rd-mark.sep { width: auto; text-align: center; opacity: .55; }
 
 /* ── 清单勾选（Bencho Checklist 移植）─────────────────── */
 .task-rows { display: flex; flex-direction: column; }
@@ -523,7 +528,8 @@ button:disabled { opacity: .55; cursor: not-allowed; }
 }
 .seek.open input { opacity: 1; }
 .seek input::placeholder { color: var(--faint); }
-.seek input::-webkit-search-cancel-button { display: none; }
+.seek:focus-within { outline: 2px solid var(--red); outline-offset: 3px; }
+.seek input::-webkit-search-cancel-button { cursor: pointer; }
 
 /* ── 浮标输入框（Bencho Label input 移植）─────────────── */
 .lbi { position: relative; display: block; width: 280px; max-width: 100%; }
@@ -1182,7 +1188,7 @@ button:disabled { opacity: .55; cursor: not-allowed; }
   .otp { gap: 6px; }
   .otp input { width: 38px; height: 46px; }
   .modal-overlay { padding: 14px; align-items: end; }
-  .edit-dialog, .confirm-dialog { width: 100%; max-height: calc(100vh - 28px); padding: 20px 18px; border-radius: 16px; }
+  .edit-dialog, .confirm-dialog { width: 100%; max-height: calc(100dvh - 28px); padding: 20px 18px; border-radius: 16px; }
 }
 @media (max-width: 560px) {
   .note-metrics { grid-template-columns: minmax(0, 1fr); }
@@ -1190,12 +1196,38 @@ button:disabled { opacity: .55; cursor: not-allowed; }
   .note-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .note-metrics .metric-card strong { font-size: 24px; }
   .subject-select { max-width: 96px; }
-  .seek.open { position: absolute; right: 0; top: 0; z-index: 4; width: min(300px, calc(100vw - 48px)); }
+  .ph-title h3 { white-space: normal; }
+  .notes-search { width: 100%; }
+  .seek.open { flex: 1; width: auto; min-width: 0; }
+  .seek input { font-size: 16px; }
+  .plan-mode-tabs button, .note-tabs button { padding-inline: 9px; }
+  .note-metrics .metric-card { padding-inline: 9px; }
+  .otp input { min-width: 0; flex: 1 1 0; max-width: 42px; }
+  .stats-year-chart { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); height: 310px; row-gap: 18px; }
+  .fs-timer { font-size: min(20vw, 92px); }
+  .edit-dialog .dialog-actions {
+    position: sticky; bottom: -20px; z-index: 2; background: var(--surface);
+    padding: 12px 0 max(12px, env(safe-area-inset-bottom)); border-top: 1px solid var(--line);
+  }
+  .edit-dialog { scroll-padding-bottom: 88px; }
+  .edit-dialog .dialog-actions .sf-button { min-height: 44px; }
+  .preview-row { flex-wrap: wrap; }
+  .subject-filters { flex-wrap: wrap; }
   .stats-subject-row { grid-template-columns: minmax(92px, auto) minmax(0, 1fr) auto; gap: 8px; }
   .year-month-grid { grid-template-columns: minmax(0, 1fr); }
   .settings-actions .sf-button { flex: 1 1 auto; }
   .account-links { gap: 8px 14px; }
   .desktop-topbar .status-badge { display: none; }
+}
+@media (hover: none), (pointer: coarse) {
+  .ck-actions { opacity: 1; }
+  .ck-actions .icon-btn { width: 36px; height: 36px; }
+  .cl-row { flex-wrap: wrap; gap: 8px; }
+  .ck-main { flex-basis: 55%; }
+  .ck-actions { margin-left: auto; }
+}
+.bar-slot:focus-visible, .stats-native-col:focus-visible, .sc-handle:focus-visible {
+  outline: 2px solid var(--red); outline-offset: 2px;
 }
 @media (prefers-reduced-motion: reduce) {
   .app-shell *, .app-shell *::before, .app-shell *::after {

@@ -33,7 +33,13 @@ function focusCell(index) {
 }
 
 function onInput(index, event) {
-  const digit = event.target.value.replace(/\D/g, '').slice(-1);
+  const digits = event.target.value.replace(/\D/g, '');
+  if (digits.length > 1) {
+    fillDigits(index, digits);
+    event.target.value = cells.value[index];
+    return;
+  }
+  const digit = digits;
   event.target.value = digit;
   cells.value[index] = digit;
   emitValue();
@@ -61,7 +67,12 @@ function onKeydown(index, event) {
 
 function onPaste(index, event) {
   event.preventDefault();
-  const digits = (event.clipboardData?.getData('text') || '').replace(/\D/g, '').slice(0, props.length - index).split('');
+  fillDigits(index, (event.clipboardData?.getData('text') || '').replace(/\D/g, ''));
+}
+
+function fillDigits(index, value) {
+  if (value.length === props.length) index = 0;
+  const digits = value.slice(0, props.length - index).split('');
   if (!digits.length) return;
   digits.forEach((digit, offset) => { cells.value[index + offset] = digit; });
   emitValue();
@@ -71,9 +82,9 @@ function onPaste(index, event) {
 
 watch(() => props.modelValue, value => {
   const next = String(value || '').replace(/\D/g, '').slice(0, props.length);
-  if (next === cells.value.join('')) return;
+  if (next && next === cells.value.join('')) return;
   cells.value = Array.from({ length: props.length }, (_, index) => next[index] || '');
-});
+}, { immediate: true });
 
 watch(() => props.length, length => {
   cells.value = Array.from({ length }, (_, index) => cells.value[index] || '');
@@ -91,8 +102,8 @@ watch(() => props.length, length => {
       type="text"
       inputmode="numeric"
       pattern="[0-9]*"
-      maxlength="1"
-      autocomplete="off"
+      :maxlength="index === 0 ? length : 1"
+      :autocomplete="index === 0 ? autocomplete : 'off'"
       :disabled="disabled"
       :aria-label="`${ariaLabel}第 ${index + 1} 位`"
       @input="onInput(index, $event)"

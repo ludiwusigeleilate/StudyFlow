@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { SUBJECTS, localDay } from '../lib/planner.mjs';
 import { noteIsDue, queryNotes } from '../lib/notes.mjs';
 import { SUBJECT_COLORS } from '../lib/palette.mjs';
@@ -14,6 +14,8 @@ const currentSubject = ref('全部');
 const search = ref('');
 const dueOnly = ref(false);
 const today = localDay();
+const limit = ref(50);
+watch([currentType, currentSubject, search, dueOnly], () => { limit.value = 50; });
 const visible = computed(() => queryNotes(props.state.notes, { type: currentType.value, subject: currentSubject.value, query: search.value, dueOnly: dueOnly.value, day: today }));
 const dueCount = computed(() => props.state.notes.filter(n => noteIsDue(n, today)).length);
 const reviewed = computed(() => props.state.notes.filter(n => n.reviewed).length);
@@ -61,7 +63,7 @@ const typeTabs = [{ id: 'all', label: '全部' }, { id: 'mistake', label: '错�
 
       <div v-if="!visible.length" class="empty-state">没有符合条件的记录，试试切换筛选条件或新建一条。</div>
       <div v-else class="notes-cards">
-        <article v-for="note in visible" :key="note.id" class="knowledge-card">
+        <article v-for="note in visible.slice(0, limit)" :key="note.id" class="knowledge-card">
           <div class="knowledge-top">
             <span class="knowledge-type" :class="note.type"><i :style="{ background: SUBJECT_COLORS[note.subject] || 'var(--muted)' }"></i>{{ note.type === 'mistake' ? '错题' : '笔记' }} · {{ note.subject }}</span>
             <span v-if="noteIsDue(note, today)" class="knowledge-due">待复习</span>
@@ -84,6 +86,9 @@ const typeTabs = [{ id: 'all', label: '全部' }, { id: 'mistake', label: '错�
           </div>
         </article>
       </div>
+      <button v-if="visible.length > limit" type="button" class="sf-button secondary block-btn" @click="limit += 50">
+        加载更多记录（已显示 {{ limit }} / {{ visible.length }}）
+      </button>
     </section>
   </div>
 </template>

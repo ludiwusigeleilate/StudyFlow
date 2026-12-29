@@ -42,7 +42,7 @@ const renderCols = computed(() => {
   });
 });
 
-function ariaLabel(col) {
+function columnLabel(col) {
   const parts = col.values.filter(item => Number(item.minutes) > 0).map(item => `${item.name} ${item.minutes} 分钟`);
   return `${col.title}，共 ${col.total} 分钟${parts.length ? `：${parts.join('，')}` : ''}`;
 }
@@ -83,11 +83,12 @@ watch(() => props.columns, hideTip, { deep: true });
         :class="{ today: col.today, hot: tip.visible && tip.key === col.key }"
         tabindex="0"
         role="img"
-        :aria-label="ariaLabel(col)"
+        :aria-label="columnLabel(col)"
         @pointerenter="showTip(col, $event)"
         @pointerleave="hideTip"
         @focus="showTip(col, $event)"
         @blur="hideTip"
+        @keydown.esc="hideTip"
       >
         <span v-if="showTotals" class="bar-value">{{ col.total }}</span>
         <div class="bar-stack">

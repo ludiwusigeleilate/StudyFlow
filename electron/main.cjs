@@ -220,7 +220,7 @@ else {
 
     ipcMain.handle('studyflow:data:load', async event => {
       if (event.sender !== mainWindow?.webContents) return { ok:false, error:'不允许的数据读取来源' };
-      try { await cloudInitPromise;return { ok:true, data:workspaces.loadState() }; }
+      try { await cloudInitPromise;return { ok:true, data:workspaces.loadState(), workspaceKind:workspaces.status().kind }; }
       catch (error) { return { ok:false, error:error.message }; }
     });
     ipcMain.handle('studyflow:data:save', (event, snapshot) => {

@@ -301,15 +301,30 @@
     const seedSessions=[...([70,110,95,150,125,85].map((minutes,i)=>({id:200+i,taskId:null,subject:subjects[i%4],date:offsetDay(i-6),minutes}))),{id:206,taskId:1,subject:'数学',date:todayIso,minutes:100},{id:207,taskId:2,subject:'英语',date:todayIso,minutes:25},{id:208,taskId:3,subject:'408',date:todayIso,minutes:55}];
     const KEY='studyflow-demo-v2';
     const defaultSettings={reminderTime:'10:00',reminderEnabled:true,autoStart:false,threshold:15};
-    function load(){
+    // Desktop workspaces share one origin. Never mirror account records in Web Storage.
+    const desktopFrame=typeof location!=='undefined'&&location.search==='?desktop';
+    const embeddedFrame=desktopFrame||(typeof location!=='undefined'&&location.search==='?embedded');
+    let readFailed=false;
+    function load(readStorage=true){
       let raw=null;
-      try{raw=JSON.parse(localStorage.getItem(KEY)||'null');if(!raw)raw=JSON.parse(localStorage.getItem('studyflow-demo-v1')||'null');}catch(e){}
+      if(readStorage)try{
+        raw=JSON.parse(localStorage.getItem(KEY)||'null') ?? JSON.parse(localStorage.getItem('studyflow-demo-v1')||'null');
+        if(raw!==null&&(typeof raw!=='object'||Array.isArray(raw)||
+          ['tasks','notes','sessions','checkins'].some(key=>key in raw&&!Array.isArray(raw[key]))))readFailed=true;
+      }catch(e){readFailed=true;}
       return{tasks:Array.isArray(raw?.tasks)?raw.tasks:[],notes:Array.isArray(raw?.notes)?raw.notes:[],sessions:Array.isArray(raw?.sessions)?raw.sessions:[],checkins:Array.isArray(raw?.checkins)?raw.checkins:[],settings:{...defaultSettings,...(raw?.settings||{})},theme:raw?.theme||'light',page:raw?.page||'home',mode:raw?.mode||'flex',filter:raw?.filter||'全部',selectedDate:raw?.selectedDate||todayIso,examDate:raw?.examDate||'',calendarMonth:raw?.calendarMonth||todayIso.slice(0,7),calendarDate:raw?.calendarDate||todayIso,noteType:raw?.noteType||'all',noteQuery:raw?.noteQuery||'',advice:raw?.advice||'',statsRange:raw?.statsRange||'week',focusDraft:raw?.focusDraft&&typeof raw.focusDraft==='object'?raw.focusDraft:null,profile:raw?.profile&&typeof raw.profile==='object'?raw.profile:{nickname:'考研同学',examYear:2028},cloudConfig:raw?.cloudConfig||null};
     }
-    let state=load();
+    let state=load(!desktopFrame);
     let desktopReady=false;
     let hostReady=false;
-    const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(state));}catch(e){}syncDesktopState();};
+    const save=()=>{
+      if(readFailed&&!desktopReady)return;
+      if(!desktopFrame&&!desktopReady){
+        try{localStorage.setItem(KEY,JSON.stringify(state));}
+        catch(e){if(hostReady)sendDesktopMessage('studyflow:storage-error');}
+      }
+      syncDesktopState();
+    };
     const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     const prettyDate=d=>new Date(d+'T12:00:00').toLocaleDateString('zh-CN',{month:'long',day:'numeric'});
     const minutesText=n=>`${Math.floor(n/60)}小时${pad(n%60)}分`;
@@ -382,7 +397,13 @@
     function sendDesktopMessage(type,payload){if(typeof window==='undefined'||window.parent===window)return;window.parent.postMessage({type,payload},'*');}
     function syncDesktopReminder(){if(!desktopReady)return;sendDesktopMessage('studyflow:reminder-state',{enabled:!!state.settings.reminderEnabled,time:state.settings.reminderTime,autoStart:!!state.settings.autoStart,taskTitles:getDayTasks(todayIso).filter(t=>!t.done).map(t=>t.title),taskSchedule:state.tasks.filter(t=>!t.done).map(t=>({due:t.due,title:t.title}))});}
     function syncDesktopState(){if(hostReady)sendDesktopMessage('studyflow:state-update',{state});}
-    function render(){renderChrome();document.getElementById('view').innerHTML=(pages[state.page]||dashboard)();save();syncDesktopReminder();}
+    function render(){
+      // Vue renders all native pages. Building a second, hidden list doubles the work.
+      if(!hostReady||(!Object.hasOwn(pages,state.page)&&state.page!=='account')){
+        renderChrome();document.getElementById('view').innerHTML=(pages[state.page]||dashboard)();
+      }
+      save();syncDesktopReminder();
+    }
     let toastTimeout;
     function toast(message){let node=document.getElementById('toast-root');node.innerHTML=`<div class="toast">${esc(message)}</div>`;clearTimeout(toastTimeout);toastTimeout=setTimeout(()=>node.innerHTML='',2600);}
     function closeModal(){document.getElementById('modal-root').innerHTML='';if(focusInterval){clearInterval(focusInterval);focusInterval=null;}focusState=null;}
@@ -523,12 +544,25 @@
       }
       if(e.data?.type!=='studyflow:data-ready')return;
       const incoming=e.data.payload;
-      if(incoming?.desktop&&incoming.state){
+      if(!incoming?.desktop&&readFailed){sendDesktopMessage('studyflow:load-error');return;}
+      if(incoming?.desktop){
         const loaded=incoming.state;
-        if(Array.isArray(loaded.tasks)&&Array.isArray(loaded.notes)&&Array.isArray(loaded.sessions)&&Array.isArray(loaded.checkins)){
-          state={...load(),...loaded,settings:{...defaultSettings,...(loaded.settings||{})}};
-          if(!state.tasks.some(t=>t.id===inlineFocus.taskId))inlineFocus.taskId=state.tasks[0]?.id||null;
+        state=load(false);
+        if(loaded!=null){
+          if(![loaded.tasks,loaded.notes,loaded.sessions,loaded.checkins].every(Array.isArray)){
+            sendDesktopMessage('studyflow:load-error');return;
+          }
+          state={...state,...loaded,settings:{...defaultSettings,...(loaded.settings||{})}};
+        }else if(incoming.workspaceKind==='guest'){
+          // An older installation may have cached an account here. Never import silently.
+          const legacy=load();
+          if(readFailed){sendDesktopMessage('studyflow:load-error');return;}
+          if([legacy.tasks,legacy.notes,legacy.sessions,legacy.checkins].some(rows=>rows.length)
+            &&confirm('检测到旧版缓存，可能来自其他账号。确认这些学习记录属于你并导入空白访客区吗？取消会保留原缓存。')){
+            state={...legacy,cloudConfig:null};
+          }
         }
+        if(!state.tasks.some(t=>t.id===inlineFocus.taskId))inlineFocus.taskId=state.tasks[0]?.id||null;
       }
       desktopReady=!!incoming?.desktop;
       hostReady=true;
@@ -536,7 +570,7 @@
       render();
       sendDesktopMessage('studyflow:hydrated');
     });
-    render();
+    if(!embeddedFrame)render();
   </script>
 </body>
 </html>

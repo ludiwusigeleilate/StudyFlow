@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import TodayOverview from './pages/TodayOverview.vue';
 import StudyPlan from './pages/StudyPlan.vue';
 import FocusTimer from './pages/FocusTimer.vue';
@@ -35,6 +35,12 @@ const noteDeleteCandidate = ref(null);
 const confirmDiscard = ref(false);
 const toastText = ref('');
 const timerNow = ref(Date.now());
+const breakEndsAt = ref(0);
+function beginBreak(minutes) {
+  if (![5, 15].includes(minutes) || focusDraft.value.status === 'running') return;
+  timerNow.value = Date.now();
+  breakEndsAt.value = timerNow.value + minutes * 60_000;
+}
 const backupFileInput=ref(null);
 const externalBusy=ref(false);
 const cloudInfo=ref({configured:false,user:null,managed:false,canRemember:false});
@@ -90,7 +96,7 @@ async function loadDesktopData() {
     const bridge = window.studyflowDesktop;
     const result = bridge?.loadData ? await bridge.loadData() : { ok: true, data: null };
     if (!result?.ok) throw new Error(result?.error || '无法读取学习数据');
-    sendLegacy('studyflow:data-ready', { desktop: !!bridge, state: result.data });
+    sendLegacy('studyflow:data-ready', { desktop: !!bridge, state: result.data, workspaceKind: result.workspaceKind });
   } catch (error) {
     dataError.value = `数据库加载失败，为保护现有数据已暂停：${error.message}`;
     initializing.value = false;
@@ -102,14 +108,20 @@ async function onLegacyMessage(event) {
   const msg = event.data;
   if (!msg || typeof msg !== 'object') return;
   try {
-    if (msg.type === 'studyflow:reminder-state') {
+    if (msg.type === 'studyflow:load-error') {
+      dataError.value = '读取学习记录失败，已停止写入，请检查原始数据和备份。';
+      initializing.value = false;
+    } else if (msg.type === 'studyflow:storage-error' && !windowStudyflowIsDesktop) {
+      dataError.value = '浏览器存储不可用或空间不足，请先导出当前学习记录。';
+      toastText.value = '';
+    } else if (msg.type === 'studyflow:reminder-state') {
       await window.studyflowDesktop?.updateReminder(msg.payload);
     } else if (msg.type === 'studyflow:preview-reminder') {
       await window.studyflowDesktop?.previewReminder();
     } else if (msg.type === 'studyflow:state-update') {
       const snapshot = msg.payload?.state;
       if (!snapshot || !Array.isArray(snapshot.tasks) || !Array.isArray(snapshot.notes) || !Array.isArray(snapshot.sessions) || !Array.isArray(snapshot.checkins)) return;
-      // Vue owns all eight visible pages. Ignore iframe echoes of Vue edits to
+      // Vue owns all nine visible pages. Ignore iframe echoes of Vue edits to
       // prevent stale asynchronous postMessage replies from reverting new data.
       if (!state.value || !isNativePage.value) {
         state.value = copyStudySnapshot(snapshot);
@@ -117,6 +129,11 @@ async function onLegacyMessage(event) {
       }
     } else if (msg.type === 'studyflow:hydrated') {
       initializing.value = false;
+      // Pause recovered sessions before awaiting any optional network or desktop service.
+      if (state.value?.focusDraft?.status === 'running') {
+        commit({ focusDraft: restoreFocus(state.value.focusDraft, state.value.tasks) });
+        notify('已恢复上次专注进度，计时安全暂停');
+      }
       const configuration=state.value?.cloudConfig;
       if(window.studyflowDesktop?.cloudStatus){
         cloudInfo.value=await window.studyflowDesktop.cloudStatus();
@@ -127,10 +144,6 @@ async function onLegacyMessage(event) {
         await refreshLocalBackups();
         await refreshUpdateStatus();
         if(cloudInfo.value?.user) scheduleCloudSync(2000);
-      }
-      if (state.value?.focusDraft?.status === 'running') {
-        commit({ focusDraft: restoreFocus(state.value.focusDraft, state.value.tasks) });
-        notify('已恢复上次专注进度，计时安全暂停');
       }
     }
   } catch (error) {
@@ -151,7 +164,9 @@ function commit(updates) {
 function retryDatabaseSave() {
   if (!state.value) return;
   dataError.value = '';
-  saveQueue.retry(state.value);
+  if (!windowStudyflowIsDesktop) {
+    sendLegacy('studyflow:replace-state', { state: state.value });
+  } else saveQueue.retry(state.value);
   notify('正在重新尝试保存…');
 }
 
@@ -167,20 +182,25 @@ function openEdit(task) { editorError.value = '';editingTask.value = task;editor
 
 function saveTask({ fields, repeat, count, editId }) {
   if (!state.value) return;
+  const filter = state.value.filter === fields.subject ? fields.subject : '全部';
   if (editId !== null) {
+    if (!state.value.tasks.some(task => task.id === editId)) {
+      editorError.value = '任务已被移除，请关闭后重新检查计划。';
+      return;
+    }
     const error = validateTaskFields(fields);
     if (error) { editorError.value = error;return; }
     const conflict = detectConflict(fields, state.value.tasks, editId);
     if (conflict) { editorError.value = `该时段与「${conflict.title}」冲突，请更换时间。`;return; }
     const tasks = state.value.tasks.map(t => t.id === editId ? { ...t, ...fields, minutes: Number(fields.minutes), title: fields.title.trim() } : t);
-    commit({ tasks, selectedDate: fields.due });
+    commit({ tasks, selectedDate: fields.due, filter });
     notify('任务修改已保存');
   } else {
     let result;
     try { result = createTaskInstances(state.value.tasks, fields, repeat, count); }
     catch (error) { editorError.value = error.message;return; }
     if (result.error) { editorError.value = result.error;return; }
-    commit({ tasks: [...state.value.tasks, ...result.created], selectedDate: fields.due });
+    commit({ tasks: [...state.value.tasks, ...result.created], selectedDate: result.created[0].due, filter });
     notify(`已创建 ${result.created.length} 项学习任务`);
   }
   editorOpen.value = false;editingTask.value = null;editorError.value = '';
@@ -250,6 +270,7 @@ function changeFocusMode(mode) {
 function startFocusSession() {
   const now=Date.now();
   if (focusDraft.value.status === 'running' || !focusDraft.value.taskId) return;
+  breakEndsAt.value = 0;
   commit({focusDraft:startFocus(focusDraft.value,now)});
   lastTickAt=now;
   lastTickMonotonic=performance.now();
@@ -285,6 +306,11 @@ function discardFocusConfirmed() {
 }
 function tickFocus() {
   const now=Date.now();
+  if (breakEndsAt.value && now >= breakEndsAt.value) {
+    breakEndsAt.value = 0;
+    notify('休息结束，可以继续专注了');
+    window.studyflowDesktop?.focusNotify?.('break-done')?.catch?.(() => {});
+  }
   const monotonic=performance.now();
   const wallGap=now-lastTickAt;
   const monotonicGap=monotonic-lastTickMonotonic;
@@ -314,7 +340,9 @@ function toggleCheckin() {
 function applySchedule(assignments) {
   if (!state.value || !assignments.length) return;
   const latest = suggestSchedule(state.value.tasks, state.value.selectedDate);
-  const chosen = latest.assignments.filter(x => assignments.some(a => a.id === x.id && a.start === x.start && a.end === x.end));
+  const chosen = latest.assignments.filter(x => assignments.some(a =>
+    a.id === x.id && a.due === x.due && a.start === x.start && a.end === x.end));
+  if (chosen.length !== assignments.length) { notify('任务已变更，请重新预览排期'); return; }
   const byId = new Map(chosen.map(x => [x.id, x]));
   commit({ tasks: state.value.tasks.map(t => byId.has(t.id) ? { ...t, start: byId.get(t.id).start, end: byId.get(t.id).end } : t), mode: 'fixed' });
   notify(`已应用 ${chosen.length} 项智能排期`);
@@ -323,7 +351,7 @@ function applyRecovery(assignments){
   if(!state.value||!assignments?.length)return;
   const latest=suggestRecovery(state.value.tasks,localDay());
   const agreed=latest.assignments.filter(item=>assignments.some(a=>a.id===item.id&&a.from===item.from&&a.due===item.due));
-  if(!agreed.length){notify('任务已变更，请重新预览重排方案');return;}
+  if(agreed.length!==assignments.length){notify('任务已变更，请重新预览重排方案');return;}
   const destinations=new Map(agreed.map(item=>[item.id,item.due]));
   commit({tasks:state.value.tasks.map(task=>destinations.has(task.id)?{...task,due:destinations.get(task.id)}:task)});
   notify(`已重排 ${agreed.length} 项逾期任务`);
@@ -449,6 +477,7 @@ function scheduleCloudSync(delay=18_000){
 async function syncStudyData(resolutions){
   if(!state.value||initializing.value||dataError.value||externalBusy.value||syncBusy||!cloudInfo.value?.user)return;
   if(syncStatus.value.conflicts?.length&&!resolutions)return;
+  if (dialogOpen.value) { scheduleCloudSync(); return; }
   syncBusy=true;
   syncStatus.value={...syncStatus.value,state:'syncing',error:''};
   const revision=stateRevision;
@@ -464,7 +493,7 @@ async function syncStudyData(resolutions){
       }
       throw new Error(result?.error||'自动同步暂时不可用');
     }
-    if(revision!==stateRevision){
+    if(revision!==stateRevision || dialogOpen.value){
       // A study edit took place during the network operation. Do not replace
       // it with a stale roundtrip; the next sync will reconcile both changes.
       syncStatus.value={...syncStatus.value,state:'pending',conflicts:[],error:''};
@@ -474,7 +503,15 @@ async function syncStudyData(resolutions){
     if(result.changed){
       const check=await window.studyflowDesktop.workspaceCheckpoint('before-cloud-pull');
       if(!check?.ok)throw new Error(`同步前本地检查点失败：${check?.error||'未知原因'}`);
-      commit({...result.snapshot,cloudConfig:state.value.cloudConfig||null});
+      // A save can finish while the checkpoint dialog or disk write is pending.
+      if (revision !== stateRevision || dialogOpen.value || dataError.value) {
+        syncStatus.value = { ...syncStatus.value, state: 'pending', conflicts: [] };
+        scheduleCloudSync(1000);
+        return;
+      }
+      // The outgoing cloud snapshot deliberately clears the local timer and page.
+      commit({ ...result.snapshot, page: state.value.page, focusDraft: state.value.focusDraft,
+        cloudConfig: state.value.cloudConfig || null });
       await saveQueue.flush();
       if(dataError.value)throw new Error(dataError.value);
       await refreshLocalBackups();
@@ -514,6 +551,7 @@ async function cloudAction(method,input){
   try{
     const changesWorkspace=['cloudSignIn','cloudSignUp','cloudSignOut','cloudRestore','cloudDeleteAccount'].includes(method);
     if(changesWorkspace||method==='cloudPasswordReset'){
+      if (syncBusy) throw new Error('正在同步学习记录，请稍后再切换账号');
       await saveQueue.flush();
       if(dataError.value)throw new Error('请先处理本机 SQLite 保存失败问题，避免切换账号时丢失修改');
     }
@@ -568,7 +606,40 @@ async function pullCloud(){
     }
   }catch(e){notify(`云端下载失败：${e.message}`);}finally{externalBusy.value=false;}
 }
-function onKeydown(event) { if (event.key === 'Escape') { editorOpen.value = false;deleteCandidate.value = null;noteEditorOpen.value=false;noteDeleteCandidate.value=null;confirmDiscard.value=false; } }
+const dialogOpen = computed(() => !!(editorOpen.value || noteEditorOpen.value ||
+  deleteCandidate.value || noteDeleteCandidate.value || confirmDiscard.value));
+let opener = null;
+watch(dialogOpen, async open => {
+  if (open) opener = document.activeElement;
+  await nextTick();
+  if (open) {
+    const dialog = document.querySelector('.modal-overlay');
+    (dialog?.querySelector('[autofocus]') || dialog?.querySelector('button'))?.focus();
+  } else {
+    const target = opener?.isConnected ? opener : document.querySelector('.page-head button');
+    target?.focus({ preventScroll: true });
+    opener = null;
+  }
+});
+function onKeydown(event) {
+  if (!dialogOpen.value || event.isComposing || event.defaultPrevented) return;
+  if (event.key === 'Escape') {
+    editorOpen.value = false;
+    noteEditorOpen.value = false;
+    deleteCandidate.value = null;
+    noteDeleteCandidate.value = null;
+    confirmDiscard.value = false;
+  } else if (event.key === 'Tab') {
+    const controls = document.querySelectorAll(
+      '.modal-overlay :is(button,input,select,textarea,[tabindex]):not(:disabled,[tabindex="-1"])'
+    );
+    const first = controls[0], last = controls[controls.length - 1];
+    if (event.shiftKey ? document.activeElement === first : document.activeElement === last) {
+      event.preventDefault();
+      (event.shiftKey ? last : first)?.focus();
+    }
+  }
+}
 
 onMounted(() => { window.addEventListener('message', onLegacyMessage);window.addEventListener('keydown', onKeydown);lastTickMonotonic=performance.now();focusTicker=setInterval(tickFocus,1000);syncTimer=setInterval(()=>syncStudyData(),120_000);updateTimer=setInterval(refreshUpdateStatus,30_000); });
 onBeforeUnmount(() => { window.removeEventListener('message', onLegacyMessage);window.removeEventListener('keydown', onKeydown);clearInterval(focusTicker);clearInterval(syncTimer);clearInterval(updateTimer);clearTimeout(syncDebounce);clearTimeout(toastTimer); });
@@ -580,7 +651,7 @@ onBeforeUnmount(() => { window.removeEventListener('message', onLegacyMessage);w
       <div class="desktop-title"><span class="title-logo"></span><strong>StudyFlow</strong><span>/ 考研学习工作台</span></div>
       <div class="desktop-title-right"><span>Windows · v1.5 RC</span><span class="version-badge">开发验收版</span></div>
     </div>
-    <div class="desktop-layout">
+    <div class="desktop-layout" :inert="dialogOpen">
       <aside class="desktop-sidebar">
         <div class="brand-row"><span class="brand-square">学</span><strong>StudyFlow</strong></div>
         <nav class="desktop-nav" aria-label="学习空间">
@@ -589,6 +660,7 @@ onBeforeUnmount(() => { window.removeEventListener('message', onLegacyMessage);w
             :key="item.id"
             type="button"
             :class="{ active: activePage === item.id }"
+            :aria-current="activePage === item.id ? 'page' : undefined"
             :disabled="initializing || !!dataError"
             @click="navigate(item.id)"
           >
@@ -603,6 +675,7 @@ onBeforeUnmount(() => { window.removeEventListener('message', onLegacyMessage);w
             :key="item.id"
             type="button"
             :class="{ active: activePage === item.id }"
+            :aria-current="activePage === item.id ? 'page' : undefined"
             :disabled="initializing || !!dataError"
             @click="navigate(item.id)"
           >
@@ -637,6 +710,7 @@ onBeforeUnmount(() => { window.removeEventListener('message', onLegacyMessage);w
             type="button"
             class="mnav"
             :class="{ active: activePage === item.id }"
+            :aria-current="activePage === item.id ? 'page' : undefined"
             :disabled="initializing || !!dataError"
             @click="navigate(item.id)"
           >{{ item.name }}</button>
@@ -647,7 +721,7 @@ onBeforeUnmount(() => { window.removeEventListener('message', onLegacyMessage);w
         <div v-if="state && !initializing && !dataError" v-show="isNativePage" class="content-container">
           <TodayOverview v-if="activePage === 'home'" :state="state" @create="openCreate" @navigate="navigate" @toggle="toggleTask" @edit="openEdit" @delete="confirmDelete" @focus="focusTask" @checkin="toggleCheckin" />
           <StudyPlan v-else-if="activePage === 'plan'" :state="state" @create="openCreate" @mode="changeMode" @date="chooseDate" @filter="changeFilter" @toggle="toggleTask" @edit="openEdit" @delete="confirmDelete" @focus="focusTask" @apply-schedule="applySchedule" @apply-recovery="applyRecovery" />
-          <FocusTimer v-else-if="activePage === 'focus'" :state="state" :draft="focusDraft" :now="timerNow" @start="startFocusSession" @pause="pauseFocusSession" @finish="() => finishFocusSession()" @discard="discardFocusSession" @task="selectFocusTask" @mode="changeFocusMode" />
+          <FocusTimer v-else-if="activePage === 'focus'" :state="state" :draft="focusDraft" :now="timerNow" :break-ends-at="breakEndsAt" @begin-break="beginBreak" @cancel-break="breakEndsAt = 0" @start="startFocusSession" @pause="pauseFocusSession" @finish="() => finishFocusSession()" @discard="discardFocusSession" @task="selectFocusTask" @mode="changeFocusMode" />
           <StudyNotes v-else-if="activePage === 'notes'" :state="state" @create="createNote" @edit="editNote" @delete="confirmDeleteNote" @review="reviewStudyNote" />
           <StudyCalendar v-else-if="activePage === 'calendar'" :state="state" @month="changeCalendarMonth" @date="changeCalendarDate" @checkin="calendarCheckin" @navigate="calendarNavigate" @view="changeCalendarView" @year="changeCalendarYear" />
           <StudyStats v-else-if="activePage === 'stats'" :state="state" />
@@ -709,7 +783,7 @@ onBeforeUnmount(() => { window.removeEventListener('message', onLegacyMessage);w
             @navigate="navigate"
           />
         </div>
-        <iframe ref="studyFrame" class="legacy-content-frame" src="./studyflow.html" title="StudyFlow 其他学习模块" :style="{ visibility: initializing || isNativePage || !!dataError ? 'hidden' : 'visible', position: isNativePage ? 'absolute' : 'relative' }" @load="loadDesktopData"></iframe>
+        <iframe ref="studyFrame" class="legacy-content-frame" :src="windowStudyflowIsDesktop ? './studyflow.html?desktop' : './studyflow.html?embedded'" title="StudyFlow 其他学习模块" :style="{ visibility: initializing || isNativePage || !!dataError ? 'hidden' : 'visible', position: isNativePage ? 'absolute' : 'relative' }" @load="loadDesktopData"></iframe>
         <div v-if="initializing && !dataError" class="loading-state">正在加载 StudyFlow 学习记录…</div>
         <div v-if="dataError" class="database-warning" role="alert">
           <h3>学习数据暂时未写入磁盘</h3>

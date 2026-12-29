@@ -88,8 +88,11 @@ function stepPeriod(delta) {
           <div class="ph-title"><i class="num">01</i><h3>{{ annualView ? '逐月计划执行率' : '有效学习时长趋势' }}</h3></div>
           <span class="ph-meta">{{ annualView ? '单位：%' : '单位：分钟' }}</span>
         </div>
-        <div class="stats-native-chart" :class="{ 'stats-year-chart': annualView }">
-          <div v-for="(item, index) in values" :key="item.label" class="stats-native-col" :class="{ hot: annualView ? item.value >= 100 : index === values.length - 1 }">
+        <div class="stats-native-chart" role="group" :aria-label="annualView ? '逐月计划执行率' : '有效学习时长趋势'" :class="{ 'stats-year-chart': annualView }">
+          <div v-for="(item, index) in values" :key="item.label" class="stats-native-col"
+            role="img" tabindex="0"
+            :aria-label="item.label + '，' + (annualView ? (item.text === '—' ? '暂无到期任务' : item.text) : item.value + ' 分钟')"
+            :class="{ hot: annualView ? item.value >= 100 : index === values.length - 1 }">
             <span>{{ item.text }}</span>
             <div class="stats-native-track"><div :style="{ height: `${Math.max(item.value ? 4 : 0, item.value / maxValue * 100)}%` }"></div></div>
             <small>{{ item.label }}</small>

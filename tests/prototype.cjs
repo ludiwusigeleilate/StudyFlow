@@ -126,6 +126,7 @@ assert.strictEqual(vm.runInContext('state.settings.reminderTime',ctx),'09:30','r
 assert.strictEqual(vm.runInContext('validBackupState(state)',ctx),true,'current data is a valid backup');
 assert.strictEqual(vm.runInContext("validBackupState({...state,tasks:[{...state.tasks[0],id:'<img src=x onerror=alert(1)>'}]})",ctx),false,'malformed backup IDs are rejected');
 assert.strictEqual(hostMessages.length,0,'initial UI does not overwrite SQLite before hydration');
+const browserCache=storage.get('studyflow-demo-v2');
 const restored=JSON.parse(vm.runInContext('JSON.stringify(state)',ctx));
 restored.tasks[0].title='SQLite 恢复成功';
 hostListeners.message({source:parentWindow,data:{type:'studyflow:data-ready',payload:{desktop:true,state:restored}}});
@@ -144,7 +145,17 @@ assert.strictEqual(vm.runInContext('state.page',ctx),'focus','native focus short
 assert.strictEqual(vm.runInContext('inlineFocus.taskId',ctx),4,'timer targets native selected task');
 const focusDraft={taskId:4,subject:'英语',mode:'pomodoro',status:'running',activeStart:Date.now(),segments:[],interrupted:false};
 hostListeners.message({source:parentWindow,data:{type:'studyflow:replace-state',payload:{state:{...changed,focusDraft}}}});
-assert.strictEqual(vm.runInContext('load().focusDraft.status',ctx),'running','browser fallback retains resumable native timer in localStorage');
+assert.equal(storage.get('studyflow-demo-v2'),browserCache,'desktop data never enters browser storage');
+function hydrate(payload){
+  hostListeners.message({source:parentWindow,data:{type:'studyflow:data-ready',payload}});
+}
+hydrate({desktop:true,workspaceKind:'account',state:null});
+assert.equal(vm.runInContext('state.tasks.length',ctx),0,'empty account cannot inherit a previous workspace');
+hydrate({desktop:true,workspaceKind:'guest',state:null});
+assert.equal(vm.runInContext('state.tasks.length',ctx),7,'confirmed legacy guest migration');
+hydrate({desktop:true,workspaceKind:'account',state:{tasks:[]}});
+assert.equal(hostMessages.at(-1).type,'studyflow:load-error','incomplete data cannot trigger an empty save');
+
 click('reminder-preview');
 assert(hostMessages.some(m=>m.type==='studyflow:preview-reminder'),'native preview requested');
 console.log('PASS V4: legacy modules, Vue two-way bridge, focus navigation and reminders');

@@ -33,4 +33,10 @@ assert.equal(normalizeFocus({taskId:7,mode:'evil',status:'running',activeStart:'
 const overlap=normalizeFocus({taskId:7,status:'paused',segments:[[base,base+60_000],[base+30_000,base+90_000]]});
 assert.equal(focusElapsedSeconds(overlap),90,'overlapping imported intervals cannot double-count');
 assert.equal(focusElapsedSeconds(startFocus(emptyFocus(7,'408','pomodoro'),base),base+1_500_000),1500,'25-minute pomodoro threshold');
+assert.equal(normalizeFocus(idle, []).taskId, null, 'do not restart deleted task');
+const next = normalizeFocus(idle, [{id: 8, subject: '英语', done: false}]);
+assert.equal(next.taskId, 8);
+assert.equal(next.subject, '英语');
+assert.equal(normalizeFocus(running, []).taskId, 7, 'keep a running session on deletion');
+assert.equal(normalizeFocus(paused, []).taskId, 7, 'allow saving an orphaned paused session');
 console.log('PASS V5: elapsed time, pause/resume, checkpoints, interrupted restore and midnight allocation');
