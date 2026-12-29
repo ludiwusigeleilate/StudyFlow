@@ -4,6 +4,12 @@
 
 技术栈：Electron 44、Vue 3、Vite 8、SQLite、CloudBase 官方认证 SDK 与 Electron Updater。保留的 `public/studyflow.html` 用于旧数据兼容与初始化桥接。**当前为尚未完成 Windows 双机及真实云端端到端验收的发布候选源码，不是可直接公开发行的正式成品。**
 
+## 界面与交互
+
+V1.5 界面采用「纸墨 · 朱批」视觉方向：暖纸底、墨色文字、朱红批注、宋体标题与等宽数字，并提供深色夜读主题与 `<900px` 的顶部标签导航。九个页面、任务/记录编辑器与弹窗均已按该方向重写，原有功能与状态模型保持不变。
+
+部分交互组件（数字滚轮、勾选清单、堆叠柱状图、液体开关、展开式搜索、上浮标签输入框、滑动确认、六格验证码、时长刻度）的交互概念移植自 [Bencho](https://github.com/cabralorenzo/bencho)（MIT），详见 [`src/components/bencho/NOTICE.md`](src/components/bencho/NOTICE.md) 与同目录 `LICENSE`。界面重做的已完成项与后续待办见 [`docs/UI_REDESIGN_TASKS.md`](docs/UI_REDESIGN_TASKS.md)。
+
 ## 已实现
 
 | 模块 | 功能 |

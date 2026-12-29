@@ -11,6 +11,7 @@ import StudySettings from './pages/StudySettings.vue';
 import StudyAccount from './pages/StudyAccount.vue';
 import TaskEditor from './components/TaskEditor.vue';
 import NoteEditor from './components/NoteEditor.vue';
+import LiquidToggle from './components/bencho/LiquidToggle.vue';
 import { createTaskInstances, detectConflict, localDay, suggestSchedule, suggestRecovery, validateTaskFields } from './lib/planner.mjs';
 import { normalizeNoteInput, reviewNote } from './lib/notes.mjs';
 import { BACKUP_FORMAT, createBackup, parseBackup } from './lib/backup.mjs';
@@ -55,18 +56,19 @@ let syncBusy=false;
 let stateRevision=0;
 
 const navPrimary = [
-  { id: 'home', name: '今日总览', symbol: '▦' },
-  { id: 'plan', name: '学习计划', symbol: '▤' },
-  { id: 'focus', name: '专注计时', symbol: '◷' },
-  { id: 'notes', name: '错题与笔记', symbol: '▣' },
-  { id: 'calendar', name: '学习日历', symbol: '▦' },
+  { id: 'home', name: '今日总览', no: '01' },
+  { id: 'plan', name: '学习计划', no: '02' },
+  { id: 'focus', name: '专注计时', no: '03' },
+  { id: 'notes', name: '错题与笔记', no: '04' },
+  { id: 'calendar', name: '学习日历', no: '05' },
 ];
 const navSecondary = [
-  { id: 'stats', name: '数据统计', symbol: '▥' },
-  { id: 'ai', name: 'AI 学习助手', symbol: '✦' },
-  { id: 'account', name: '账号中心', symbol: '♙' },
-  { id: 'settings', name: '设置与数据', symbol: '⚙' },
+  { id: 'stats', name: '数据统计', no: '06' },
+  { id: 'ai', name: 'AI 学习助手', no: '07' },
+  { id: 'account', name: '账号中心', no: '08' },
+  { id: 'settings', name: '设置与数据', no: '09' },
 ];
+const navAll = [...navPrimary, ...navSecondary];
 const activePage = computed(() => state.value?.page || 'home');
 const isNativePage = computed(() => ['home','plan','focus','notes','calendar','stats','ai','account','settings'].includes(activePage.value));
 const activeName = computed(() => [...navPrimary,...navSecondary].find(n => n.id === activePage.value)?.name || '今日总览');
@@ -574,24 +576,190 @@ onBeforeUnmount(() => { window.removeEventListener('message', onLegacyMessage);w
 
 <template>
   <main class="app-shell" :class="{ dark: isDark }">
-    <div class="desktop-titlebar"><div class="desktop-title"><span class="title-logo"></span><strong>StudyFlow</strong><span>/ 考研学习工作台</span></div><div class="desktop-title-right"><span>Windows · v1.5 RC</span><span class="version-badge">开发验收版</span></div></div>
-    <div class="desktop-layout"><aside class="desktop-sidebar"><div class="brand-row"><div class="brand-square">S</div><div><strong>StudyFlow</strong><small>考研学习工作台</small></div></div>
-      <div class="nav-caption">学习空间</div><nav class="desktop-nav" aria-label="学习空间"><button v-for="item in navPrimary" :key="item.id" :class="{active:activePage===item.id}" :disabled="initializing || !!dataError" @click="navigate(item.id)"><span class="nav-symbol">{{ item.symbol }}</span>{{ item.name }}<i v-if="item.id==='focus' && focusDraft.status==='running'" class="nav-running-dot"></i></button></nav>
-      <div class="nav-caption extra">更多功能</div><nav class="desktop-nav" aria-label="更多功能"><button v-for="item in navSecondary" :key="item.id" :class="{active:activePage===item.id}" :disabled="initializing || !!dataError" @click="navigate(item.id)"><span class="nav-symbol">{{ item.symbol }}</span>{{ item.name }}</button></nav>
-      <div class="sidebar-footer"><button class="theme-control" :disabled="initializing || !!dataError" @click="switchTheme"><span>{{ isDark ? '☾' : '☼' }} {{ isDark ? '深色模式' : '浅色模式' }}</span><span class="theme-tag">切换</span></button><button class="profile-block profile-action" :disabled="initializing || !!dataError" @click="navigate('account')"><span class="profile-avatar">{{ profile.nickname.charAt(0) }}</span><div><strong>{{ profile.nickname }}</strong><small>{{ cloudInfo.user?.email || '访客模式 · 点击登录' }}</small></div></button></div>
-    </aside>
-    <section class="desktop-main"><header class="desktop-topbar"><div class="bread-crumb">工作台 <span>/</span> <strong>{{ activeName }}</strong></div><div class="topbar-right"><span>{{ localDay() }}</span><button class="account-top-button" :disabled="initializing||!!dataError" @click="navigate('account')">{{cloudInfo.user?'我的账号':'登录 / 注册'}}</button><div class="status-badge"><i></i>{{ windowStudyflowIsDesktop ? (cloudInfo.user ? '账号本地库' : '访客本地库') : '浏览器预览' }}</div></div></header>
-      <div class="content-container" v-if="state && !initializing && !dataError" v-show="isNativePage"><TodayOverview v-if="activePage==='home'" :state="state" @create="openCreate" @navigate="navigate" @toggle="toggleTask" @edit="openEdit" @delete="confirmDelete" @focus="focusTask" @checkin="toggleCheckin" /><StudyPlan v-else-if="activePage==='plan'" :state="state" @create="openCreate" @mode="changeMode" @date="chooseDate" @filter="changeFilter" @toggle="toggleTask" @edit="openEdit" @delete="confirmDelete" @focus="focusTask" @apply-schedule="applySchedule" @apply-recovery="applyRecovery" /><FocusTimer v-else-if="activePage==='focus'" :state="state" :draft="focusDraft" :now="timerNow" @start="startFocusSession" @pause="pauseFocusSession" @finish="()=>finishFocusSession()" @discard="discardFocusSession" @task="selectFocusTask" @mode="changeFocusMode" /><StudyNotes v-else-if="activePage==='notes'" :state="state" @create="createNote" @edit="editNote" @delete="confirmDeleteNote" @review="reviewStudyNote" /><StudyCalendar v-else-if="activePage==='calendar'" :state="state" @month="changeCalendarMonth" @date="changeCalendarDate" @checkin="calendarCheckin" @navigate="calendarNavigate" @view="changeCalendarView" @year="changeCalendarYear" /><StudyStats v-else-if="activePage==='stats'" :state="state" /><StudyAI v-else-if="activePage==='ai'" :state="state" :desktop="windowStudyflowIsDesktop" /><StudyAccount v-else-if="activePage==='account'" :state="state" :desktop="windowStudyflowIsDesktop" :busy="externalBusy" :cloud-status="cloudInfo" :sync-status="syncStatus" :cloud-history="cloudHistory" @configure="configureCloud" @signin="input=>cloudAction('cloudSignIn',input)" @restore="restoreCloudSession" @signup="input=>cloudAction('cloudSignUp',input)" @send-code="input=>cloudAction('cloudSendCode',input)" @signout="()=>cloudAction('cloudSignOut')" @push="pushCloud" @pull="pullCloud" @navigate="navigate" @guest-import="importGuestData" @password-code="()=>cloudAction('cloudPasswordCode')" @password-change="input=>cloudAction('cloudPasswordChange',input)" @recovery-code="input=>cloudAction('cloudRecoveryCode',input)" @password-reset="input=>cloudAction('cloudPasswordReset',input)" @delete-code="()=>cloudAction('cloudDeleteCode')" @delete-account="deleteCloudAccount" @sync-now="()=>syncStudyData()" @sync-resolve="choices=>syncStudyData(choices)" @history-refresh="refreshCloudHistory" @history-restore="restoreCloudHistory" /><StudySettings v-else-if="activePage==='settings'" :state="state" :desktop="windowStudyflowIsDesktop" :busy="externalBusy" :backups="localBackups" :cloud-status="cloudInfo" :update-status="updateStatus" @update-check="()=>updateAction('updateCheck')" @update-download="()=>updateAction('updateDownload')" @update-install="()=>updateAction('updateInstall')" @settings="updateSettings" @profile="updateProfile" @exam="updateExam" @preview="previewReminder" @export="()=>exportBackup()" @import="importBackup" @restore-backup="restoreLocalBackup" @refresh-backups="refreshLocalBackups" @cloud-configure="configureCloud" @cloud-signin="input=>cloudAction('cloudSignIn',input)" @cloud-signup="input=>cloudAction('cloudSignUp',input)" @cloud-signout="()=>cloudAction('cloudSignOut')" @cloud-push="pushCloud" @cloud-pull="pullCloud" @navigate="navigate" /></div>
-      <iframe ref="studyFrame" class="legacy-content-frame" src="./studyflow.html" title="StudyFlow 其他学习模块" :style="{ visibility: initializing || isNativePage || !!dataError ? 'hidden' : 'visible', position: isNativePage ? 'absolute' : 'relative' }" @load="loadDesktopData"></iframe>
-      <div v-if="initializing && !dataError" class="loading-state">正在加载 StudyFlow 学习记录…</div>
-      <div v-if="dataError" class="database-warning" role="alert"><h3>学习数据暂时未写入磁盘</h3><p>{{ dataError }}</p><p v-if="state">当前会话里的学习记录仍在内存中。请先导出 JSON 备份，再尝试重新保存。</p><div class="settings-actions" v-if="state"><button class="sf-button primary" @click="exportBackup(true)">先导出当前记录</button><button class="sf-button secondary" @click="retryDatabaseSave">重新尝试保存</button></div></div>
-    </section></div>
-    <TaskEditor v-if="editorOpen && state" :task="editingTask" :date="activePage==='plan' ? state.selectedDate : localDay()" :mode="state.mode" :error="editorError" @close="editorOpen=false" @save="saveTask" />
-    <NoteEditor v-if="noteEditorOpen && state" :note="editingNote" :error="noteError" @close="noteEditorOpen=false" @save="saveNote" />
+    <div class="desktop-titlebar">
+      <div class="desktop-title"><span class="title-logo"></span><strong>StudyFlow</strong><span>/ 考研学习工作台</span></div>
+      <div class="desktop-title-right"><span>Windows · v1.5 RC</span><span class="version-badge">开发验收版</span></div>
+    </div>
+    <div class="desktop-layout">
+      <aside class="desktop-sidebar">
+        <div class="brand-row"><span class="brand-square">学</span><strong>StudyFlow</strong></div>
+        <nav class="desktop-nav" aria-label="学习空间">
+          <button
+            v-for="item in navPrimary"
+            :key="item.id"
+            type="button"
+            :class="{ active: activePage === item.id }"
+            :disabled="initializing || !!dataError"
+            @click="navigate(item.id)"
+          >
+            <i class="nav-symbol">{{ item.no }}</i><span>{{ item.name }}</span>
+            <i v-if="item.id === 'focus' && focusDraft.status === 'running'" class="nav-running-dot"></i>
+          </button>
+        </nav>
+        <div class="nav-gap"></div>
+        <nav class="desktop-nav" aria-label="更多功能">
+          <button
+            v-for="item in navSecondary"
+            :key="item.id"
+            type="button"
+            :class="{ active: activePage === item.id }"
+            :disabled="initializing || !!dataError"
+            @click="navigate(item.id)"
+          >
+            <i class="nav-symbol">{{ item.no }}</i><span>{{ item.name }}</span>
+          </button>
+        </nav>
+        <div class="sidebar-footer">
+          <div class="theme-row">
+            <span class="theme-label">夜读模式</span>
+            <LiquidToggle :model-value="isDark" :disabled="initializing || !!dataError" aria-label="夜读模式" @update:model-value="switchTheme" />
+          </div>
+          <button type="button" class="profile-block" :disabled="initializing || !!dataError" @click="navigate('account')">
+            <span class="profile-avatar">{{ profile.nickname.charAt(0) }}</span>
+            <span class="profile-text"><strong>{{ profile.nickname }}</strong><small>{{ cloudInfo.user ? '已登录' : '访客' }}</small></span>
+          </button>
+        </div>
+      </aside>
+
+      <section class="desktop-main">
+        <header class="desktop-topbar">
+          <div class="bread-crumb">工作台 <span>/</span> <strong>{{ activeName }}</strong></div>
+          <div class="topbar-right">
+            <button type="button" class="account-top-button" :disabled="initializing || !!dataError" @click="navigate('account')">{{ cloudInfo.user ? '我的账号' : '登录 / 注册' }}</button>
+            <div class="status-badge"><i></i>{{ windowStudyflowIsDesktop ? (cloudInfo.user ? '账号本地库' : '访客本地库') : '浏览器预览' }}</div>
+          </div>
+        </header>
+
+        <nav class="mobile-nav" aria-label="页面切换">
+          <button
+            v-for="item in navAll"
+            :key="item.id"
+            type="button"
+            class="mnav"
+            :class="{ active: activePage === item.id }"
+            :disabled="initializing || !!dataError"
+            @click="navigate(item.id)"
+          >{{ item.name }}</button>
+          <span class="mnav-gap"></span>
+          <button type="button" class="mnav-theme" :aria-pressed="isDark" :disabled="initializing || !!dataError" @click="switchTheme">{{ isDark ? '日间' : '夜读' }}</button>
+        </nav>
+
+        <div v-if="state && !initializing && !dataError" v-show="isNativePage" class="content-container">
+          <TodayOverview v-if="activePage === 'home'" :state="state" @create="openCreate" @navigate="navigate" @toggle="toggleTask" @edit="openEdit" @delete="confirmDelete" @focus="focusTask" @checkin="toggleCheckin" />
+          <StudyPlan v-else-if="activePage === 'plan'" :state="state" @create="openCreate" @mode="changeMode" @date="chooseDate" @filter="changeFilter" @toggle="toggleTask" @edit="openEdit" @delete="confirmDelete" @focus="focusTask" @apply-schedule="applySchedule" @apply-recovery="applyRecovery" />
+          <FocusTimer v-else-if="activePage === 'focus'" :state="state" :draft="focusDraft" :now="timerNow" @start="startFocusSession" @pause="pauseFocusSession" @finish="() => finishFocusSession()" @discard="discardFocusSession" @task="selectFocusTask" @mode="changeFocusMode" />
+          <StudyNotes v-else-if="activePage === 'notes'" :state="state" @create="createNote" @edit="editNote" @delete="confirmDeleteNote" @review="reviewStudyNote" />
+          <StudyCalendar v-else-if="activePage === 'calendar'" :state="state" @month="changeCalendarMonth" @date="changeCalendarDate" @checkin="calendarCheckin" @navigate="calendarNavigate" @view="changeCalendarView" @year="changeCalendarYear" />
+          <StudyStats v-else-if="activePage === 'stats'" :state="state" />
+          <StudyAI v-else-if="activePage === 'ai'" :state="state" :desktop="windowStudyflowIsDesktop" />
+          <StudyAccount
+            v-else-if="activePage === 'account'"
+            :state="state"
+            :desktop="windowStudyflowIsDesktop"
+            :busy="externalBusy"
+            :cloud-status="cloudInfo"
+            :sync-status="syncStatus"
+            :cloud-history="cloudHistory"
+            @configure="configureCloud"
+            @signin="input => cloudAction('cloudSignIn', input)"
+            @restore="restoreCloudSession"
+            @signup="input => cloudAction('cloudSignUp', input)"
+            @send-code="input => cloudAction('cloudSendCode', input)"
+            @signout="() => cloudAction('cloudSignOut')"
+            @push="pushCloud"
+            @pull="pullCloud"
+            @navigate="navigate"
+            @guest-import="importGuestData"
+            @password-code="() => cloudAction('cloudPasswordCode')"
+            @password-change="input => cloudAction('cloudPasswordChange', input)"
+            @recovery-code="input => cloudAction('cloudRecoveryCode', input)"
+            @password-reset="input => cloudAction('cloudPasswordReset', input)"
+            @delete-code="() => cloudAction('cloudDeleteCode')"
+            @delete-account="deleteCloudAccount"
+            @sync-now="() => syncStudyData()"
+            @sync-resolve="choices => syncStudyData(choices)"
+            @history-refresh="refreshCloudHistory"
+            @history-restore="restoreCloudHistory"
+          />
+          <StudySettings
+            v-else-if="activePage === 'settings'"
+            :state="state"
+            :desktop="windowStudyflowIsDesktop"
+            :busy="externalBusy"
+            :backups="localBackups"
+            :cloud-status="cloudInfo"
+            :update-status="updateStatus"
+            @update-check="() => updateAction('updateCheck')"
+            @update-download="() => updateAction('updateDownload')"
+            @update-install="() => updateAction('updateInstall')"
+            @settings="updateSettings"
+            @profile="updateProfile"
+            @exam="updateExam"
+            @preview="previewReminder"
+            @export="() => exportBackup()"
+            @import="importBackup"
+            @restore-backup="restoreLocalBackup"
+            @refresh-backups="refreshLocalBackups"
+            @cloud-configure="configureCloud"
+            @cloud-signin="input => cloudAction('cloudSignIn', input)"
+            @cloud-signup="input => cloudAction('cloudSignUp', input)"
+            @cloud-signout="() => cloudAction('cloudSignOut')"
+            @cloud-push="pushCloud"
+            @cloud-pull="pullCloud"
+            @navigate="navigate"
+          />
+        </div>
+        <iframe ref="studyFrame" class="legacy-content-frame" src="./studyflow.html" title="StudyFlow 其他学习模块" :style="{ visibility: initializing || isNativePage || !!dataError ? 'hidden' : 'visible', position: isNativePage ? 'absolute' : 'relative' }" @load="loadDesktopData"></iframe>
+        <div v-if="initializing && !dataError" class="loading-state">正在加载 StudyFlow 学习记录…</div>
+        <div v-if="dataError" class="database-warning" role="alert">
+          <h3>学习数据暂时未写入磁盘</h3>
+          <p>{{ dataError }}</p>
+          <p v-if="state">当前会话里的学习记录仍在内存中。请先导出 JSON 备份，再尝试重新保存。</p>
+          <div v-if="state" class="settings-actions">
+            <button type="button" class="sf-button primary" @click="exportBackup(true)">先导出当前记录</button>
+            <button type="button" class="sf-button secondary" @click="retryDatabaseSave">重新尝试保存</button>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <TaskEditor v-if="editorOpen && state" :task="editingTask" :date="activePage === 'plan' ? state.selectedDate : localDay()" :mode="state.mode" :error="editorError" @close="editorOpen = false" @save="saveTask" />
+    <NoteEditor v-if="noteEditorOpen && state" :note="editingNote" :error="noteError" @close="noteEditorOpen = false" @save="saveNote" />
     <input ref="backupFileInput" type="file" accept=".json,application/json" style="display:none" @change="onBackupFile">
-    <div v-if="deleteCandidate" class="modal-overlay" @click.self="deleteCandidate=null"><section class="confirm-dialog" role="alertdialog" aria-modal="true"><h2>删除这项学习任务？</h2><p>「{{ deleteCandidate.title }}」将从计划中移除。已记录的专注时长仍然保留。</p><div class="dialog-actions"><button class="sf-button secondary" @click="deleteCandidate=null">取消</button><button class="sf-button danger" @click="deleteTask">确定删除</button></div></section></div>
-    <div v-if="noteDeleteCandidate" class="modal-overlay" @click.self="noteDeleteCandidate=null"><section class="confirm-dialog" role="alertdialog" aria-modal="true"><h2>删除这条学习记录？</h2><p>「{{noteDeleteCandidate.title}}」将从错题本／笔记中移除，此操作无法撤销。</p><div class="dialog-actions"><button class="sf-button secondary" @click="noteDeleteCandidate=null">取消</button><button class="sf-button danger" @click="deleteNote">确认删除</button></div></section></div>
-    <div v-if="confirmDiscard" class="modal-overlay" @click.self="confirmDiscard=false"><section class="confirm-dialog" role="alertdialog" aria-modal="true"><h2>舍弃这次专注计时？</h2><p>本次还没有写入正式学习记录的时间将被丢弃，此操作无法撤销。</p><div class="dialog-actions"><button class="sf-button secondary" @click="confirmDiscard=false">继续保留</button><button class="sf-button danger" @click="discardFocusConfirmed">确认舍弃</button></div></section></div>
-    <div v-if="toastText" class="native-toast" role="status">{{ toastText }}</div>
+
+    <div v-if="deleteCandidate" class="modal-overlay" @click.self="deleteCandidate = null">
+      <section class="confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="delete-task-title">
+        <h2 id="delete-task-title">删除这项学习任务？</h2>
+        <p>「{{ deleteCandidate.title }}」将从计划中移除。已记录的专注时长仍然保留。</p>
+        <div class="dialog-actions">
+          <button type="button" class="sf-button secondary" @click="deleteCandidate = null">取消</button>
+          <button type="button" class="sf-button danger" @click="deleteTask">确定删除</button>
+        </div>
+      </section>
+    </div>
+    <div v-if="noteDeleteCandidate" class="modal-overlay" @click.self="noteDeleteCandidate = null">
+      <section class="confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="delete-note-title">
+        <h2 id="delete-note-title">删除这条学习记录？</h2>
+        <p>「{{ noteDeleteCandidate.title }}」将从错题本／笔记中移除，此操作无法撤销。</p>
+        <div class="dialog-actions">
+          <button type="button" class="sf-button secondary" @click="noteDeleteCandidate = null">取消</button>
+          <button type="button" class="sf-button danger" @click="deleteNote">确认删除</button>
+        </div>
+      </section>
+    </div>
+    <div v-if="confirmDiscard" class="modal-overlay" @click.self="confirmDiscard = false">
+      <section class="confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="discard-focus-title">
+        <h2 id="discard-focus-title">舍弃这次专注计时？</h2>
+        <p>本次还没有写入正式学习记录的时间将被丢弃，此操作无法撤销。</p>
+        <div class="dialog-actions">
+          <button type="button" class="sf-button secondary" @click="confirmDiscard = false">继续保留</button>
+          <button type="button" class="sf-button danger" @click="discardFocusConfirmed">确认舍弃</button>
+        </div>
+      </section>
+    </div>
+
+    <Transition name="toast">
+      <div v-if="toastText" class="native-toast" role="status">{{ toastText }}</div>
+    </Transition>
   </main>
 </template>
