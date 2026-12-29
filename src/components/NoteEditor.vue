@@ -16,7 +16,7 @@ function selectMode(mode){entryMode.value=mode;if(mode==='ai')aiOpened.value=tru
 const form=reactive({type:'mistake',subject:'408',title:'',content:'',reason:'',tags:'',knowledgePoint:'',attachments:[]});
 const imageBusy=ref(false),imageInput=ref(null),cameraInput=ref(null);let alive=true;
 const preview=ref(false),template=ref('knowledge'),bodyInput=ref(null),localError=ref('');
-watch(()=>props.note,n=>{Object.assign(form,{type:n?.type||'mistake',subject:n?.subject||subjects.value[0],title:n?.title||'',content:n?.content||'',reason:n?.reason||'',tags:n?.tags||'',chapter:n?.chapter||'',knowledgePoint:n?.knowledgePoint||'',attachments:JSON.parse(JSON.stringify(n?.attachments||[]))});preview.value=false;localError.value='';template.value=form.type==='mistake'?'mistake':'knowledge';},{immediate:true});
+watch(()=>props.note,n=>{Object.assign(form,{type:n?.type||'mistake',subject:n?.subject||subjects.value[0],title:n?.title||'',content:n?.content||'',reason:n?.reason||'',tags:n?.tags||'',textbook:n?.textbook||'',chapter:n?.chapter||'',knowledgePoint:n?.knowledgePoint||'',attachments:JSON.parse(JSON.stringify(n?.attachments||[]))});preview.value=false;localError.value='';template.value=form.type==='mistake'?'mistake':'knowledge';},{immediate:true});
 onBeforeUnmount(()=>{alive=false;});
 async function addImages(files){
  if(imageBusy.value)return;imageBusy.value=true;localError.value='';
@@ -56,7 +56,7 @@ function insertTemplate(){const selected=NOTE_TEMPLATES.find(t=>t.id===template.
      </div>
      <div class="note-image-actions"><input ref="imageInput" type="file" accept="image/jpeg,image/png,image/webp" multiple aria-label="选择笔记图片" hidden @change="addImages($event.target.files)"><input ref="cameraInput" type="file" accept="image/*" capture="environment" aria-label="拍摄学习题目" hidden @change="addImages($event.target.files)"><button type="button" class="sf-button secondary" :disabled="imageBusy||form.attachments.length>=6" @click="imageInput.click()">{{imageBusy?'处理图片…':'添加图片'}}</button><button v-if="windowMobile" type="button" class="sf-button secondary" :disabled="imageBusy||form.attachments.length>=6" @click="cameraInput.click()">拍照录题</button><span class="setting-hint">支持粘贴截图，每条最多 6 张，全部笔记图片总量上限 4 MB；压缩后随私人笔记同步，不发送给 AI。</span></div><NoteImages :attachments="form.attachments" editable @remove="id=>form.attachments=form.attachments.filter(a=>a.id!==id)" />
      <label class="field note-form-row">错误原因 / 复习提示<input v-model="form.reason" maxlength="1000" placeholder="例如：没有先检查链表为空的情况" /></label>
-     <label class="field note-form-row">章节<input v-model="form.chapter" maxlength="100" placeholder="例如：第三章 树与二叉树"></label>
+     <label class="field note-form-row">教材<input list="known-books" v-model="form.textbook" maxlength="100" placeholder="选择已有教材或输入书名"></label><label class="field note-form-row">章节<input v-model="form.chapter" maxlength="100" placeholder="例如：第三章 树与二叉树"></label>
      <label class="field note-form-row">知识点<input v-model="form.knowledgePoint" maxlength="120" placeholder="例如：链表边界条件"></label>
      <label class="field note-form-row">标签（逗号分隔）<input v-model="form.tags" maxlength="500" placeholder="章节,知识点" /></label>
      <p v-if="localError||error" role="alert" class="form-error">{{localError||error}}</p>

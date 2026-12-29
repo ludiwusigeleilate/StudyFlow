@@ -46,7 +46,7 @@ function normalizeSnapshot(snapshot) {
     tags: string(n.tags, 500), reviewed: n.reviewed ? 1 : 0, updated: string(n.updated, 10),
     nextReview: DATE.test(n.nextReview) ? n.nextReview : '',
     reviewCount: Math.max(0,Math.min(10000,Math.floor(number(n.reviewCount)))),
-    learning:JSON.stringify({...(n.attachments!==undefined?{attachments:cleanAttachments(n.attachments)}:{}),...(typeof n.chapter==='string'?{chapter:string(n.chapter,100)}:{}),...(typeof n.knowledgePoint==='string'?{knowledgePoint:string(n.knowledgePoint,120)}:{}),
+    learning:JSON.stringify({...(n.attachments!==undefined?{attachments:cleanAttachments(n.attachments)}:{}),...(typeof n.textbook==='string'?{textbook:string(n.textbook,100)}:{}),...(typeof n.chapter==='string'?{chapter:string(n.chapter,100)}:{}),...(typeof n.knowledgePoint==='string'?{knowledgePoint:string(n.knowledgePoint,120)}:{}),
       ...(['again','hard','ok','easy'].includes(n.reviewLevel)?{reviewLevel:n.reviewLevel}:{}),
       ...(Number.isInteger(n.intervalDays)&&n.intervalDays>0?{intervalDays:Math.min(365,n.intervalDays)}:{}),...(Number.isFinite(n.easeFactor)?{easeFactor:Math.max(1.3,Math.min(3,n.easeFactor))}:{}),
       ...(Array.isArray(n.reviewHistory)?{reviewHistory:n.reviewHistory.slice(-120).filter(r=>DATE.test(r?.date)&&['again','hard','ok','easy'].includes(r?.level)).map(r=>({date:r.date,level:r.level}))}:{}),

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { parseOrganizedNote, noteIsDue, normalizeNoteInput, queryNotes, reviewNote, validateNote } from '../src/lib/notes.mjs';
+import { noteTree,parsePractice,parseOrganizedNote, noteIsDue, normalizeNoteInput, queryNotes, reviewNote, validateNote } from '../src/lib/notes.mjs';
 const day='2026-10-12';
 const body='公式\n\\frac{x²}{2} + [公式待核对]';
 const fields=parseOrganizedNote('{"subject":"数学","chapter":"积分","knowledgePoint":"换元法","title":"换元"}\n'+body,['数学']);
@@ -8,6 +8,11 @@ assert.equal(parseOrganizedNote(body,[]).content,body);
 assert.equal(parseOrganizedNote('{"subject":"未知"}\n'+body,['数学']).subject,'');
 assert.equal(queryNotes([fields,{...fields,chapter:'极限'}],{chapter:'积分',point:'换元法'}).length,1);
 assert.equal(queryNotes([fields],{query:'积分'}).length,1);
+assert.deepEqual(parsePractice('{"question":"求导","solution":"分步求导"}'),{question:'求导',solution:'分步求导'});
+assert.throws(()=>parsePractice('{"question":"无答案"}'),/完整/);
+const tree=noteTree([{subject:'数学',textbook:'高数',chapter:'极限',knowledgePoint:'夹逼定理'},{subject:'数学'}]);
+assert.equal(tree.get('数学').children.size,2);
+assert(tree.get('数学').children.get('高数').children.get('极限').children.has('夹逼定理'));
 const original={id:1,type:'mistake',subject:'408',title:'  链表  ',content:'错把尾节点 next 保留',reason:'粗心',tags:'链表，数据结构,链表',reviewed:false,reviewCount:0,nextReview:'',updated:day};
 assert.equal(noteIsDue(original,day),true);
 assert.equal(validateNote({...original,title:''}),'标题不能为空且最多 80 字。');

@@ -13,7 +13,7 @@ const connecting=ref(false);
 const initial=props.initialDraft;
 const noteId=ref(initial?.noteId??null);
 const open=ref(!!initial||props.embedded),kind=ref(initial?.type||'mistake'),subject=ref(initial?.subject||(props.subjects.length===1?props.subjects[0]:'')),source=ref(initial?.source||''),title=ref(initial?.title||''),answer=ref(initial?.content||''),attachments=ref(initial?.attachments?.slice()||[]),busy=ref(false),imageBusy=ref(false),error=ref(''),providerName=ref(''),providerId=ref('');
-const chapter=ref(initial?.chapter||''),point=ref(initial?.knowledgePoint||''),camera=ref(null);
+const textbook=ref(initial?.textbook||''),chapter=ref(initial?.chapter||''),point=ref(initial?.knowledgePoint||''),camera=ref(null);
 const savedMistake=ref(null);
 const uncertainCount=computed(()=>answer.value.match(/\[公式待核对\]/g)?.length||0);
 const imageInput=ref(null),saving=ref(false),hasInput=computed(()=>!!source.value.trim()||attachments.value.length>0);
@@ -53,12 +53,12 @@ function save(){
  const fence='`'.repeat(Math.max(3,...(original.match(/`+/g)||[]).map(run=>run.length+1)));
  const content=answer.value.trim()+(original?'\n\n### 原始文字\n'+fence+'\n'+original+'\n'+fence:'');
  saving.value=true;
- emit('save',{id:noteId.value,type:kind.value,subject:subject.value,title:title.value.trim(),content,reason:'',tags:'AI整理',chapter:chapter.value,knowledgePoint:point.value,attachments:attachments.value.slice()},result=>{
+ emit('save',{id:noteId.value,type:kind.value,subject:subject.value,title:title.value.trim(),content,reason:'',tags:'AI整理',textbook:textbook.value,chapter:chapter.value,knowledgePoint:point.value,attachments:attachments.value.slice()},result=>{
    saving.value=false;
    if(result?.noteId)noteId.value=result.noteId;
    if(!result?.ok){error.value=result?.error||'保存失败，整理草稿已保留。';return;}
    savedMistake.value=kind.value==='mistake'?result.noteId:null;
-   noteId.value=null;open.value=false;chapter.value='';point.value='';subject.value='';source.value='';title.value='';answer.value='';attachments.value=[];error.value='';
+   noteId.value=null;open.value=false;textbook.value='';chapter.value='';point.value='';subject.value='';source.value='';title.value='';answer.value='';attachments.value=[];error.value='';
  });
 }
 </script>
@@ -77,7 +77,7 @@ function save(){
      <button class="sf-button secondary note-camera" :disabled="busy||saving||imageBusy||attachments.length>=2" @click="camera.click()">拍照</button><input ref="imageInput" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden aria-label="上传错题或笔记图片" @change="addImages($event.target.files)"><button class="sf-button secondary" :disabled="busy||saving||imageBusy||attachments.length>=2" @click="imageInput.click()"><AppIcon name="plus"/>{{imageBusy?'正在处理图片…':'添加题目截图'}}</button><span>{{attachments.length}} / 2 张图片</span><NoteImages v-if="attachments.length&&!answer" :attachments="attachments" :editable="!busy&&!saving" @remove="id=>attachments=attachments.filter(item=>item.id!==id)"/></div>
    <p class="notes-ai-privacy">发送后，文字和图片会交给当前连接的模型服务处理。AI 可能认错公式；保存前请对照原图检查，无法确认的符号会标为「[公式待核对]」。</p>
    <button v-if="!answer" class="sf-button primary" :disabled="busy||imageBusy||!hasInput||!providerId" @click="organize">{{busy?'正在整理…':'整理内容'}}</button>
-   <section v-if="answer" class="notes-ai-result"><div class="notes-ai-result-title"><h3>整理结果 · 请检查公式</h3><button class="link-button" :disabled="busy||saving||imageBusy||!hasInput||!providerId" @click="organize">重新整理</button></div><label class="native-field">保存标题<input v-model="title" :disabled="saving" maxlength="80" placeholder="给这条记录命名"></label><div class="form-grid"><label class="native-field">章节<input v-model="chapter" :disabled="saving||busy" maxlength="100" placeholder="例如：第二章 导数与微分"></label><label class="native-field">知识点<input v-model="point" :disabled="saving||busy" maxlength="120" placeholder="例如：复合函数求导"></label></div><p v-if="uncertainCount" class="form-error" role="status">有 {{uncertainCount}} 处公式待核对。请对照原图修改，暂时看不清的可以保留标记。</p><div class="notes-ai-compare"><div v-if="source.trim()||attachments.length" class="notes-ai-preview"><strong>对照原始资料</strong><pre v-if="source.trim()">{{source}}</pre><NoteImages :attachments="attachments" :editable="!busy&&!saving" @remove="id=>attachments=attachments.filter(item=>item.id!==id)"/></div><label class="native-field">正文<textarea v-model="answer" :disabled="busy||saving" spellcheck="false" rows="12" maxlength="50000"/></label></div><details><summary>查看排版预览</summary><div class="notes-ai-preview"><StudyDocument :content="answer"/></div></details><button class="sf-button primary" :disabled="saving||busy||imageBusy" @click="save">保存到{{kind==='mistake'?'错题本':'学习笔记'}}</button></section>
+   <section v-if="answer" class="notes-ai-result"><div class="notes-ai-result-title"><h3>整理结果 · 请检查公式</h3><button class="link-button" :disabled="busy||saving||imageBusy||!hasInput||!providerId" @click="organize">重新整理</button></div><label class="native-field">保存标题<input v-model="title" :disabled="saving" maxlength="80" placeholder="给这条记录命名"></label><div class="form-grid"><label class="native-field">教材<input list="known-books" v-model="textbook" maxlength="100" :disabled="busy||saving" placeholder="选择或输入书名"></label><label class="native-field">章节<input v-model="chapter" :disabled="saving||busy" maxlength="100" placeholder="例如：第二章 导数与微分"></label><label class="native-field">知识点<input v-model="point" :disabled="saving||busy" maxlength="120" placeholder="例如：复合函数求导"></label></div><p v-if="uncertainCount" class="form-error" role="status">有 {{uncertainCount}} 处公式待核对。请对照原图修改，暂时看不清的可以保留标记。</p><div class="notes-ai-compare"><div v-if="source.trim()||attachments.length" class="notes-ai-preview"><strong>对照原始资料</strong><pre v-if="source.trim()">{{source}}</pre><NoteImages :attachments="attachments" :editable="!busy&&!saving" @remove="id=>attachments=attachments.filter(item=>item.id!==id)"/></div><label class="native-field">正文<textarea v-model="answer" :disabled="busy||saving" spellcheck="false" rows="12" maxlength="50000"/></label></div><details><summary>查看排版预览</summary><div class="notes-ai-preview"><StudyDocument :content="answer"/></div></details><button class="sf-button primary" :disabled="saving||busy||imageBusy" @click="save">保存到{{kind==='mistake'?'错题本':'学习笔记'}}</button></section>
    <p v-if="error" class="form-error" role="alert">{{error}}</p>
   </div>
  </section>

@@ -23,6 +23,33 @@ export function parseOrganizedNote(answer,subjects){
   }
   return {content:text};
 }
+export function notePath(note){
+  return [note.subject,note.textbook||'未指定教材',note.chapter||'未分章',note.knowledgePoint||'未标知识点'];
+}
+export function noteTree(notes){
+  const roots=new Map();
+  for(const note of notes){
+    let level=roots;
+    const path=[];
+    for(const name of notePath(note)){
+      path.push(name);
+      if(!level.has(name))level.set(name,{name,path:[...path],children:new Map()});
+      level=level.get(name).children;
+    }
+  }
+  return roots;
+}
+export function practiceRequest(note){
+  const source={subject:note.subject,chapter:note.chapter,topic:note.knowledgePoint,title:note.title,reason:note.reason?.slice(0,500),content:note.content?.slice(0,6400)};
+  return JSON.stringify(source);
+}
+export function parsePractice(text){
+  let result;
+  try{result=JSON.parse(String(text).trim().replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi,''));}catch{}
+  if(!['question','solution'].every(k=>typeof result?.[k]==='string'&&result[k].trim()))
+    throw Error('没有收到完整的题目与解析，请重试。');
+  return {question:result.question.trim(),solution:result.solution.trim()};
+}
 export function noteIsDue(note, day=localDay()) {
   if(note.type!=='mistake')return false;
   return note.nextReview ? note.nextReview<=day : !note.reviewed;
@@ -43,7 +70,7 @@ export function normalizeNoteInput(note,day=localDay()) {
   if(error)return {error};
   return {error:'',fields:{...(note.attachments!==undefined?{attachments:cleanAttachments(note.attachments)}:{}),type:note.type,subject:note.subject,title:String(note.title).trim(),content:String(note.content||'').trim(),
     reason:String(note.reason||'').slice(0,10000),tags:[...new Set(String(note.tags||'').split(/[,，]/).map(s=>s.trim()).filter(Boolean))].join(','),
-    chapter:String(note.chapter||'').trim().slice(0,100),knowledgePoint:String(note.knowledgePoint||'').trim().slice(0,120),updated:day,
+    textbook:String(note.textbook||'').trim().slice(0,100),chapter:String(note.chapter||'').trim().slice(0,100),knowledgePoint:String(note.knowledgePoint||'').trim().slice(0,120),updated:day,
   }};
 }
 
@@ -60,5 +87,5 @@ export function reviewNote(note,day=localDay(),level='ok') {
 export function queryNotes(notes,{type='all',subject='全部',chapter='',point='',query='',dueOnly=false,day=localDay()}={}) {
   const q=query.trim().toLowerCase();
   return notes.filter(n=>(type==='all'||n.type===type)&&(subject==='全部'||n.subject===subject)&&(!chapter||n.chapter===chapter)&&(!point||n.knowledgePoint===point)&&(!dueOnly||noteIsDue(n,day))&&
-    (!q||[n.title,n.content,n.subject,n.tags,n.reason,n.chapter,n.knowledgePoint].some(s=>String(s||'').toLowerCase().includes(q))));
+    (!q||[n.title,n.content,n.subject,n.tags,n.reason,n.textbook,n.chapter,n.knowledgePoint].some(s=>String(s||'').toLowerCase().includes(q))));
 }

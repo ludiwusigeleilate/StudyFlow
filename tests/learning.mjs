@@ -40,6 +40,11 @@ const week={...notesState,notes:['easy','again','hard','ok'].map((reviewLevel,id
 assert.deepEqual(reviewTaskCandidates(week,today,7).map(t=>t.noteId),[2,3,4,1]);
 assert.equal(reviewTaskCandidates({...notesState,tasks:[task(12,today,{reviewNoteId:2,status:'paused'}),task(13,today,{reviewNoteId:1,done:true})]},today).length,0);
 assert.equal(reviewTaskCandidates({...week,tasks:[task(12,today,{reviewNoteId:2,done:true})]},today).length,3);
+const difficult={...note,id:15,reviewHistory:[{level:'again'},{level:'hard'}]};
+const ranked=reviewTaskCandidates({...empty,notes:[{...note,id:14,knowledgePoint:'另一个知识点'},difficult]},today);
+assert.equal(ranked[0].noteId,15);
+assert.equal(ranked[0].minutes,20);
+assert.match(ranked[0].reason,/未掌握 2 次/);
 const restored=parseBackup(createBackup({...notesState,tasks:[task(12,today,{reviewNoteId:2})]}));
 assert.equal(restored.notes[0].reviewLevel,'hard');assert.equal(restored.notes[0].knowledgePoint,'边界条件');assert.equal(restored.tasks[0].reviewNoteId,2);
 const base={...empty,tasks:[task(1)]};

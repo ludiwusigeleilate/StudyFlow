@@ -78,7 +78,7 @@ export function weakPoints(state,today=localDay()){
   const groups=new Map();
   for(const note of state.notes.filter(n=>n.type==='mistake')){
     const topic=note.knowledgePoint||String(note.tags||'').split(',').find(Boolean)||note.title;
-    const key=`${note.subject}:${topic}`;
+    const key=JSON.stringify([note.subject,note.textbook,note.chapter,topic]);
     const item=groups.get(key)||{key,subject:note.subject,topic,count:0,due:0,again:0,notes:[],reasons:new Set()};
     item.count++;if(noteIsDue(note,today))item.due++;if(['again','hard'].includes(note.reviewLevel))item.again++;
     item.notes.push(note);if(note.reason)item.reasons.add(note.reason);groups.set(key,item);
@@ -91,12 +91,20 @@ export function weakPoints(state,today=localDay()){
 export function reviewTaskCandidates(state,today=localDay(),days=1){
   const until=shiftDay(today,days-1);
   const rank={again:0,hard:1,ok:3,easy:4};
-  const candidates=new Map();
+  const candidates=new Map(),counts=new Map(),scheduled=new Map();
+  const topic=n=>JSON.stringify([n.subject,n.textbook,n.chapter,n.knowledgePoint||n.title]);
+  for(const n of state.notes)if(n.type==='mistake')counts.set(topic(n),(counts.get(topic(n))||0)+1);
+  for(const t of state.tasks)if(t.reviewNoteId){
+    const end=isTaskActive(t)||t.status==='paused'?'9999-12-31':t.due;
+    if(end>(scheduled.get(t.reviewNoteId)||''))scheduled.set(t.reviewNoteId,end);
+  }
   for(const n of state.notes){
     if(!noteIsDue(n,until)||candidates.has(n.id))continue;
     const due=n.nextReview>today?n.nextReview:today;
-    if(state.tasks.some(t=>t.reviewNoteId===n.id&&(isTaskActive(t)||t.status==='paused'||t.due>=due)))continue;
-    candidates.set(n.id,{noteId:n.id,title:'复习：'+(n.knowledgePoint||n.title),subject:n.subject,minutes:15,due,priority:'高',start:'',end:'',rank:rank[n.reviewLevel]??2});
+    if(scheduled.get(n.id)>=due)continue;
+    const misses=(n.reviewHistory||[]).slice(-5).filter(r=>['again','hard'].includes(r.level)).length;
+    const frequency=counts.get(topic(n))||1;
+    candidates.set(n.id,{noteId:n.id,title:'复习：'+(n.knowledgePoint||n.title),subject:n.subject,minutes:n.reviewLevel==='easy'?10:misses>=2||n.reviewLevel==='again'?20:15,due,priority:'高',start:'',end:'',rank:(rank[n.reviewLevel]??2)*10-misses-Math.min(4,frequency-1),reason:[{again:'需要重学',hard:'上次较难',easy:'快速回顾',ok:'定期巩固'}[n.reviewLevel]||'首次复习',frequency>1?'同类错题 '+frequency+' 道':'',misses?'最近未掌握 '+misses+' 次':''].filter(Boolean).join(' · ')});
   }
   return [...candidates.values()].sort((a,b)=>a.due.localeCompare(b.due)||a.rank-b.rank).slice(0,10).map(({rank,...task})=>task);
 }

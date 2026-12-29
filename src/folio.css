@@ -1,7 +1,3 @@
-.app-shell.agent-redesign[data-appearance=journal]:not(.dark){
-  --bg:#f6f6f2;--surface:#fffefa;--surface-soft:#efefe9;--ink:#242e31;--muted:#626b69;
-  --line:#dedfd8;--blue:#21675e;--wash:#e1eee8
-}
 .app-shell.agent-redesign[data-appearance=ghibli]:not(.dark){
   --bg:#f6f3e7;--surface:#fffcf3;--surface-soft:#efeddd;--ink:#38392c;--muted:#6a6956;
   --line:#dfdecd;--blue:#556e40;--wash:#e5ebd7
@@ -28,7 +24,7 @@
 .notes-page .notes-filterbar{border-bottom:1px solid var(--line);padding-bottom:12px}
 .folio-filters{margin-top:16px;flex-wrap:wrap}
 .folio-filters :is(input,select){min-width:0;max-width:100%;box-sizing:border-box;background:var(--surface);border:1px solid var(--line);border-radius:9px;padding:9px 11px;color:var(--ink);font-size:13px;height:40px}
-.folio-filters select{flex:1 1 120px}
+
 .folio-filters input{flex:2 1 180px}
 .notes-page .notes-subfilter{margin:12px 0}
 .notes-page .empty-state{background:repeating-linear-gradient(transparent 0 29px,var(--line) 29px 30px);line-height:30px;text-align:center;padding:48px 16px}
@@ -51,8 +47,119 @@
 @media(max-width:680px){
   .folio-heading>div{width:100%}
   .folio-heading button{flex:1;padding:9px 4px;justify-content:center;font-size:13px;gap:5px}
-  .folio-filters{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
-  .folio-filters select{width:100%;font-size:12px;padding:5px}
-  .folio-filters input{grid-column:1/-1;width:100%}
   .folio-list .knowledge-footer button,.folio-path button{min-height:38px}
+}
+
+/* Workspace and reading surfaces */
+.app-shell.agent-redesign[data-appearance=journal]:not(.dark){
+ --bg:#fff;--surface:#fff;--surface-soft:#f5f6f8;--ink:#202934;--muted:#626d7a;--line:#e5e8ed;--blue:#305bd0;--wash:#eaf0fe
+}
+.app-shell.agent-redesign[data-appearance] .desktop-nav button.active{box-shadow:none;border-radius:7px;font-weight:600}
+.app-shell.agent-redesign[data-appearance] .desktop-nav button{font-size:14px;min-height:40px;margin:2px 0;padding-block:10px}
+.app-shell.agent-redesign[data-appearance] :is(.sf-panel,.agent-workbench,.agent-quote-card,.agent-day-card,.agent-journey,.plan-control-panel,.focus-workspace){
+ background:var(--surface);box-shadow:none!important;border-radius:9px!important;border-color:var(--line)
+}
+.app-shell.agent-redesign[data-appearance] :is(.native-heading h1,.folio-heading h1,.brand-row strong,.note-open,.knowledge-card h3,.day-sheet h2,.focus-clock){
+ font-family:"Segoe UI","PingFang SC","Microsoft YaHei UI",sans-serif;letter-spacing:normal
+}
+.app-shell.agent-redesign[data-appearance] :is(.native-heading h1,.folio-heading h1){font-size:24px;font-weight:650}
+.native-heading .eyebrow{display:none}
+.app-shell.agent-redesign .native-page:not(.agent-home){max-width:1180px;margin-inline:auto}
+.app-shell.agent-redesign .notes-page .notes-filterbar{border:0;padding:0}
+.shelf-layout{display:grid;grid-template-columns:210px minmax(0,1fr);gap:28px;align-items:start}
+.shelf{border-right:1px solid var(--line);padding-right:16px;max-height:70vh;overflow:auto}
+.shelf h2{margin:8px 0 12px;font-size:13px;color:var(--muted)}
+.shelf-tree{list-style:none;padding:0;margin:0}
+.shelf-tree ul{margin-left:10px;border-left:1px solid var(--line);padding-left:6px}
+.shelf-tree summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:2px}
+.shelf-tree summary::before{content:'›';font:18px sans-serif;padding:0 5px;color:var(--muted)}
+.shelf-tree details[open]>summary::before{transform:rotate(90deg)}
+.shelf button,.shelf-toggle{padding:9px 7px;border:0;background:none;text-align:left;font-size:13px;line-height:1.45;color:var(--ink);border-radius:5px;width:100%;overflow-wrap:anywhere}
+.shelf button:hover{background:var(--surface-soft)}
+.shelf button.selected{color:var(--blue);background:var(--wash);font-weight:600}
+.shelf-toggle{display:none}
+.shelf-main{min-width:0}
+.shelf-main .notes-library{display:grid;grid-template-columns:minmax(0,1fr) minmax(170px,34%);align-items:center}
+.shelf-main .notes-library>:not(.notes-filterbar,.folio-filters){grid-column:1/-1}
+.shelf-main .folio-filters{margin:0;display:block}
+.shelf-main .folio-filters input{width:100%;background:var(--surface-soft);border:0;height:36px}
+.app-shell[data-appearance] .shelf-main .note-tabs{background:none;gap:0;padding:0;display:flex}
+.app-shell[data-appearance] .shelf-main .note-tabs button{background:none;border:none;border-radius:0;box-shadow:none;color:var(--muted);font-size:14px;padding:9px 12px}
+.app-shell[data-appearance] .shelf-main .note-tabs button.active{border-bottom:2px solid var(--blue);color:var(--blue);font-weight:600}
+.shelf-main .notes-subfilter{margin:12px 0}
+.shelf-main .knowledge-card .note-open{font-size:16px}
+.practice-sheet{padding:15px 0;border-block:1px solid var(--line);margin:14px 0}
+.practice-sheet summary{color:var(--blue);cursor:pointer;font-weight:600}
+.practice-sheet textarea{display:block;width:100%;box-sizing:border-box;background:var(--surface-soft);border:1px solid var(--line);padding:12px;color:var(--ink)}
+.agent-home .agent-workbench{border:0;padding:0}
+@media(pointer:coarse) and (max-height:350px){.agent-home .agent-conversation-heading{display:none}}
+.agent-home .agent-dayrail{border-left:1px solid var(--line);padding-left:20px}
+.agent-home .agent-thread{overflow:auto}
+.agent-home .agent-conversation-heading{margin:0;color:var(--muted)}
+.day-sheet header,.day-sheet button,.day-sheet .day-add{display:flex;align-items:center;gap:16px}
+.day-sheet h2{font-size:25px;margin:0;line-height:1.6}
+.day-sheet header{padding-bottom:12px;border-bottom:1px solid var(--line)}
+.day-sheet time,.day-sheet small{font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
+.day-sheet button{font-size:15px;width:100%;background:none;border:0;border-bottom:1px solid var(--line);padding:17px 2px;text-align:left;color:var(--ink)}
+.day-sheet button:hover{background:var(--surface-soft)}
+.day-sheet button time{min-width:40px}
+.day-sheet .day-reviews{color:var(--blue)}
+.day-sheet button span{flex:1;overflow-wrap:anywhere}
+.day-sheet .finished{text-decoration:line-through;color:var(--muted)}
+.day-sheet .app-icon{width:17px;height:17px;color:var(--blue)}
+.day-sheet .day-add{color:var(--blue);border:0;gap:7px;font-size:14px}
+.agent-home .agent-thread .agent-mobile-start{display:flex;flex-wrap:wrap;gap:8px 22px;width:100%;margin:16px 0;padding:10px 0}
+.agent-home .agent-mobile-start>span{flex-basis:100%}
+.agent-home .agent-thread .agent-mobile-start button{background:none;border:0;min-height:36px;padding:4px 0;font-size:13px;color:var(--muted)}
+.app-shell.agent-redesign[data-appearance] .agent-composer{border:1px solid var(--line);background:var(--surface);box-shadow:0 2px 10px #24334b0c}
+.app-shell.agent-redesign[data-appearance] .plan-control-panel{padding:0;border:0}
+.app-shell.agent-redesign[data-appearance] .date-cell{border:0;border-radius:8px;background:none}
+.app-shell.agent-redesign[data-appearance] .date-cell.selected,.app-shell.agent-redesign[data-appearance] .calendar-month-day.active{background:var(--wash);color:var(--blue);box-shadow:inset 0 -2px var(--blue)}
+.app-shell.agent-redesign[data-appearance] .calendar-month-day{border-radius:4px}
+.app-shell.agent-redesign[data-appearance] .focus-stage{background:none;box-shadow:none;border:none;padding:18px 0}
+.dial{width:min(260px,66vw,95%);aspect-ratio:1;padding:5px;border-radius:50%;background:conic-gradient(var(--blue) var(--sweep),var(--wash) 0);margin:0 auto 16px;box-sizing:border-box}
+.dial>div{background:var(--surface);border-radius:50%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.app-shell.agent-redesign .dial .focus-clock{font-size:clamp(34px,5vw,48px);font-weight:400;font-variant-numeric:tabular-nums}
+.dial .focus-clock-sub{font-size:12px;max-width:80%;text-align:center;color:var(--muted)}
+@media(max-width:900px){
+ .shelf-layout,.shelf-main .notes-library{display:block}
+ .shelf{display:none;margin:0 0 16px;max-height:42vh;background:var(--surface-soft);border:0;padding:12px}
+ .shelf.expanded{display:block}
+ .shelf-toggle{display:flex;align-items:center;gap:8px;background:var(--surface-soft);margin-bottom:10px;padding:11px}
+ .shelf-toggle svg{width:16px;height:16px;flex:none}
+ .shelf-toggle span{margin-left:auto;white-space:nowrap}
+ .shelf-main .folio-filters{margin-top:12px}
+ .agent-home .agent-dayrail{border:0;padding:0}
+ .day-sheet button{gap:9px;font-size:14px}
+ .day-sheet time,.day-sheet small{font-size:12px}
+ .app-shell.agent-redesign[data-appearance] :is(.native-heading h1,.folio-heading h1){font-size:21px}
+}
+
+.app-shell.agent-redesign[data-appearance] :is(.plan-page,.calendar-page,.focus-page) .native-heading{align-items:center}
+.app-shell.agent-redesign[data-appearance] :is(.plan-page,.calendar-page) .settings-actions{margin:0}
+.app-shell.agent-redesign[data-appearance] .date-strip{border:0;border-radius:0;padding:0;box-shadow:none;background:none}
+.app-shell.agent-redesign[data-appearance] .plan-columns .sf-panel{border:none!important;border-radius:0!important;padding:15px 0;border-top:1px solid var(--line)!important}
+.app-shell.agent-redesign[data-appearance] .plan-page .sf-task-row{border-radius:0!important;border:0!important;border-top:1px solid var(--line)!important;box-shadow:none!important;background:transparent;padding:13px 2px;min-height:64px;margin:0}
+.app-shell.agent-redesign[data-appearance] .plan-page .task-rows{gap:0}
+.app-shell.agent-redesign[data-appearance] :is(.task-name,.panel-heading h3,.desktop-nav button,.agent-conversation-heading h1,.day-sheet button,.note-open,.native-page button,.native-page input,.native-page select){font-family:"Segoe UI","PingFang SC","Microsoft YaHei UI",sans-serif}
+.app-shell.agent-redesign[data-appearance] .focus-selection{border:none;border-bottom:1px solid var(--line);padding:8px 0 18px;border-radius:0;background:none;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px}
+.focus-selection .focus-task-field,.focus-selection .focus-mode-tabs,.focus-selection .focus-duration-field,.focus-selection .focus-subject-select{grid-column:1/-1;width:100%}
+.focus-selection .focus-detail{grid-column:1;grid-row:2;font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+.focus-selection>button.link-button{grid-column:2;grid-row:2;font-size:12px;color:var(--muted)}
+.app-shell.agent-redesign[data-appearance] .focus-selection .focus-task-select{font-size:14px;font-weight:500}
+.app-shell.agent-redesign[data-appearance] .focus-stage .focus-main-button{background:var(--blue);color:var(--surface);border-radius:9px}
+.shelf-tree summary{margin:0;padding:0;min-height:0}
+.shelf-tree li,.shelf-tree details{margin:0;padding:0}
+@media(min-width:901px){
+ .app-shell .desktop-topbar .topbar-left>span{display:none}
+ .agent-home .agent-thread .agent-mobile-start{margin-top:4px}
+ .app-shell.agent-redesign[data-appearance] .agent-composer textarea{min-height:48px;height:48px}
+ .app-shell.agent-redesign[data-appearance] .agent-workbench .agent-conversation-heading:not(:has(button)) h1{position:absolute;clip-path:inset(50%);height:1px;width:1px;overflow:hidden}
+ .app-shell.agent-redesign[data-appearance] .agent-workbench .agent-conversation-heading:not(:has(button)){margin:0}
+ .app-shell.agent-redesign[data-appearance] .plan-page .plan-columns>.panel-stack:first-child:has(>.sf-panel:nth-child(2)){display:grid;grid-template-columns:minmax(0,1.6fr) minmax(270px,1fr);gap:32px;align-items:start}
+}
+@media(max-width:600px){
+ .day-sheet button{gap:6px}
+ .app-shell.agent-redesign .focus-selection .focus-mode-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+ .app-shell.agent-redesign .focus-selection .focus-mode-tabs button{min-height:38px}
 }

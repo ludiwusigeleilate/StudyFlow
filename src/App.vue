@@ -702,9 +702,11 @@ function reviewStudyNote(note,level='ok') {
   reviewQueue.value=reviewQueue.value.filter(id=>id!==note.id);nextReview();
   if(!reviewCandidate.value)notify('复习完成，下次日期已更新');
 }
-function createReviewTasks(){
- const candidates=reviewTaskCandidates(state.value,localDay(),7);if(!candidates.length)return;
- if(!window.confirm(`确认加入以下复习任务？每项 15 分钟\n${candidates.map(t=>t.due+' '+t.title).join('\n')}`))return;
+const knownBooks=computed(()=>[...new Set([...(state.value?.notes||[]).map(n=>n.textbook),...(state.value?.settings?.learningProfile?.courses||[]).flatMap(c=>(c.books||[]).map(b=>b.title))].filter(Boolean))]);
+function createReviewTasks(ids){
+ const scope=new Set(ids);
+ const candidates=reviewTaskCandidates({...state.value,notes:state.value.notes.filter(n=>scope.has(n.id))},localDay(),7);if(!candidates.length)return;
+ if(!window.confirm(`确认加入以下复习任务？\n${candidates.map(t=>t.due+' '+t.title+' · '+t.minutes+' 分钟').join('\n')}`))return;
  let id=state.value.tasks.reduce((max,t)=>Math.max(max,Math.ceil(t.id)+1),Date.now());
  const tasks=candidates.map(c=>({id:id++,title:c.title.slice(0,60),subject:c.subject,minutes:c.minutes,done:false,actual:0,priority:'高',due:c.due,start:'',end:'',reviewNoteId:c.noteId}));
  commit({tasks:[...state.value.tasks,...tasks]});notify(`已安排 ${tasks.length} 项错题复习`);
@@ -1196,7 +1198,8 @@ onBeforeUnmount(() => {removeLifecycleListener?.();removeWidgetListener?.();remo
     <StudyTour v-if="tourOpen" :step="tourStep" :ready="![1,3,4].includes(tourStep)" @next="advanceTour" @close="closeTour" @dismiss="dismissTour"/><StudyManual v-if="manualOpen" @close="manualOpen=false" @navigate="page=>{manualOpen=false;navigate(page)}" @prompt="prompt=>{manualOpen=false;openAgent(prompt)}"/>
     <TaskEditor :tasks="state?.tasks||[]" v-if="editorOpen && state" :task="editingTask" :preset="taskEditorPreset" :goals="state.goals" :date="activePage==='plan' ? state.selectedDate : localDay()" :mode="taskEditorPreset?'flex':state.mode" :error="editorError" @close="editorOpen=false" @save="saveTask" />
     <EventEditor v-if="eventEditorOpen&&state" :event="editingEvent" :date="eventEditorDate" :error="eventEditorError" @close="eventEditorOpen=false" @save="saveCalendarEvent" />
-    <NoteReader v-if="readingNote" :note="readingNote" @close="readingNoteId=null" @edit="note=>{readingNoteId=null;editNote(note)}" @review="note=>{readingNoteId=null;openReview(note)}" />
+    <datalist v-if="state" id="known-books"><option v-for="book in knownBooks" :key="book" :value="book"/></datalist>
+    <NoteReader :key="readingNoteId" v-if="readingNote" :note="readingNote" @close="readingNoteId=null" @edit="note=>{readingNoteId=null;editNote(note)}" @review="note=>{readingNoteId=null;openReview(note)}" />
     <NoteEditor v-if="noteEditorOpen && state" :note="editingNote" :start-ai="!editingNote&&startNoteAI" :error="noteError" @close="noteEditorOpen=false" @save="saveNote" @save-ai="saveOrganizedNote" @review="id=>{noteEditorOpen=false;reviewDue([id])}" />
     <div v-if="reviewCandidate" class="modal-overlay" @click.self="reviewCandidate=null"><section class="edit-dialog" role="dialog" aria-modal="true" aria-labelledby="review-title"><div class="dialog-title"><h2 id="review-title">{{reviewCandidate.title}}</h2><button class="icon-button" aria-label="关闭复习" @click="reviewCandidate=null">×</button></div><p class="subtle"><span v-if="reviewTotal>1">第 {{reviewTotal-reviewQueue.length+1}} / {{reviewTotal}} 道 · </span>先回想，再查看记录。</p><button v-if="!reviewRevealed" class="sf-button primary" @click="reviewRevealed=true">查看错题记录</button><template v-else><StudyDocument class="review-content" :content="reviewCandidate.content" /><NoteImages :attachments="reviewCandidate.attachments||[]" /><p v-if="reviewCandidate.reason" class="subtle">错误原因：{{reviewCandidate.reason}}</p><div class="review-actions"><button class="sf-button secondary" @click="reviewStudyNote(reviewCandidate,'again')">仍不会</button><button class="sf-button secondary" @click="reviewStudyNote(reviewCandidate,'hard')">有些困难</button><button class="sf-button secondary" @click="reviewStudyNote(reviewCandidate,'ok')">可以掌握</button><button class="sf-button primary" @click="reviewStudyNote(reviewCandidate,'easy')">熟练掌握</button></div></template></section></div>
     <input ref="backupFileInput" type="file" accept=".json,application/json" style="display:none" @change="onBackupFile">

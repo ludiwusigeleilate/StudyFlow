@@ -19,7 +19,7 @@ import {useToday} from '../lib/day-clock.mjs';
 import StudyDocument from '../components/StudyDocument.vue';
 import NoteImages from '../components/NoteImages.vue';
 import NoteAIOrganizer from '../components/NoteAIOrganizer.vue';
-import {noteOrganizationPrompt,parseOrganizedNote} from '../lib/notes.mjs';
+import {noteOrganizationPrompt,parseOrganizedNote,noteIsDue} from '../lib/notes.mjs';
 import {getSubjects} from '../lib/subjects.mjs';
 import {subjectsInLearningRequest} from '../lib/learning-profile.mjs';
 import {shiftDay} from '../lib/planner.mjs';
@@ -127,6 +127,7 @@ const focusPreviewTask=computed(()=>{
   return action?props.state.tasks.find(task=>task.id===action.taskId):null;
 });
 const todayTasks=computed(()=>props.state.tasks.filter(t=>taskOccursOn(t,today.value)&&(isTaskActive(t)||t.done)).sort((a,b)=>Number(a.done)-Number(b.done)||(taskDayView(a,today.value).start||'99').localeCompare(taskDayView(b,today.value).start||'99')));
+const dueReviews=computed(()=>props.state.notes.filter(n=>noteIsDue(n,today.value)).map(n=>n.id));
 const doneToday=computed(()=>todayTasks.value.filter(t=>t.done).length);
 const overdue=computed(()=>props.state.tasks.filter(t=>taskTimingState(t,today.value)==='overdue').length);
 const examEnabled=computed(()=>props.state.settings?.examToolsEnabled===true);
@@ -793,8 +794,20 @@ function windowText(window){return `${window.label} · ${window.kind==='busy'?'�
   <div v-if="active" class="native-page ai-page agent-home">
     <div class="agent-layout">
       <section class="agent-workbench" aria-label="通用任务智能体">
-        <div class="agent-conversation-heading"><span class="agent-avatar"><AppIcon name="ai"/></span><div><h1>小砚</h1><span>{{configured?'直接说你的需求，小砚会选择对应能力':'不连接模型也能安排学习和记录进度'}}</span></div><button v-if="messages.length" class="link-button agent-new-topic" :disabled="busy" @click="startTopic">新话题</button></div>
+        <div class="agent-conversation-heading"><div><h1>小砚</h1></div><button v-if="messages.length" class="link-button agent-new-topic" :disabled="busy" @click="startTopic">新话题</button></div>
         <div ref="chatLog" class="agent-thread" :class="{'has-messages':messages.length}">
+          <section v-if="!messages.length&&!activeDraft" class="day-sheet">
+            <header><h2>今天</h2><time>{{Number(today.slice(5,7))}} 月 {{Number(today.slice(8))}} 日　星期{{'日一二三四五六'[new Date(today+'T12:00').getDay()]}}</time></header>
+            <button v-for="task in todayTasks.slice(0,5)" :key="task.id" @click="task.done?emit('navigate','today'):emit('focus',task.id)">
+              <time>{{taskDayView(task,today).start||'待定'}}</time>
+              <span :class="{finished:task.done}">{{task.title}}</span>
+              <small>{{task.done?'已完成':'今日剩余 '+remainingOnDay(task,today,state.sessions)+' 分钟'}}</small>
+              <AppIcon :name="task.done?'check':'play'"/>
+            </button>
+            <button v-if="todayTasks.length>5" @click="emit('navigate','today')">查看全部 {{todayTasks.length}} 项</button>
+            <button v-if="dueReviews.length" class="day-reviews" @click="emit('review-due',dueReviews)"><AppIcon name="notes"/><span>复习到期错题</span><small>{{dueReviews.length}} 道</small>›</button>
+            <button v-if="configured" class="day-add" @click="emit('create')"><AppIcon name="plus"/>新建任务</button>
+          </section>
           <div v-if="!configured&&!messages.length&&!activeDraft" class="agent-mobile-start">
             <span>{{desktop?'连接模型后就能对话。也可以先从今天的计划开始。':'网页版可直接管理任务。使用小砚对话请打开电脑或手机应用。'}}</span>
             <button type="button" @click="emit('create')">新建任务 <span aria-hidden="true">＋</span></button>
@@ -805,9 +818,8 @@ function windowText(window){return `${window.label} · ${window.kind==='busy'?'�
             <button type="button" @click="prepare('按我的考研阶段、各科章节进度、近两周专注和待复习错题，避开课表占用，给我下一周的复习任务预览。每项写明完成标准。')">安排下周复习 <span aria-hidden="true">↗</span></button>
             <button type="button" @click="prepare('复盘近七天各科计划与实际投入，指出欠进度最多的科目，给一个今天能完成的补救建议。')">复盘近七天 <span aria-hidden="true">↗</span></button>
           </div>
-          <p v-else-if="!messages.length" class="agent-welcome agent-welcome-example">试试「把昨天没完成的英语任务挪到明天下午」或「上周我学了多久？」</p>
+
           <div v-if="configured&&!examEnabled&&includeContext&&!messages.length&&!activeDraft" class="agent-mobile-start">
-            <span>从一个问题开始</span>
             <button type="button" :disabled="busy" @click="prepare('查看今天的待办')">看看今天的待办 <span aria-hidden="true">↗</span></button>
             <button type="button" :disabled="busy" @click="prepare('复盘上周的学习情况')">复盘上周的学习 <span aria-hidden="true">↗</span></button>
           </div>
@@ -841,13 +853,14 @@ function windowText(window){return `${window.label} · ${window.kind==='busy'?'�
         <div class="agent-undo"><button v-if="canUndo" class="link-button" :disabled="busy" @click="undoActions">撤销上次助手调整</button><button v-if="canUndoPlan" class="link-button" :disabled="busy" @click="emit('undo-plan')">撤销上次生成计划</button></div>
         </div>
         <div v-if="desktop" class="agent-composer-area"><div v-if="selectedSkill?.skill||reviseDraft" class="agent-selected-skill"><span>{{selectedSkill?.skill?.title||'补充当前预览'}}</span><small v-if="reviseDraft">发送后更新当前预览</small></div>
-          <form class="agent-composer" @submit.prevent="ask()"><textarea ref="composer" v-model="question" rows="2" maxlength="8000" :disabled="busy" aria-label="学习问题" data-tour="agent-composer" placeholder="告诉小砚你接下来想做什么，也可以上传错题、笔记或课表图片…"></textarea><div class="agent-composer-bottom"><AgentSkillMenu :disabled="busy" @choose="skill=>chooseSkill(skill)" @example="skill=>chooseSkill(skill,true)" @image="imagePicker?.click()" @guide="emit('guide')"/><input ref="imagePicker" class="skill-image-input" type="file" accept="image/jpeg,image/png,image/webp" multiple :disabled="busy" aria-label="添加错题、笔记和课表图片" @change="addImages"><button v-if="!configured" type="button" class="sf-button primary agent-settings-link" @click="emit('connect')">连接模型</button><button v-else type="submit" class="sf-button primary" :disabled="(!question.trim()&&!images.length)||busy">{{loading?'思考中…':'发送'}}<span aria-hidden="true">↑</span></button></div></form>
+          <form class="agent-composer" @submit.prevent="ask()"><textarea ref="composer" v-model="question" rows="2" maxlength="8000" :disabled="busy" aria-label="学习问题" data-tour="agent-composer" placeholder="给小砚发消息，或添加图片…"></textarea><div class="agent-composer-bottom"><AgentSkillMenu :disabled="busy" @choose="skill=>chooseSkill(skill)" @example="skill=>chooseSkill(skill,true)" @image="imagePicker?.click()" @guide="emit('guide')"/><input ref="imagePicker" class="skill-image-input" type="file" accept="image/jpeg,image/png,image/webp" multiple :disabled="busy" aria-label="添加错题、笔记和课表图片" @change="addImages"><button v-if="!configured" type="button" class="sf-button primary agent-settings-link" @click="emit('connect')">连接模型</button><button v-else type="submit" class="sf-button primary" :disabled="(!question.trim()&&!images.length)||busy">{{loading?'思考中…':'发送'}}<span aria-hidden="true">↑</span></button></div></form>
           <NoteImages :attachments="images" :editable="!busy" @remove="id=>{images=images.filter(image=>image.id!==id);}"/><p v-if="preparingImages" class="setting-hint">正在压缩截图…</p><p v-if="images.length" class="setting-hint">{{imageHint}}</p>
 
         </div>
       </section>
       <aside class="agent-dayrail" aria-label="今日学习摘要">
-        <section class="agent-day-card"><div class="agent-section-label">{{today.replaceAll('-',' / ')}}</div><div class="agent-day-title"><h2>今日小计划</h2><button class="link-button" @click="emit('navigate','today')">查看全部 ↗</button></div><div class="agent-progress"><strong>{{doneToday}}<span> / {{todayTasks.length}}</span></strong><small>件小事，慢慢完成</small></div><div class="agent-progress-track"><span :style="{width:(todayTasks.length?doneToday/todayTasks.length*100:0)+'%'}"></span></div><button v-for="task in todayTasks.slice(0,3)" :key="task.id" class="agent-task" @click="task.done?emit('navigate','today'):emit('focus',task.id)"><span class="agent-task-check" :class="{done:task.done}"><AppIcon v-if="task.done" name="check"/></span><span><strong>{{task.title}}</strong><small>{{task.subject||taskCategoryLabel(task)}} · {{task.done?'已完成':'今日剩余 '+remainingOnDay(task,today,state.sessions)+' 分钟'}}</small></span><span>↗</span></button><p v-if="!todayTasks.length" class="setting-hint">今天还没有安排。</p><button v-if="overdue" class="agent-overdue" @click="prepare('只把已逾期且可移动的任务按原日期顺序排到最近空档，给我预览。')">{{overdue}} 项待办需要重新安排 <span>→</span></button></section>
+        <section v-if="messages.length||activeDraft" class="agent-day-card"><div class="agent-section-label">{{today.replaceAll('-',' / ')}}</div><div class="agent-day-title"><h2>今日任务</h2><button class="link-button" @click="emit('navigate','today')">查看全部 ↗</button></div><div class="agent-progress"><strong>{{doneToday}}<span> / {{todayTasks.length}}</span></strong><small>已完成</small></div><div class="agent-progress-track"><span :style="{width:(todayTasks.length?doneToday/todayTasks.length*100:0)+'%'}"></span></div><button v-for="task in todayTasks.slice(0,3)" :key="task.id" class="agent-task" @click="task.done?emit('navigate','today'):emit('focus',task.id)"><span class="agent-task-check" :class="{done:task.done}"><AppIcon v-if="task.done" name="check"/></span><span><strong>{{task.title}}</strong><small>{{task.subject||taskCategoryLabel(task)}} · {{task.done?'已完成':'今日剩余 '+remainingOnDay(task,today,state.sessions)+' 分钟'}}</small></span><span>↗</span></button><p v-if="!todayTasks.length" class="setting-hint">今天还没有安排。</p><button v-if="overdue" class="agent-overdue" @click="prepare('只把已逾期且可移动的任务按原日期顺序排到最近空档，给我预览。')">{{overdue}} 项待办需要重新安排 <span>→</span></button></section>
+        <button v-if="!messages.length&&!activeDraft&&overdue&&configured" class="agent-overdue" @click="prepare('只把已逾期且可移动的任务按原日期顺序排到最近空档，给我预览。')">重新安排 {{overdue}} 项逾期任务 →</button>
         <div class="agent-quote-card"><DailyQuote :date="today" :appearance="state.settings?.appearance"/></div>
         <section v-if="examEnabled" class="agent-journey"><StudyScenery/><span>{{state.profile?.examYear}} 考研</span><strong v-if="examDays!==null">还有 {{examDays}} 天</strong><small>{{state.examDateEstimated?'按预计日期规划，等待官方公布':'一步一步，走到想去的地方'}}</small></section>
       </aside>

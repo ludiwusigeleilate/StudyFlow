@@ -60,7 +60,7 @@ export function parseBackup(source) {
       actual:positive(t.actual),priority:['高','中','低'].includes(t.priority)?t.priority:'中',start:CLOCK.test(t.start)?t.start:'',end:CLOCK.test(t.end)?t.end:'',due:t.due,...taskDetails(t),...(Number.isSafeInteger(t.reviewNoteId)&&t.reviewNoteId>0?{reviewNoteId:t.reviewNoteId}:{})})),
     notes:s.notes.map(n=>({...(n.attachments!==undefined?{attachments:cleanAttachments(n.attachments)}:{}),id:Number(n.id),type:n.type==='mistake'?'mistake':'note',subject:short(n.subject,32)||'408',title:n.title,content:short(n.content,50000),reason:short(n.reason,10000),tags:short(n.tags,500),reviewed:!!n.reviewed,
       updated:DATE.test(n.updated)?n.updated:'',nextReview:DATE.test(n.nextReview)?n.nextReview:'',reviewCount:positive(n.reviewCount,10000),
-      ...(typeof n.chapter==='string'?{chapter:short(n.chapter,100)}:{}),...(typeof n.knowledgePoint==='string'?{knowledgePoint:short(n.knowledgePoint,120)}:{}),
+      ...(typeof n.textbook==='string'?{textbook:short(n.textbook,100)}:{}),...(typeof n.chapter==='string'?{chapter:short(n.chapter,100)}:{}),...(typeof n.knowledgePoint==='string'?{knowledgePoint:short(n.knowledgePoint,120)}:{}),
       ...(['again','hard','ok','easy'].includes(n.reviewLevel)?{reviewLevel:n.reviewLevel}:{}),
       ...(Number.isInteger(n.intervalDays)&&n.intervalDays>0?{intervalDays:Math.min(365,n.intervalDays)}:{}),...(Number.isFinite(n.easeFactor)?{easeFactor:Math.max(1.3,Math.min(3,n.easeFactor))}:{}),
       ...(Array.isArray(n.reviewHistory)?{reviewHistory:n.reviewHistory.slice(-120).filter(r=>DATE.test(r?.date)&&['again','hard','ok','easy'].includes(r?.level)).map(r=>({date:r.date,level:r.level}))}:{}),} )),
