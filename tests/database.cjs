@@ -8,7 +8,7 @@ const {openStudyDatabase}=require('../electron/database.cjs');
 
 const sample={
   tasks:[{id:1,title:'408 链表专题',subject:'408',minutes:150,done:false,status:'pending',actual:40,remainingMinutes:110,category:'work',priority:'高',start:'10:00',end:'11:00',due:'2026-10-12'}],
-  notes:[{id:101,type:'mistake',subject:'数学',title:'换元遗漏边界',content:'纠正上下限',reason:'粗心',tags:'定积分',reviewed:false,updated:'2026-10-11',nextReview:'2026-10-15',reviewCount:2}],
+  notes:[{id:101,type:'mistake',subject:'数学',chapter:'第五章 定积分',knowledgePoint:'定积分换元',title:'换元遗漏边界',content:'纠正上下限',reason:'粗心',tags:'定积分',reviewed:false,updated:'2026-10-11',nextReview:'2026-10-15',reviewCount:2}],
   sessions:[{id:501,taskId:1,subject:'408',date:'2026-10-11',minutes:15,taskProgressMinutes:15}],
   checkins:['2026-10-10','2026-10-11'],
   theme:'dark',page:'plan',mode:'flex',settings:{reminderTime:'10:00',reminderEnabled:true,examToolsEnabled:false},

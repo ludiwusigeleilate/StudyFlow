@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
-import { noteIsDue, normalizeNoteInput, queryNotes, reviewNote, validateNote } from '../src/lib/notes.mjs';
+import { parseOrganizedNote, noteIsDue, normalizeNoteInput, queryNotes, reviewNote, validateNote } from '../src/lib/notes.mjs';
 const day='2026-10-12';
+const body='公式\n\\frac{x²}{2} + [公式待核对]';
+const fields=parseOrganizedNote('{"subject":"数学","chapter":"积分","knowledgePoint":"换元法","title":"换元"}\n'+body,['数学']);
+assert.equal(fields.content,body);
+assert.equal(parseOrganizedNote(body,[]).content,body);
+assert.equal(parseOrganizedNote('{"subject":"未知"}\n'+body,['数学']).subject,'');
+assert.equal(queryNotes([fields,{...fields,chapter:'极限'}],{chapter:'积分',point:'换元法'}).length,1);
+assert.equal(queryNotes([fields],{query:'积分'}).length,1);
 const original={id:1,type:'mistake',subject:'408',title:'  链表  ',content:'错把尾节点 next 保留',reason:'粗心',tags:'链表，数据结构,链表',reviewed:false,reviewCount:0,nextReview:'',updated:day};
 assert.equal(noteIsDue(original,day),true);
 assert.equal(validateNote({...original,title:''}),'标题不能为空且最多 80 字。');

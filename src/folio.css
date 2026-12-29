@@ -1,0 +1,58 @@
+.app-shell.agent-redesign[data-appearance=journal]:not(.dark){
+  --bg:#f6f6f2;--surface:#fffefa;--surface-soft:#efefe9;--ink:#242e31;--muted:#626b69;
+  --line:#dedfd8;--blue:#21675e;--wash:#e1eee8
+}
+.app-shell.agent-redesign[data-appearance=ghibli]:not(.dark){
+  --bg:#f6f3e7;--surface:#fffcf3;--surface-soft:#efeddd;--ink:#38392c;--muted:#6a6956;
+  --line:#dfdecd;--blue:#556e40;--wash:#e5ebd7
+}
+.app-shell.agent-redesign[data-appearance] :is(.sf-panel,.edit-dialog,.agent-composer,.assistant-preview){
+  border-radius:14px!important;box-shadow:0 3px 14px #1e342808
+}
+.app-shell.agent-redesign[data-appearance] .sf-button{
+  border-radius:9px!important;box-shadow:none;min-height:38px;font-weight:550
+}
+.app-shell.agent-redesign[data-appearance] .sf-button.primary{background:var(--blue);color:var(--surface);border-color:var(--blue)}
+.app-shell.agent-redesign[data-appearance] .desktop-sidebar{background:var(--surface-soft)}
+.app-shell .native-page.notes-page{max-width:1080px;margin-inline:auto;width:100%;box-sizing:border-box}
+.notes-page .notes-subfilter{display:flex;align-items:center;justify-content:space-between}
+.folio-photo{float:right;width:clamp(72px,14vw,144px);aspect-ratio:4/3;padding:3px;border:1px solid var(--line);background:var(--surface);border-radius:9px;margin:0 0 10px 16px;cursor:pointer;overflow:hidden}
+.folio-photo img{width:100%;height:100%;object-fit:cover;object-position:top left;border-radius:6px}
+.folio-list .knowledge-card{display:flow-root}
+.folio-list .knowledge-footer{clear:both}
+.folio-list .knowledge-card .knowledge-tags{margin-top:6px}
+.folio-heading,.folio-heading>div,.folio-heading button,.folio-filters{display:flex;align-items:center;gap:10px}
+.folio-heading{justify-content:space-between;flex-wrap:wrap;margin-bottom:22px}
+.folio-heading h1{font:600 clamp(24px,3vw,32px)/1.4 "Songti SC",SimSun,serif;letter-spacing:.04em;margin:0}
+.folio-heading .app-icon{width:18px;height:18px}
+.notes-page .notes-filterbar{border-bottom:1px solid var(--line);padding-bottom:12px}
+.folio-filters{margin-top:16px;flex-wrap:wrap}
+.folio-filters :is(input,select){min-width:0;max-width:100%;box-sizing:border-box;background:var(--surface);border:1px solid var(--line);border-radius:9px;padding:9px 11px;color:var(--ink);font-size:13px;height:40px}
+.folio-filters select{flex:1 1 120px}
+.folio-filters input{flex:2 1 180px}
+.notes-page .notes-subfilter{margin:12px 0}
+.notes-page .empty-state{background:repeating-linear-gradient(transparent 0 29px,var(--line) 29px 30px);line-height:30px;text-align:center;padding:48px 16px}
+.notes-page .empty-state svg{width:34px;height:34px;color:var(--blue)}
+.notes-page .empty-state h3{margin:0;color:var(--ink)}
+.app-shell[data-appearance] .folio-list .knowledge-card{
+  border:0;border-top:1px solid var(--line);border-radius:0!important;background:none;box-shadow:none;
+  padding:20px 8px;overflow-wrap:anywhere
+}
+.folio-list .knowledge-card h3{margin:10px 0 4px}
+.folio-list .knowledge-card .note-open{font-size:18px;line-height:1.5;color:var(--ink);font-weight:600;text-align:left}
+.folio-list .knowledge-type.mistake,.folio-list .knowledge-due{color:#ac512c;background:#ffeadc}
+.folio-path{color:var(--muted);font-size:13px;margin:5px 0}
+.folio-path button{color:var(--blue);font:inherit;border:none;padding:4px 0;background:none;cursor:pointer}
+.folio-path button:hover{text-decoration:underline}
+.folio-list .knowledge-preview{margin:6px 0;color:var(--muted);line-height:1.75}
+.folio-list .knowledge-footer{border:0;padding:0;margin:10px 0 0;flex-wrap:wrap}
+.folio-list .knowledge-tags:empty{display:none}
+.notes-ai-organizer .notes-ai-upload{border:1px dashed var(--blue);background:var(--wash);padding:14px;border-radius:12px}
+@media(max-width:680px){
+  .folio-heading>div{width:100%}
+  .folio-heading button{flex:1;padding:9px 4px;justify-content:center;font-size:13px;gap:5px}
+  .folio-filters{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+  .folio-filters select{width:100%;font-size:12px;padding:5px}
+  .folio-filters input{grid-column:1/-1;width:100%}
+  .folio-list .knowledge-footer button,.folio-path button{min-height:38px}
+}

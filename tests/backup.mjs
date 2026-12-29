@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import {createBackup,parseBackup} from '../src/lib/backup.mjs';
 const source={tasks:[{id:1,title:'408',due:'2026-10-12'}],notes:[],sessions:[],checkins:['2026-10-12'],theme:'dark',mode:'flex',focusDraft:{status:'running'},page:'focus'};
+const note={id:5,type:'note',title:'导数',subject:'数学',chapter:'第二章',knowledgePoint:'求导法则',content:'正文',updated:'2026-10-12'};
+const imported=parseBackup(createBackup({...source,notes:[note]})).notes[0];
+assert.equal(imported.chapter,note.chapter);
+assert.equal(imported.knowledgePoint,note.knowledgePoint);
 const encoded=createBackup(source);
 const restored=parseBackup(encoded);
 assert.equal(restored.tasks[0].title,'408');

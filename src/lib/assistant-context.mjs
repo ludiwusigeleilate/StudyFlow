@@ -136,7 +136,7 @@ function profileWithProgress(state){
 }
 
 function allLearningData(state,request,now,history){
- const notes=(state.notes||[]).map(note=>({id:note.id,type:note.type,subject:note.subject,title:note.title,content:note.content||'',reason:note.reason||'',tags:note.tags||'',knowledgePoint:note.knowledgePoint||'',reviewed:!!note.reviewed,reviewCount:note.reviewCount||0,intervalDays:note.intervalDays||0,nextReview:note.nextReview||'',reviewHistory:note.reviewHistory||[],attachments:(note.attachments||[]).map(({name,width,height})=>({name,width,height}))}));
+ const notes=(state.notes||[]).map(note=>({id:note.id,type:note.type,subject:note.subject,title:note.title,content:note.content||'',reason:note.reason||'',tags:note.tags||'',chapter:note.chapter||'',knowledgePoint:note.knowledgePoint||'',reviewed:!!note.reviewed,reviewCount:note.reviewCount||0,intervalDays:note.intervalDays||0,nextReview:note.nextReview||'',reviewHistory:note.reviewHistory||[],attachments:(note.attachments||[]).map(({name,width,height})=>({name,width,height}))}));
  const sessions=(state.sessions||[]).map(session=>pick(session,['id','taskId','subject','date','minutes']));
  const habits=(state.habits||[]).map(habit=>pick(habit,['id','name','icon','active','createdAt','weekdays','goal','unit','archivedAt']));
  const habitLogs=(state.habitLogs||[]).map(log=>pick(log,['id','habitId','date','value']));

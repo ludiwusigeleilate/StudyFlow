@@ -6,6 +6,7 @@ import './mobile.css';
 import './experience.css';
 import './agent.css';
 import './mobile-workspace.css';
+import './folio.css';
 
 async function start(){
   if (!window.studyflowDesktop && (import.meta.env.VITE_MOBILE_PREVIEW === 'true' || window.Capacitor?.isNativePlatform?.())) {

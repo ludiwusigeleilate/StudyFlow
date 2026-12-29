@@ -19,7 +19,7 @@ import {useToday} from '../lib/day-clock.mjs';
 import StudyDocument from '../components/StudyDocument.vue';
 import NoteImages from '../components/NoteImages.vue';
 import NoteAIOrganizer from '../components/NoteAIOrganizer.vue';
-import {noteOrganizationPrompt} from '../lib/notes.mjs';
+import {noteOrganizationPrompt,parseOrganizedNote} from '../lib/notes.mjs';
 import {getSubjects} from '../lib/subjects.mjs';
 import {subjectsInLearningRequest} from '../lib/learning-profile.mjs';
 import {shiftDay} from '../lib/planner.mjs';
@@ -607,13 +607,13 @@ async function ask(text=question.value,retry=null){
       const noteSource=prompt.replace(/^\/(?:整理|organize-notes)\s*/i,'').trim();
       const noteType=/笔记|知识/.test(noteSource)&&!/错题/.test(noteSource)?'note':'mistake';
       phase.value='正在整理文字和图片，请准备核对公式…';
-      const response=await askModel({provider:selectedProvider,purpose:'note_organize',question:noteOrganizationPrompt(noteSource,noteType),images:payload.images});
+      const response=await askModel({provider:selectedProvider,purpose:'note_organize',question:noteOrganizationPrompt(noteSource,noteType,getSubjects(props.state)),images:payload.images});
       if(!currentRequest())return;
       if(!response?.ok)throw Error(response?.error||'整理暂时不可用');
-      const content=String(response.answer||'').trim();
+      const organized=parseOrganizedNote(response.answer,getSubjects(props.state)),{content}=organized;
       if(!content)throw Error('模型没有返回整理内容。原文和图片仍在，可重试。');
       const matchedSubjects=subjectsInLearningRequest(props.state,noteSource);
-      appendMessage({role:'ai',content,service,question:prompt,organization:{type:noteType,subject:matchedSubjects.length===1?matchedSubjects[0]:'',title:noteSource.split(/\r?\n/)[0].slice(0,80)||'错题整理',source:noteSource,content,attachments}});
+      appendMessage({role:'ai',content,service,question:prompt,organization:{draftId:crypto.randomUUID(),...organized,type:noteType,subject:matchedSubjects.length===1?matchedSubjects[0]:organized.subject||'',title:organized.title||noteSource.split(/\r?\n/)[0].slice(0,80)||'错题整理',source:noteSource,attachments}});
       question.value='';images.value=[];return;
     }
     const toolSummary=results.length?'已核对 '+results.length+' 项查询'+(results.some(result=>!result.ok)?'，部分资料不足':''):'';
@@ -832,7 +832,7 @@ function windowText(window){return `${window.label} · ${window.kind==='busy'?'�
             <button v-if="msg.organization?.saved&&state.notes.some(note=>note.id===msg.organization.noteId&&note.type==='mistake')" class="link-button answer-save" @click="emit('review-due',[msg.organization.noteId])">复习这道错题</button>
             <button v-else-if="msg.role==='ai'&&!msg.review&&!msg.local" class="link-button answer-save" @click="emit('save-answer',{title:msg.question,content:documentText(msg.content)})"><AppIcon name="notes"/> 保存为笔记</button></article>
         </div>
-         <div v-if="noteDraft"><button class="link-button" @click="noteDraft=null">关闭整理草稿</button><NoteAIOrganizer :subjects="getSubjects(state)" :initial-draft="noteDraft" @save="saveNoteDraft" @connected="refreshStatus(true)"/></div>
+         <div v-if="noteDraft"><button class="link-button" @click="noteDraft=null">关闭整理草稿</button><NoteAIOrganizer :key="noteDraft.draftId" :subjects="getSubjects(state)" :initial-draft="noteDraft" @save="saveNoteDraft" @connected="refreshStatus(true)"/></div>
          <p v-if="loading" class="agent-thinking" role="status"><span class="agent-live-dot"></span>{{phase||'正在理解你的目标，整理相关学习资料…'}}<button class="link-button" @click="stop">停止</button></p>
                    <button v-if="activeDraft&&!previewOpen" type="button" ref="previewReopen" class="agent-preview-reopen" @click="previewOpen=true"><span><strong>待确认清单</strong><small>{{draftCount}} 项待检查 · 尚未写入</small></span><span aria-hidden="true">查看清单 ↗</span></button>
 <p v-if="resultMessage" class="good-status" role="status">{{resultMessage}}</p><p v-if="error" class="form-error" role="alert">{{error}}</p>
