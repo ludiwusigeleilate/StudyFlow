@@ -618,6 +618,7 @@ function toggleTask(id) {
  const error=taskChangeError(tasks,[id]);
  if(error){notify(error);return;}
  commit({tasks});
+ if(task&&!task.done&&!dataError.value)notify('✓ 已完成 · '+task.title);
 }
 function batchTasks({ids,action,date}){
  if(!state.value||!Array.isArray(ids))return;const records=state.value.tasks.filter(t=>ids.includes(t.id));

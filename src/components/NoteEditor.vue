@@ -37,7 +37,7 @@ function insertTemplate(){const selected=NOTE_TEMPLATES.find(t=>t.id===template.
 <template>
  <div class="modal-overlay" @click.self="emit('close')"><section class="edit-dialog note-edit-dialog" role="dialog" aria-modal="true" aria-labelledby="note-editor-title">
    <div class="dialog-title"><div><div class="eyebrow">学习资料</div><h2 id="note-editor-title">{{ note?.id!=null ? '编辑学习记录' : '新建学习记录' }}</h2></div><button class="icon-button" @click="emit('close')" aria-label="关闭">×</button></div>
-   <div v-if="!note" class="note-view-tabs" role="group" aria-label="新建方式">
+   <div v-if="!note" v-glide class="note-view-tabs glide" role="group" aria-label="新建方式">
      <button type="button" :class="{active:entryMode==='manual'}" :aria-pressed="entryMode==='manual'" @click="selectMode('manual')">手动记录</button>
      <button type="button" :class="{active:entryMode==='ai'}" :aria-pressed="entryMode==='ai'" @click="selectMode('ai')">AI 整理</button>
    </div>
@@ -48,7 +48,7 @@ function insertTemplate(){const selected=NOTE_TEMPLATES.find(t=>t.id===template.
      <div class="form-grid"><label class="field">记录类型<select v-model="form.type"><option value="mistake">错题</option><option value="note">知识笔记</option></select></label><label class="field">学习科目<select v-model="form.subject"><option v-for="subject in subjects" :key="subject">{{subject}}</option></select></label></div>
      <label class="field note-form-row">标题<input v-model="form.title" maxlength="80" required placeholder="例如：二叉树遍历顺序容易弄错" /></label>
      <div class="note-writing-area">
-       <div class="note-writing-toolbar"><div class="note-template-tools"><select v-model="template" aria-label="笔记模板"><option v-for="item in NOTE_TEMPLATES" :key="item.id" :value="item.id">{{item.label}}</option></select><button type="button" class="link-button" @click="insertTemplate">插入模板</button></div><div class="note-view-tabs" role="group" aria-label="正文视图"><button type="button" :aria-pressed="!preview" :class="{active:!preview}" @click="preview=false">编辑</button><button type="button" :aria-pressed="preview" :class="{active:preview}" @click="preview=true">预览</button></div></div>
+       <div class="note-writing-toolbar"><div class="note-template-tools"><select v-model="template" aria-label="笔记模板"><option v-for="item in NOTE_TEMPLATES" :key="item.id" :value="item.id">{{item.label}}</option></select><button type="button" class="link-button" @click="insertTemplate">插入模板</button></div><div v-glide class="note-view-tabs glide" role="group" aria-label="正文视图"><button type="button" :aria-pressed="!preview" :class="{active:!preview}" @click="preview=false">编辑</button><button type="button" :aria-pressed="preview" :class="{active:preview}" @click="preview=true">预览</button></div></div>
        <div v-if="!preview" class="note-section-tools"><button type="button" @click="insert('知识要点：\n')">插入小节</button><button type="button" @click="insert('1. 第一步\n2. 第二步\n3. 检查结果')">插入步骤</button><span>用“标题：”单独一行创建小节</span></div>
        <label v-if="!preview" class="field note-body-field">正文<textarea ref="bodyInput" v-model="form.content" rows="10" maxlength="50000" :required="!form.attachments.length" placeholder="写下学习内容。小节标题独占一行，正文之间留空行。"></textarea></label>
        <section v-else class="note-document-preview" aria-label="笔记排版预览"><h3>{{form.title||'未命名笔记'}}</h3><StudyDocument v-if="form.content.trim()" :content="form.content"/><p v-else class="subtle">填写正文后，可以在这里查看排版效果。</p></section>

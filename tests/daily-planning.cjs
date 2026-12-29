@@ -33,6 +33,12 @@ const {chromium} = require('playwright');
       const next=page.locator('.next-focus');
       assert.match(await next.innerText(),/数学练习.*20 分钟/);
       await nav.getByRole('button',{name:width<600?'计划':'计划与日历',exact:true}).click();
+      const filters=page.getByRole('group',{name:'按任务状态筛选'});
+      await filters.getByRole('button',{name:'全部',exact:true}).click();
+      const blocked=page.locator('.sf-task-row').filter({hasText:'订正'}).locator('.task-checkbox');
+      await blocked.click();
+      assert.equal(await blocked.getAttribute('aria-pressed'),'false');
+      assert.equal(await page.locator('.just-checked').count(),0,'a blocked task must not play a completion cue');
       await page.getByRole('button',{name:'日历视图'}).click();
       assert.match(await page.locator('.calendar-task-row').filter({hasText:'数学练习'}).innerText(),/当日剩余 20 分钟/);
       if(width>600){
