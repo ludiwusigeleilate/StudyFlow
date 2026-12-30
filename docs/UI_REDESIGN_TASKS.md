@@ -29,6 +29,7 @@
 - [x] 上浮标签输入框在弹窗打开时主动聚焦，不再停留在触发按钮上
 - [x] 专注计时「今日累计」改为「整小时 + 剩余分钟」，避免出现「2 小时 40 分」与「2.7 小时」口径混用
 - [x] 今日完成率为 0% 时隐藏仪表盘圆点，避免顶部出现孤立红点
+- [x] 侧栏当前导航项在鼠标悬停时被 hover 样式覆盖、深色墨底丢失；hover 现在只作用于非当前项（`src/style.css`）
 
 ### 验证记录
 
@@ -39,6 +40,8 @@
   - 820×900（移动端顶部标签布局）
   - 均无横向溢出，控制台无报错
 - [x] 交互实测：任务新建（校验失败与成功提交）、笔记搜索展开与筛选、只看待复习开关、新建记录弹窗与 `Esc` 关闭、柱状图悬停提示、任务勾选、专注开始/暂停/滑动保存、不足一分钟不记账、日历年/月视图切换、统计周期切换、夜读切换
+- [x] `npm run test:ui`：10 组 Chromium 界面回归通过（已纳入 Windows 校验工作流）
+- [x] `npm run test:electron`：真实 Electron 窗口冒烟通过——隔离 `userData`，1360×860 窗口，九页切换与夜读，preload 39 个 API，新建任务经 IPC 写入真实 SQLite 并在重新载入后保留，无控制台与主进程错误
 
 ### 2026-12-30 云端回归
 
@@ -53,18 +56,24 @@
 
 Node.js 24 下运行 `npm ci` 和 `npm run verify`。可选的界面回归脚本读取刚构建的 `dist`，用 Playwright 拦截网络请求并提供本地构建文件，不需要账号、数据库或真实密钥。
 
-```sh
-npm install --no-save --package-lock=false playwright@1.62.1
-npx playwright install chromium
-node tests/ui-smoke.cjs
+```powershell
+$lib = Join-Path $env:TEMP 'studyflow-ui-lib'
+npm install --prefix $lib --no-save --package-lock=false playwright@1.62.1
+$env:NODE_PATH = Join-Path $lib 'node_modules'
+node (Join-Path $lib 'node_modules\playwright\cli.js') install chromium
+npm run test:ui
+npm run test:electron
 ```
 
-已有 Chromium 时可通过环境变量 `CHROMIUM_PATH` 指定可执行文件，省略浏览器下载步骤。界面检查独立于 `npm run verify`，不改变 Windows 打包工作流。
+已有 Chromium 时设置 `$env:CHROMIUM_PATH = 'C:\Program Files\Google\Chrome\Application\chrome.exe'`（默认路径）可省略浏览器下载步骤。Playwright 装在临时目录并通过 `NODE_PATH` 加载，不改动项目依赖与 `package-lock.json`；界面检查独立于 `npm run verify`，不改变 Windows 打包工作流。GitHub 的 `windows-validation.yml` 会在打包前自动运行 `npm run test:ui`。
+
+`npm run test:electron` 是可选的真实窗口冒烟：`tests/electron-smoke-main.cjs` 先把 `userData` 与 `sessionData` 指向系统临时目录，再加载真实主进程入口，不会接触本机正在使用的学习数据；需要先 `npm run build`，并可在有 Electron 二进制与 Playwright 的 Windows 上运行。截图输出到 `%TEMP%\studyflow-electron-smoke\shots`。
 
 ## 接下来要做
 
 ### 桌面实机走查
 
+- [x] 自动化 Electron 真窗口冒烟：1360×860、九页切换与夜读、preload 与 SQLite 读写（`npm run test:electron`，数据目录隔离在临时目录）
 - [ ] 在 Electron 窗口中人工过一遍 9 个页面（1360×860 与最小 1040×690），核对标题栏、滚动区域与侧栏底部
 - [ ] 用真实开发数据回归：空数据引导态、旧版 v1/v2 数据升级后的界面、超长任务标题与标签、大量任务/笔记的滚动表现
 - [ ] 核对托盘、每日通知、休息计时结束通知在夜读主题下的系统观感
@@ -77,9 +86,10 @@ node tests/ui-smoke.cjs
 
 ### 体验与可访问性
 
-- [ ] 键盘与屏幕阅读器走查：Tab 顺序、焦点可见性、弹窗焦点管理、滑动确认的 `→`/`Enter` 操作、图表列的无障碍描述
-- [ ] 高 DPI（125% / 150%）与字体回退检查：未安装 Noto Serif SC / Noto Sans SC 时的显示效果
-- [ ] 补充 560px 以下窄屏与触屏设备实测，重点检查搜索框展开、弹窗底部按钮与滑动确认手势
+- [x] 键盘走查：Tab 顺序、弹窗焦点圈闭与还原、滑动确认的 `→`/`Enter` 操作、图表列的无障碍描述（`tests/ui-smoke.cjs` 自动回归覆盖）
+- [ ] 屏幕阅读器（NVDA 等）人工走查：九个页面的朗读顺序与图表描述
+- [ ] 高 DPI（125% / 150%）与字体回退检查：Windows 实机缩放，以及未安装 Noto Serif SC / Noto Sans SC 时的显示效果（当前自动回归只在 Chromium 中模拟缩放，本机已装 Noto）
+- [ ] 补充 560px 以下窄屏与触屏设备实测，重点检查搜索框展开、弹窗底部按钮与滑动确认手势（320 / 390 / 560 布局与合成触控已在 Chromium 模拟通过，真机待测）
 - [x] 已通过分批渲染减少大列表首次打开时创建的节点数
 
 ### 发布前（沿用发布检查表）

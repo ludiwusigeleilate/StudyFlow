@@ -18,6 +18,8 @@
 - [x] 云端最近 30 版本触发器及恢复界面、账号注销级联外键 SQL
 - [x] HTTPS 更新源配置及 NSIS 更新检查、下载、确认安装代码
 - [x] `npm run verify`：21 个脚本与 Vite 构建通过
+- [x] `npm run test:ui`：Chromium 界面回归通过（已纳入 `windows-validation.yml`，Playwright 临时安装，不进入安装包依赖）
+- [x] `npm run test:electron`：Electron 真窗口冒烟通过（隔离 `userData`，九页、夜读、preload IPC 与 SQLite 持久化；Windows 缩放下的人工走查仍待做）
 
 ## 面向其他学生正式公开发布前
 
@@ -34,7 +36,7 @@
 - [ ] 配置正式更新 HTTPS 发行源（`cloud/studyflow-updates.json`），上传签名后的 `.exe` 与 `latest.yml`，实际演练旧版升级
 - [ ] Windows 代码签名证书与受信任分发地址，验证 SmartScreen 与更新来源
 - [ ] 如发行 Tauri 轻量版，完成独立原生移植与 WebView2/Win10/Win11 真机兼容测试（当前仅 Electron 完整版）
-- [ ] 增加 UI 自动化、屏幕阅读器和键盘可达性验收
+- [ ] 屏幕阅读器（NVDA 等）人工走查与真实设备键盘验收（UI 自动化与键盘焦点回归已由 `tests/ui-smoke.cjs` 覆盖）
 
 ## 当前发行限制
 

@@ -36,6 +36,8 @@ npm run verify
 npm run dev
 ```
 
+可选界面回归：`npm run test:ui` 读取 `dist` 在 Chromium 中检查九个页面的布局与交互，`npm run test:electron` 在真实 Electron 窗口中以隔离数据目录做启动、九页与 SQLite 读写冒烟（需先 `npm run build`）。两者都需要 Playwright，安装方法见 [`docs/UI_REDESIGN_TASKS.md`](docs/UI_REDESIGN_TASKS.md)；GitHub 的 Windows 校验工作流会自动运行 `test:ui`。
+
 Windows 安装程序：`npm run build:win`。免安装便携 EXE：`npm run build:portable`。成品位于 `release/`。在其他操作系统交叉打包可能需要额外构建组件；正式发布前需要 Windows 10/11 真机验收和代码签名。
 
 如果开发电脑不是 Windows，可把源码放入自己的 GitHub 仓库并运行 `.github/workflows/windows-validation.yml`。该工作流只生成**待验收的未签名安装候选**，不会自动公开发布。正式自动更新可选择发行方自己的 HTTPS 文件服务器，或 `cloud/studyflow-updates.json` 中的 GitHub Releases（`provider: "github"`、`owner`、`repo`）配置。更新服务必须先创建正式、可持续访问的版本仓库并签名 installer；不可把此处的测试候选当成正式版。

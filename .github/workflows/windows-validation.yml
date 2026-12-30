@@ -27,6 +27,22 @@ jobs:
       - name: Test and build
         run: npm run verify
 
+      - name: UI regression
+        shell: pwsh
+        run: |
+          # 临时目录安装 Playwright，不改动项目依赖与 package-lock.json
+          $lib = Join-Path $env:RUNNER_TEMP 'studyflow-ui-test'
+          npm install --prefix $lib --no-save --package-lock=false playwright@1.62.1
+          $env:NODE_PATH = Join-Path $lib 'node_modules'
+          $chrome = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
+          if (Test-Path $chrome) {
+            $env:CHROMIUM_PATH = $chrome
+          } else {
+            $env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $env:RUNNER_TEMP 'ms-playwright'
+            node (Join-Path $lib 'node_modules\playwright\cli.js') install chromium
+          }
+          npm run test:ui
+
       - name: Build Windows installer
         run: npm run build:win
         env:
