@@ -3,6 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const os=require('node:os');
 const path=require('node:path');
+const {DatabaseSync}=require('node:sqlite');
 const {createWorkspaceStore,identityKey}=require('../electron/workspaces.cjs');
 
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'studyflow-workspaces-'));
@@ -51,5 +52,26 @@ try{
   reopened.switchTo(b);
   assert.equal(reopened.loadState().profile.nickname,'B','purge must not erase another account');
   reopened.close();
+
+  // 新版工作区把同步基线存放在 SQLite 的 sync_state 表；没有基线文件时应回退读取，文件写入后优先用文件。
+  const legacyBase={updatedAt:'2026-12-29T00:00:00Z',snapshot:empty()};
+  const workspaceB=path.join(dir,'profiles',identityKey(b),'studyflow.sqlite');
+  const raw=new DatabaseSync(workspaceB);
+  raw.prepare('INSERT OR REPLACE INTO sync_state(id,json) VALUES (1,?)').run(JSON.stringify({revision:7,dirty:false,base:legacyBase}));
+  raw.close();
+  const bridged=createWorkspaceStore({baseDir:dir});
+  try{
+    bridged.switchTo(b);
+    assert.deepEqual(bridged.readSyncBase(),legacyBase,'sync base falls back to SQLite sync_state when no baseline file exists');
+    bridged.writeSyncBase({updatedAt:'2026-12-30T00:00:00Z',snapshot:{...empty(),theme:'dark'}});
+    assert.equal(bridged.readSyncBase().updatedAt,'2026-12-30T00:00:00Z','baseline file takes precedence once written');
+    const stored=new DatabaseSync(workspaceB,{readOnly:true});
+    const syncMeta=JSON.parse(stored.prepare('SELECT json FROM sync_state WHERE id=1').get().json);
+    stored.close();
+    assert.equal(syncMeta.base.updatedAt,'2026-12-30T00:00:00Z','baseline file writes also update SQLite sync_state for newer versions');
+    assert.equal(syncMeta.dirty,false,'acknowledged baseline clears shared pending flag');
+    fs.unlinkSync(path.join(dir,'profiles',identityKey(b),'cloud-sync-base.json'));
+    assert.equal(bridged.readSyncBase().updatedAt,'2026-12-30T00:00:00Z','written SQLite baseline survives removal of bridge file');
+  }finally{bridged.close();}
   console.log('PASS WORKSPACES: private SQLite by user, non-destructive guest migration, isolated backups');
-}finally{fs.rmSync(dir,{recursive:true,force:true});}
+}finally{fs.rmSync(dir,{recursive:true,force:true,maxRetries:10,retryDelay:100});}

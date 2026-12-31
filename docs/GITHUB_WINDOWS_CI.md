@@ -1,6 +1,6 @@
 # StudyFlow Windows 构建与验收
 
-本说明针对独立的 `StudyFlow` GitHub 仓库。建议开发阶段将**源码仓库设为 Private**。当前 `1.5.0-rc.1` 仍是待 Windows 真机验收的候选版，不代表已经正式发布。
+本说明针对独立的 `StudyFlow` GitHub 仓库。建议开发阶段将**源码仓库设为 Private**。当前 `1.5.0-rc.2` 仍是待 Windows 真机验收的候选版，不代表已经正式发布。
 
 ## 首次接入
 

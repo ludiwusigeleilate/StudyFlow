@@ -1,6 +1,6 @@
 {
   "name": "studyflow-desktop",
-  "version": "1.5.0-rc.1",
+  "version": "1.5.0-rc.2",
   "private": true,
   "description": "StudyFlow — Windows 考研学习管理桌面软件",
   "main": "electron/main.cjs",
@@ -13,7 +13,7 @@
     "start": "electron .",
     "build:win": "npm run build && electron-builder --win nsis --x64 --publish never",
     "build:portable": "npm run build && electron-builder --win portable --x64 --publish never",
-    "test": "node tests/prototype.cjs && node tests/planner.mjs && node tests/focus.mjs && node tests/focus-persistence.mjs && node tests/notes.mjs && node tests/metrics.mjs && node tests/assistant.mjs && node tests/backup.mjs && node tests/save-queue.mjs && node tests/reminder.cjs && node tests/database.cjs && node tests/workspaces.cjs && node tests/desktop.cjs && node tests/portable.cjs && node tests/ai.cjs && node tests/ai-vault.cjs && node tests/cloudbase.cjs && node tests/cloud-recovery.cjs && node tests/sync-merge.cjs && node tests/updater.cjs && node tests/secure-session.cjs",
+    "test": "node tests/prototype.cjs && node tests/planner.mjs && node tests/focus.mjs && node tests/focus-persistence.mjs && node tests/notes.mjs && node tests/metrics.mjs && node tests/assistant.mjs && node tests/backup.mjs && node tests/save-queue.mjs && node tests/reminder.cjs && node tests/database.cjs && node tests/workspaces.cjs && node tests/desktop.cjs && node tests/portable.cjs && node tests/ai.cjs && node tests/ai-vault.cjs && node tests/cloudbase.cjs && node tests/cloud-recovery.cjs && node tests/sync-merge.cjs && node tests/updater.cjs && node tests/secure-session.cjs && node tests/postgres-cloud.cjs",
     "verify": "npm run test && npm run build",
     "test:ui": "node tests/ui-smoke.cjs",
     "test:electron": "node tests/electron-smoke.cjs"

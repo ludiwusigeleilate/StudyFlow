@@ -7,7 +7,8 @@ const { openStudyDatabase } = require('./database.cjs');
 const { createWorkspaceStore } = require('./workspaces.cjs');
 const { createAIService } = require('./ai-service.cjs');
 const { createAIKeyVault } = require('./ai-key-vault.cjs');
-const { createCloudBaseService } = require('./cloudbase-service.cjs');
+const { createCloudService } = require('./cloud-service.cjs');
+const { createCloudConnectionStore } = require('./cloud-connection-store.cjs');
 const {createUpdateService}=require('./update-service.cjs');
 const {autoUpdater}=require('electron-updater');
 const { createSecureSessionStore } = require('./secure-session.cjs');
@@ -36,11 +37,21 @@ let updateService;
 let updateInterval;
 // Electron's Chromium network stack honors Windows system proxy settings.
 // Keep the function lazy: net.fetch is only available after app.ready.
-const cloudService=createCloudBaseService({fetchImpl:(url,options)=>net.fetch(url,options),onSessionChanged:record=>{
+const cloudService=createCloudService({fetchImpl:(url,options)=>net.fetch(url,options),onSessionChanged:record=>{
   try{secureSessionStore?.save(record);}catch(error){console.warn('云端登录状态未能安全保存：',error.message);}
 }});
 
+function readLegacyCloudConnection(){
+  try{
+    return createCloudConnectionStore(path.join(app.getPath('userData'),'cloud-connection.json')).load();
+  }catch(error){
+    console.warn('忽略无效的旧版云连接配置：',error.message);
+    return null;
+  }
+}
+
 function initializeCloudAccount(){
+  cloudInitPromise=Promise.resolve();
   secureSessionStore=createSecureSessionStore(path.join(app.getPath('userData'),'cloud-session.enc'),safeStorage);
   const stored=secureSessionStore.load();
   const configPath=cloudConfigPath({development:isDev,sourceRoot:path.join(__dirname,'..'),
@@ -48,19 +59,34 @@ function initializeCloudAccount(){
   const bundledConfigPath=path.join(__dirname,'..','cloud','studyflow-cloud.json');
   const publicConfig=readPublicCloudConfig(fs.existsSync(configPath)?configPath:bundledConfigPath);
   cloudSetupError=publicConfig.error||'';
-  let selected=null;
-  if(publicConfig.configured){
-    selected=publicConfig.configuration;
-    cloudService.configure(selected,{publicProject:true});
-  }else if(stored?.provider==='cloudbase'){
-    selected={provider:'cloudbase',envId:stored.envId,anonKey:stored.anonKey};
-    cloudService.configure(selected);
+  if(publicConfig.configured)cloudService.configure(publicConfig.configuration,{publicProject:true});
+  // 兼容旧版本保存的登录状态：如果原账号属于自建学习服务器，就沿用原连接配置，
+  // 不能因为发布者默认项目不同而打开空的访客工作区。
+  if(stored&&!cloudService.matchesConfiguration(stored)){
+    const result=cloudService.configure(stored,{publicProject:true});
+    if(result.ok)cloudSetupError='';
   }
   if(stored&&cloudService.matchesConfiguration(stored)){
+    let restored=false;
+    if(typeof cloudService.restoreOffline==='function'){
+      try{restored=cloudService.restoreOffline(stored)===true;}catch{restored=false;}
+    }
+    if(restored&&stored.userId){
+      // 先打开原账号工作区，再按需联网刷新令牌；离线启动也能立即读取本地记录。
+      workspaces.switchTo({envId:stored.envId,userId:stored.userId});
+      return;
+    }
     cloudInitPromise=cloudService.resume(stored.refreshToken,stored.email).then(result=>{
       if(result.ok)workspaces.switchTo({envId:cloudService.status().envId,userId:result.user.id});
       else console.warn('云端自动登录未完成，可从账号中心重试登录');
     });
+    return;
+  }
+  // 没有可用登录状态时，沿用旧版本保存的自建服务器连接，让登录表单连接到原来的服务器。
+  const legacy=readLegacyCloudConnection();
+  if(legacy&&!cloudService.matchesConfiguration(legacy)){
+    const result=cloudService.configure(legacy,{publicProject:true});
+    if(result.ok)cloudSetupError='';
   }
 }
 

@@ -85,13 +85,19 @@ function createWorkspaceStore({baseDir,dbFactory=openStudyDatabase,fsImpl=fs}={}
       const data=JSON.parse(fsImpl.readFileSync(file,'utf8'));
       if(!data||typeof data.updatedAt!=='string'||!data.snapshot)return null;
       return data;
-    }catch(error){if(error?.code==='ENOENT')return null;throw error;}
+    }catch(error){
+      if(error?.code!=='ENOENT')throw error;
+      // 新版工作区把同步基线保存在 SQLite 的 sync_state 表中，没有基线文件时回退读取。
+      return typeof database.readSyncBase==='function'?database.readSyncBase():null;
+    }
   }
   function writeSyncBase(data){
     if(scope==='guest')throw new Error('访客区不支持云同步');
     if(!data||typeof data.updatedAt!=='string'||!data.snapshot)throw new Error('同步基线无效');
     const content=JSON.stringify(data);
     if(content.length>8_000_000)throw new Error('同步基线超出容量');
+    // 同步写回新版的 sync_state 基线，之后切回新版时双方使用同一份基线。
+    if(typeof database.writeSyncBase==='function')database.writeSyncBase(data);
     const target=syncBasePath(),temp=`${target}.tmp`;
     fsImpl.mkdirSync(path.dirname(target),{recursive:true});
     fsImpl.writeFileSync(temp,content,{encoding:'utf8',mode:0o600});
@@ -99,7 +105,10 @@ function createWorkspaceStore({baseDir,dbFactory=openStudyDatabase,fsImpl=fs}={}
     return {ok:true};
   }
   function forgetSyncBase(){
-    if(scope!=='guest')try{fsImpl.unlinkSync(syncBasePath());}catch(error){if(error?.code!=='ENOENT')throw error;}
+    if(scope==='guest')return;
+    // 同时清除新版 sync_state 中的基线，否则回退读取会把刚忘记的同步状态找回来。
+    if(typeof database.forgetSyncBase==='function')database.forgetSyncBase();
+    try{fsImpl.unlinkSync(syncBasePath());}catch(error){if(error?.code!=='ENOENT')throw error;}
   }
   function purgeActiveAccount(){
     if(scope==='guest')throw new Error('访客工作区不可由注销操作删除');

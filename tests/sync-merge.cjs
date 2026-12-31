@@ -23,5 +23,13 @@ assert.equal(mergeStudySnapshots(base,snap([]),snap([{...a,done:true}])).conflic
 assert.equal(mergeStudySnapshots(null,snap([a]),snap([a,b])).snapshot.tasks.length,2,'first sync can union disjoint data');
 assert.equal(mergeStudySnapshots(base,snap([a],[],[],['2026-10-12']),snap([a],[],[],['2026-10-11'])).snapshot.checkins.length,2);
 assert.equal(mergeStudySnapshots(base,snap([{...a}],[],[],[]),snap([{...a}],[],[],[])).needsUpload,false);
+// 远端 JSONB 打乱对象键顺序但内容相同时，不得误判为任何一方修改。
+const ordered={id:1,title:'高数',done:false,seriesId:'series-1',dependsOn:[7]};
+const reordered={done:false,dependsOn:[7],seriesId:'series-1',title:'高数',id:1};
+const keyBase=snap([ordered]);
+const keyResult=mergeStudySnapshots(keyBase,snap([{...reordered}]),snap([{...reordered}]));
+assert.equal(keyResult.conflicts.length,0,'same content with different key order must not conflict');
+assert.equal(keyResult.needsUpload,false,'key order alone must not trigger an upload');
+assert.equal(keyResult.needsDownload,false,'key order alone must not trigger a download');
 const extracted=contentOf(snap([a]));assert.equal('theme' in extracted,false);
-console.log('PASS SYNC MERGE: three-way merge, conflict resolution, deletions and device-local separation');
+console.log('PASS SYNC MERGE: three-way merge, conflict resolution, deletions, JSON key order and device-local separation');

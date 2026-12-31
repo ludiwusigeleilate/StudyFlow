@@ -5,6 +5,7 @@ const os=require('node:os');
 const path=require('node:path');
 const {createSecureSessionStore}=require('../electron/secure-session.cjs');
 const {readPublicCloudConfig}=require('../electron/public-cloud-config.cjs');
+const {createCloudConnectionStore}=require('../electron/cloud-connection-store.cjs');
 const directory=fs.mkdtempSync(path.join(os.tmpdir(),'studyflow-auth-test-'));
 try{
   const file=path.join(directory,'cloud-session.enc');
@@ -23,6 +24,20 @@ try{
   const unsafe=createSecureSessionStore(file,{...safeStorage,getSelectedStorageBackend:()=> 'basic_text'});
   assert.equal(unsafe.enabled,false,'do not persist when storage backend is plaintext');
   assert.equal(unsafe.save(session),false);
+
+  // 旧版自建 PostgreSQL 学习服务器的登录状态需要连同 userId 一起保存，才能直接打开原账号工作区。
+  const postgresSession={provider:'postgres',envId:'postgres-4273ae2b41919405b1c49be8273a482f',url:'http://112.126.94.188',
+    anonKey:'studyflow-public',refreshToken:'refresh-secret-postgres',userId:'c859209e-9ac0-4ebb-b1df-46f3c39af79f',email:'user@example.com'};
+  assert.equal(store.save(postgresSession),true);
+  assert.deepEqual(store.load(),postgresSession,'legacy PostgreSQL session keeps provider and userId');
+  store.save(null);
+
+  const legacyConfig=path.join(directory,'cloud-connection.json');
+  const legacyPostgres={provider:'postgres',url:'http://112.126.94.188',envId:postgresSession.envId,anonKey:'studyflow-public'};
+  fs.writeFileSync(legacyConfig,JSON.stringify(legacyPostgres));
+  assert.deepEqual(createCloudConnectionStore(legacyConfig).load(),legacyPostgres,'legacy self-hosted server keeps its existing workspace identity');
+  fs.writeFileSync(legacyConfig,JSON.stringify({provider:'postgres',url:'http://203.0.113.5',envId:'postgres-'+'0'.repeat(32),anonKey:'studyflow-public'}));
+  assert.throws(()=>createCloudConnectionStore(legacyConfig).load(),/服务器地址/,'unrelated plaintext server is rejected');
 
   const configFile=path.join(directory,'studyflow-cloud.json');
   fs.writeFileSync(configFile,JSON.stringify({provider:'cloudbase',envId:session.envId,anonKey:session.anonKey}));

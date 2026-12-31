@@ -70,6 +70,8 @@ async function run() {
         if(name==='./ai-service.cjs')return require('../electron/ai-service.cjs');
         if(name==='./ai-key-vault.cjs')return require('../electron/ai-key-vault.cjs');
         if(name==='./cloudbase-service.cjs')return require('../electron/cloudbase-service.cjs');
+        if(name==='./cloud-service.cjs')return require('../electron/cloud-service.cjs');
+        if(name==='./cloud-connection-store.cjs')return require('../electron/cloud-connection-store.cjs');
         if(name==='./update-service.cjs')return require('../electron/update-service.cjs');
         if(name==='electron-updater')return {autoUpdater:{}};
         if(name==='./workspaces.cjs')return require('../electron/workspaces.cjs');

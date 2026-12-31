@@ -6,7 +6,18 @@ const COLLECTIONS=['tasks','notes','sessions','checkins'];
 const SETTINGS=['profile.nickname','profile.examYear','examDate','mode',
   'settings.reminderEnabled','settings.reminderTime'];
 const clone=value=>value===undefined?undefined:JSON.parse(JSON.stringify(value));
-const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+// 自建 PostgreSQL 用 JSONB 保存快照，取回的对象键顺序会被打乱。学习内容比较
+// 必须忽略对象键顺序（数组顺序仍然有意义），否则相同内容会被误判为修改。
+const canonical=value=>{
+  if(Array.isArray(value))return value.map(canonical);
+  if(value&&typeof value==='object'){
+    const sorted={};
+    for(const key of Object.keys(value).sort())sorted[key]=canonical(value[key]);
+    return sorted;
+  }
+  return value;
+};
+const equal=(a,b)=>JSON.stringify(canonical(a))===JSON.stringify(canonical(b));
 const has=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
 const get=(o,path)=>path.split('.').reduce((v,k)=>v?.[k],o);
 function set(o,path,v){
