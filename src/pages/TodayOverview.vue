@@ -1,4 +1,5 @@
 <script setup>
+import RollingCounter from '../components/bencho/RollingCounter.vue';
 import {isTaskActive,taskOccursOn,taskTimingState,remainingOnDay,taskScheduledDate,taskDayView} from '../lib/task-schedule.mjs';
 import {daysUntilExam,examText} from '../lib/exam.mjs';
 import {useToday} from '../lib/day-clock.mjs';
@@ -31,6 +32,7 @@ const visible=computed(()=>{
  const start=t=>taskDayView(t,late?undefined:today.value).start||'99:99';
  return [...(late?overdue.value:pending.value)].sort((a,b)=>start(a).localeCompare(start(b))||a.id-b.id);
 });
+const progress=computed(()=>Math.round(100*done.value.length/Math.max(1,done.value.length+pending.value.length)));
 const minutes=computed(()=>props.state.sessions.filter(s=>s.date===today.value).reduce((sum,s)=>sum+s.minutes,0));
 const dueReviews=computed(()=>props.state.notes.filter(n=>noteIsDue(n,today.value)).length);
 const dayNumber=computed(()=>Number(today.value.slice(-2)));
@@ -56,7 +58,20 @@ function showQuote(){quoteArea.value?.scrollIntoView({behavior:matchMedia('(pref
   <button v-if="!journal" class="sf-button primary home-desktop-create" aria-label="新建任务" @click="emit('create')"><AppIcon name="plus"/>记下任务</button>
  </header>
  <div class="today-summary">
-  <span>已完成 {{done.length}} / {{pending.length+done.length}} 项 · 专注 {{minutes}} 分钟<span v-if="pending.length"> · 还需 {{remainingToday}} 分钟</span></span>
+  <div v-if="journal" class="ink-ledger">
+   <div v-for="[label,value] in [['今日任务',pending.length+done.length],['已完成',done.length],['待完成',pending.length],['专注(分)',minutes]]" :key="label" class="ink-stat">
+    {{label}}<RollingCounter :value="value"/>
+   </div>
+   <div class="ink-gauge">
+    <svg class="gauge" viewBox="0 0 168 168" aria-hidden="true">
+     <circle class="gauge-bg" cx="84" cy="84" r="74"/>
+     <circle class="gauge-arc" :class="{zero:!progress}" cx="84" cy="84" r="74" :style="{strokeDashoffset:464.96*(1-progress/100)}"/>
+    </svg>
+    <div class="gauge-center"><strong>{{progress}}%</strong><span>完成率</span></div>
+   </div>
+  </div>
+  <span v-if="journal&&pending.length">还需 {{remainingToday}} 分钟</span>
+  <span v-if="!journal">已完成 {{done.length}} / {{pending.length+done.length}} 项 · 专注 {{minutes}} 分钟<span v-if="pending.length"> · 还需 {{remainingToday}} 分钟</span></span>
   <button v-if="nextItem&&!['running','paused'].includes(state.focusDraft?.status)" class="link-button next-focus" style="white-space:normal;overflow-wrap:anywhere" @click="emit('focus',nextItem.task.id)">下一项 · {{nextItem.start}} {{nextItem.task.title}} · {{nextItem.minutes}} 分钟 → 开始专注</button>
   <button v-else class="link-button" @click="emit('navigate','focus')">{{state.focusDraft?.status==='running'?'查看进行中的专注':state.focusDraft?.status==='paused'?'继续专注':'开始专注'}}</button>
   <button v-if="dueReviews" class="link-button" @click="emit('review-due')">复习 {{dueReviews}} 道错题</button>

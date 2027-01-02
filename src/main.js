@@ -8,6 +8,7 @@ import './agent.css';
 import './mobile-workspace.css';
 import './folio.css';
 import './motion.css';
+import './ink.css';
 import {glide} from './lib/glide.mjs';
 
 async function start(){

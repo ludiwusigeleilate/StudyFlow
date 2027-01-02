@@ -51,9 +51,6 @@
 }
 
 /* Workspace and reading surfaces */
-.app-shell.agent-redesign[data-appearance=journal]:not(.dark){
- --bg:#fff;--surface:#fff;--surface-soft:#f5f6f8;--ink:#202934;--muted:#626d7a;--line:#e5e8ed;--blue:#305bd0;--wash:#eaf0fe
-}
 .app-shell.agent-redesign[data-appearance] .desktop-nav button.active{box-shadow:none;border-radius:7px;font-weight:600}
 .app-shell.agent-redesign[data-appearance] .desktop-nav button{font-size:14px;min-height:40px;margin:2px 0;padding-block:10px}
 .app-shell.agent-redesign[data-appearance] :is(.sf-panel,.agent-workbench,.agent-quote-card,.agent-day-card,.agent-journey,.plan-control-panel,.focus-workspace){

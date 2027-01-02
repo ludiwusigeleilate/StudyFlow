@@ -1,4 +1,6 @@
 <script setup>
+import inkSeal from './ink-seal.svg';
+import LiquidToggle from './components/bencho/LiquidToggle.vue';
 const brandIcon = import.meta.env.BASE_URL + 'icon-192.png';
 import { nextTick, computed, defineAsyncComponent, provide, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import TodayOverview from './pages/TodayOverview.vue';
@@ -1184,10 +1186,12 @@ onBeforeUnmount(() => {removeLifecycleListener?.();removeWidgetListener?.();remo
   <main class="app-shell agent-redesign" :data-appearance="appearance" :class="{ dark: isDark, 'sidebar-compact':sidebarCompact, 'agent-open':agentActive }">
     <a class="skip-link" href="#study-content">跳到学习内容</a>
     <div class="desktop-titlebar" aria-hidden="true"></div>
-    <div class="desktop-layout"><aside class="desktop-sidebar"><div class="brand-row"><img class="brand-square" :src="brandIcon" alt="" /><div><strong>研序</strong></div></div>
-      <nav class="desktop-nav" aria-label="学习空间"><section v-for="group in navGroups" :key="group.name" class="nav-group"><h2 class="nav-group-label">{{group.name}}</h2><button v-for="item in group.items" :key="item.id" :class="{active:activePage===item.id}" :aria-label="item.name" :title="item.name" :disabled="initializing||!!dataError" @click="navigate(item.id)"><AppIcon :name="item.id==='home'?'ai':item.id==='today'?'home':item.id"/><span class="nav-label">{{item.name}}</span><i v-if="item.id==='focus'&&focusDraft.status==='running'" class="nav-running-dot"></i></button></section></nav>
+    <div class="desktop-layout"><aside class="desktop-sidebar"><div class="brand-row"><img class="brand-square" :src="appearance==='journal'?inkSeal:brandIcon" alt="" /><div><strong>研序</strong></div></div>
+      <nav class="desktop-nav" aria-label="学习空间"><section v-for="group in navGroups" :key="group.name" class="nav-group"><h2 class="nav-group-label">{{group.name}}</h2><button v-for="item in group.items" :key="item.id" :class="{active:activePage===item.id}" :aria-label="item.name" :title="item.name" :disabled="initializing||!!dataError" @click="navigate(item.id)"><i v-if="appearance==='journal'&&!sidebarCompact" class="nav-symbol" aria-hidden="true">{{String(navPrimary.indexOf(item)+1).padStart(2,'0')}}</i><AppIcon v-else :name="item.id==='home'?'ai':item.id==='today'?'home':item.id"/><span class="nav-label">{{item.name}}</span><i v-if="item.id==='focus'&&focusDraft.status==='running'" class="nav-running-dot"></i></button></section></nav>
 
-      <div class="sidebar-footer"><button class="sidebar-toggle" :disabled="initializing||!!dataError" :aria-label="sidebarCompact?'展开侧栏':'收起侧栏'" :title="sidebarCompact?'展开侧栏':'收起侧栏'" @click="commit({compactSidebar:!state.compactSidebar})"><AppIcon name="panel" /></button></div>
+      <div class="sidebar-footer">
+        <div v-if="appearance==='journal'&&!sidebarCompact" class="theme-row">夜读模式<LiquidToggle size="sm" aria-label="夜读模式" :disabled="initializing||!!dataError" :model-value="isDark" @update:model-value="switchTheme"/></div>
+        <button class="sidebar-toggle" :disabled="initializing||!!dataError" :aria-label="sidebarCompact?'展开侧栏':'收起侧栏'" :title="sidebarCompact?'展开侧栏':'收起侧栏'" @click="commit({compactSidebar:!state.compactSidebar})"><AppIcon name="panel" /></button></div>
     </aside>
     <section class="desktop-main"><header class="desktop-topbar" :class="{'mobile-show-back': activePage==='account'||(activePage==='today'&&overviewSection!=='daily')||['focus','notes'].includes(activePage)}"><div class="topbar-left"><button v-if="learningPages.includes(activePage)&&activePage!=='learning'" class="mobile-learning-back link-button" aria-label="返回学习入口" @click="navigate('learning')">← 学习</button><button v-if="activePage==='account'" class="link-button" @click="navigate('settings')">← 设置</button><button v-if="activePage==='today'&&overviewSection!=='daily'" class="link-button" aria-label="返回今日总览" @click="navigate('today')">← 今日总览</button><span v-else>{{activeName}}</span></div><div class="topbar-right"><button v-if="['offline','error','conflict'].includes(syncStatus.state)" class="status-badge" :class="syncStatus.state" @click="navigate('account')" :title="syncStatus.error"><i></i>{{syncStatus.state==='conflict'?'处理同步冲突':syncStatus.state==='offline'?'离线使用':'同步稍后重试'}}</button>
 <AccountMenu :profile="profile" :disabled="initializing||!!dataError" :desktop="windowStudyflowIsDesktop && !mobileRuntime" @open="openAccountSection" /></div></header>
